@@ -1,0 +1,125 @@
+//! Minimal runtime: allocator, memory intrinsics, threads and UTF-16 helpers. No C runtime, no std.
+pub use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
+pub use core::{ffi::c_void, mem::zeroed, ptr::{null, null_mut}};
+use core::alloc::{GlobalAlloc, Layout};
+use windows_sys::Win32::{Foundation::*, Globalization::*, System::{Memory::*, Threading::*}};
+
+struct Heap;
+// The process heap aligns to 16 bytes, which covers everything we allocate.
+unsafe impl GlobalAlloc for Heap {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { HeapAlloc(GetProcessHeap(), 0, l.size()) as _ }
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 { HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, l.size()) as _ }
+    unsafe fn dealloc(&self, p: *mut u8, _: Layout) { HeapFree(GetProcessHeap(), 0, p as _); }
+    unsafe fn realloc(&self, p: *mut u8, _: Layout, n: usize) -> *mut u8 { HeapReAlloc(GetProcessHeap(), 0, p as _, n) as _ }
+}
+#[global_allocator] static HEAP: Heap = Heap;
+#[panic_handler] fn panic(_: &core::panic::PanicInfo) -> ! { unsafe { ExitProcess(101) } }
+
+#[no_mangle] pub static _fltused: i32 = 0;
+#[no_mangle] pub unsafe extern "C" fn memcpy(d: *mut u8, s: *const u8, n: usize) -> *mut u8 {
+    core::arch::asm!("rep movsb", inout("rcx") n => _, inout("rdi") d => _, inout("rsi") s => _, options(nostack, preserves_flags)); d
+}
+#[no_mangle] pub unsafe extern "C" fn memmove(d: *mut u8, s: *const u8, n: usize) -> *mut u8 {
+    if (d as usize).wrapping_sub(s as usize) >= n { return memcpy(d, s, n); }
+    core::arch::asm!("std", "rep movsb", "cld", inout("rcx") n => _, inout("rdi") d.wrapping_add(n).wrapping_sub(1) => _, inout("rsi") s.wrapping_add(n).wrapping_sub(1) => _, options(nostack)); d
+}
+#[no_mangle] pub unsafe extern "C" fn memset(d: *mut u8, c: i32, n: usize) -> *mut u8 {
+    core::arch::asm!("rep stosb", inout("rcx") n => _, inout("rdi") d => _, in("al") c as u8, options(nostack, preserves_flags)); d
+}
+#[no_mangle] pub unsafe extern "C" fn memcmp(a: *const u8, b: *const u8, n: usize) -> i32 {
+    let mut i = 0;
+    while i < n { let (x, y) = (*a.add(i), *b.add(i)); if x != y { return x as i32 - y as i32; } i += 1; }
+    0
+}
+/// Stack probe the compiler calls for frames over one page (normally supplied by the C runtime).
+#[unsafe(naked)] #[no_mangle] pub unsafe extern "C" fn __chkstk() {
+    core::arch::naked_asm!(
+        "push rcx", "push rax", "cmp rax, 0x1000", "lea rcx, [rsp + 24]", "jb 3f",
+        "2:", "sub rcx, 0x1000", "test [rcx], rcx", "sub rax, 0x1000", "cmp rax, 0x1000", "ja 2b",
+        "3:", "sub rcx, rax", "test [rcx], rcx", "pop rax", "pop rcx", "ret")
+}
+
+/// Runs a closure on a new thread.
+pub fn spawn<F: FnOnce() + Send + 'static>(f: F) {
+    unsafe extern "system" fn tramp(p: *mut c_void) -> u32 { let f = Box::from_raw(p as *mut Box<dyn FnOnce()>); f(); 0 }
+    let b: Box<Box<dyn FnOnce()>> = Box::new(Box::new(f));
+    unsafe {
+        let p = Box::into_raw(b);
+        let h = CreateThread(null(), 256 * 1024, Some(tramp), p as _, STACK_SIZE_PARAM_IS_A_RESERVATION, null_mut());
+        if h.is_null() { drop(Box::from_raw(p)); } else { CloseHandle(h); }
+    }
+}
+
+pub type W = Vec<u16>;
+pub fn u(s: &str) -> W { s.encode_utf16().collect() }
+pub fn z(s: &[u16]) -> W { let mut v = Vec::with_capacity(s.len() + 1); v.extend_from_slice(s); v.push(0); v }
+pub fn uz(s: &str) -> W { z(&u(s)) }
+/// Text up to the first NUL.
+pub fn cut(b: &[u16]) -> &[u16] { &b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())] }
+pub unsafe fn from_ptr(p: *const u16) -> W { let mut n = 0; while !p.is_null() && *p.add(n) != 0 { n += 1; } if n == 0 { vec![] } else { core::slice::from_raw_parts(p, n).to_vec() } }
+pub fn cat(p: &[&[u16]]) -> W { p.concat() }
+pub fn lower(c: u16) -> u16 {
+    match c { 65..=90 => c + 32, 0..=127 => c, _ => unsafe { windows_sys::Win32::UI::WindowsAndMessaging::CharLowerW(c as usize as *mut u16) as usize as u16 } }
+}
+pub fn low(s: &[u16]) -> W { s.iter().map(|&c| lower(c)).collect() }
+pub fn eqi(a: &[u16], b: &[u16]) -> bool { a.len() == b.len() && a.iter().zip(b).all(|(&x, &y)| lower(x) == lower(y)) }
+pub fn is(a: &[u16], b: &str) -> bool { a.len() == b.len() && a.iter().zip(b.bytes()).all(|(&x, y)| lower(x) == y as u16) }
+pub fn num(s: &[u16]) -> i64 {
+    let (neg, s) = if s.first() == Some(&45) { (true, &s[1..]) } else { (false, s) };
+    let mut n = 0i64; for &c in s { if !(48..58).contains(&c) { break; } n = n.wrapping_mul(10).wrapping_add(c as i64 - 48); }
+    if neg { -n } else { n }
+}
+pub fn utf8(b: &[u8]) -> W {
+    if b.is_empty() { return vec![]; }
+    unsafe {
+        let mut f = MB_ERR_INVALID_CHARS; let mut cp = CP_UTF8;
+        let mut n = MultiByteToWideChar(cp, f, b.as_ptr(), b.len() as i32, null_mut(), 0);
+        if n == 0 { f = 0; cp = CP_ACP; n = MultiByteToWideChar(cp, f, b.as_ptr(), b.len() as i32, null_mut(), 0); }
+        let mut v = vec![0u16; n as usize];
+        MultiByteToWideChar(cp, f, b.as_ptr(), b.len() as i32, v.as_mut_ptr(), n); v
+    }
+}
+
+// ---- paths ----
+const BS: u16 = 92;
+pub fn join(d: &[u16], n: &[u16]) -> W { let mut v = d.to_vec(); if !v.is_empty() && v.last() != Some(&BS) { v.push(BS); } v.extend_from_slice(n); v }
+/// Parent folder; empty means "This PC".
+pub fn parent(p: &[u16]) -> W {
+    let t = if p.last() == Some(&BS) { &p[..p.len() - 1] } else { p };
+    match t.iter().rposition(|&c| c == BS) {
+        Some(i) if t.starts_with(&[BS, BS]) && t[2..i.max(2)].iter().filter(|&&c| c == BS).count() == 0 => vec![],
+        Some(2) if t[1] == 58 => t[..3].to_vec(),
+        Some(i) => t[..i].to_vec(),
+        None => vec![],
+    }
+}
+pub fn base(p: &[u16]) -> &[u16] {
+    let t = if p.len() > 3 && p.last() == Some(&BS) { &p[..p.len() - 1] } else { p };
+    match t.iter().rposition(|&c| c == BS) { Some(i) if i + 1 < t.len() => &t[i + 1..], _ => t }
+}
+/// Extension without the dot (empty if none).
+pub fn ext(n: &[u16]) -> &[u16] { let n = base(n); match n.iter().rposition(|&c| c == 46) { Some(i) if i > 0 => &n[i + 1..], _ => &[] } }
+/// NUL-terminated path that also works past MAX_PATH.
+pub fn lp(p: &[u16]) -> W {
+    if p.len() < 240 || p.starts_with(&[BS, BS, 63]) { return z(p); }
+    if p.starts_with(&[BS, BS]) { return z(&cat(&[&u("\\\\?\\UNC\\"), &p[2..]])); }
+    z(&cat(&[&u("\\\\?\\"), p]))
+}
+pub fn env(name: &str) -> W { unsafe { let mut b = [0u16; 512]; let n = windows_sys::Win32::System::Environment::GetEnvironmentVariableW(uz(name).as_ptr(), b.as_mut_ptr(), 512); b[..(n as usize).min(511)].to_vec() } }
+pub fn exe() -> W { unsafe { let mut b = [0u16; 1024]; let n = windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW(null_mut(), b.as_mut_ptr(), 1024); b[..n as usize].to_vec() } }
+
+// ---- COM without bindings: call a method by its vtable slot ----
+pub type P = *mut c_void;
+pub unsafe fn vt<F: Copy>(p: P, slot: usize) -> F { let v = *(p as *const *const P); core::mem::transmute_copy(&*v.add(slot)) }
+pub unsafe fn release(p: P) { if !p.is_null() { vt::<unsafe extern "system" fn(P) -> u32>(p, 2)(p); } }
+pub const fn guid(a: u32, b: u16, c: u16, d: [u8; 8]) -> windows_sys::core::GUID { windows_sys::core::GUID { data1: a, data2: b, data3: c, data4: d } }
+
+// ---- formatting ----
+pub fn size_text(n: u64) -> String {
+    if n < 1024 { return format!("{} B", n); }
+    let mut v = n; let mut i = 0; while v >= 1024 * 1000 && i < 3 { v >>= 10; i += 1; }
+    let t = (v * 10) >> 10; let un = ["KB", "MB", "GB", "TB"][i];
+    if t < 100 { format!("{}.{} {}", t / 10, t % 10, un) } else { format!("{} {}", t / 10, un) }
+}
+/// Referenced by the prebuilt `alloc` library's unwind tables. We abort on panic, so just say "keep searching".
+#[no_mangle] pub extern "C" fn __CxxFrameHandler3() -> i32 { 1 }

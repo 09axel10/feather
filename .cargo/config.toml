@@ -1,0 +1,4 @@
+# No C runtime and no Windows SDK needed: Rust's bundled linker plus our own entry point.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"
+rustflags = ["-Clinker-flavor=lld-link","-Clink-arg=/NODEFAULTLIB","-Clink-arg=/ENTRY:start","-Clink-arg=/SUBSYSTEM:WINDOWS","-Clink-arg=res/feather.res"]
