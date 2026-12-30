@@ -1,4 +1,6 @@
 # No C runtime and no Windows SDK needed: Rust's bundled linker plus our own entry point.
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld"
-rustflags = ["-Clinker-flavor=lld-link","-Clink-arg=/NODEFAULTLIB","-Clink-arg=/ENTRY:start","-Clink-arg=/SUBSYSTEM:WINDOWS","-Clink-arg=res/feather.res"]
+rustflags = ["-Clinker-flavor=lld-link","-Clink-arg=/NODEFAULTLIB","-Clink-arg=/ENTRY:start","-Clink-arg=/SUBSYSTEM:WINDOWS","-Clink-arg=res/feather.res",
+  # Loaded when first used (see __delayLoadHelper2 in rt.rs), so each small process holds only what it needs.
+  "-Clink-arg=/DELAYLOAD:advapi32.dll","-Clink-arg=/DELAYLOAD:api-ms-win-shcore-scaling-l1-1-1.dll","-Clink-arg=/DELAYLOAD:bcrypt.dll","-Clink-arg=/DELAYLOAD:combase.dll","-Clink-arg=/DELAYLOAD:comctl32.dll","-Clink-arg=/DELAYLOAD:dwmapi.dll","-Clink-arg=/DELAYLOAD:gdi32.dll","-Clink-arg=/DELAYLOAD:msimg32.dll","-Clink-arg=/DELAYLOAD:ole32.dll","-Clink-arg=/DELAYLOAD:powrprof.dll","-Clink-arg=/DELAYLOAD:shell32.dll","-Clink-arg=/DELAYLOAD:shlwapi.dll","-Clink-arg=/DELAYLOAD:uxtheme.dll"]

@@ -1,5 +1,5 @@
 //! Desktop for shell mode: wallpaper and icons, in its own small process.
-use crate::{arc, bar::{fill, rc, text}, cmd, fs, helper::{self, WM_HELPER}, rt::*, shell, start, theme, ui};
+use crate::{arc, icons, bar::{fill, rc, text}, cmd, fs, helper::{self, WM_HELPER}, rt::*, shell, theme, ui};
 use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, Storage::FileSystem::*, System::{LibraryLoader::*, Ole::*, Threading::*}, UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*}};
 
 struct Item { path: W, name: W, bmp: HBITMAP, r: RECT, sel: bool }
@@ -12,17 +12,23 @@ const T_LOAD: usize = 1;
 const T_FREE: usize = 2;
 const T_SCREEN: usize = 3;
 fn is_bin(p: &[u16]) -> bool { eqi(p, &u(BIN)) }
-fn mine() -> W { let mut b: *mut u16 = null_mut(); unsafe { if SHGetKnownFolderPath(&FOLDERID_Desktop, 0, null_mut(), &mut b) < 0 { return join(&env("USERPROFILE"), &u("Desktop")); } let w = from_ptr(b); windows_sys::Win32::System::Com::CoTaskMemFree(b as _); w } }
+/// Read directly: asking the shell would load all of it for this one path.
+fn mine() -> W {
+    let mut b = [0u16; 520]; let mut n = 1040; use windows_sys::Win32::System::Registry::*;
+    let ok = unsafe { RegGetValueW(HKEY_CURRENT_USER, uz("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders").as_ptr(), uz("Desktop").as_ptr(), RRF_RT_REG_SZ, null_mut(), b.as_mut_ptr() as _, &mut n) == 0 };
+    let d = cut(&b); if ok && d.len() > 2 && unsafe { GetFileAttributesW(lp(d).as_ptr()) } != INVALID_FILE_ATTRIBUTES { d.to_vec() } else { asked() }
+}
+fn asked() -> W { let mut b: *mut u16 = null_mut(); unsafe { if SHGetKnownFolderPath(&FOLDERID_Desktop, 0, null_mut(), &mut b) < 0 { return join(&env("USERPROFILE"), &u("Desktop")); } let w = from_ptr(b); windows_sys::Win32::System::Com::CoTaskMemFree(b as _); w } }
 fn shared() -> W { join(&env("PUBLIC"), &u("Desktop")) }
 
 unsafe fn load() {
     let s = st(); let old = core::mem::take(&mut s.items); let mut v: Vec<(bool, W)> = vec![(true, u(BIN))];
     for d in [mine(), shared()] { let mut k = vec![]; fs::each(&d, |n, a, _, _, _| { if a & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) == 0 { k.push((a & fs::DIR != 0, join(&d, n))); } true }); v.append(&mut k); }
     v[1..].sort_by(|a, b| b.0.cmp(&a.0).then_with(|| fs::natcmp(base(&a.1), base(&b.1))));
-    let mut old = old;
+    let mut old = old; let new: Vec<W> = v.iter().map(|i| &i.1).filter(|p| !old.iter().any(|o| o.path == **p)).cloned().collect(); let mut got = icons::fetch(&new, px(48), false).into_iter();
     for (_, p) in v {
         if let Some(i) = old.iter().position(|o| o.path == p) { let o = old.swap_remove(i); s.items.push(o); continue; }
-        let mut id = null_mut(); SHParseDisplayName(z(&p).as_ptr(), null_mut(), &mut id, 0, null_mut()); let bmp = if id.is_null() { null_mut() } else { start::bitmap(id, px(48)) }; if !id.is_null() { ILFree(id); }
+        let bmp = got.next().map_or(null_mut(), |g| g.bitmap());
         let e = ext(&p); let name = if is_bin(&p) { u("Recycle Bin") } else { let n = base(&p); if is(e, "lnk") || is(e, "url") { n[..n.len() - 4].to_vec() } else { n.to_vec() } };
         s.items.push(Item { path: p, name, bmp, r: zeroed(), sel: false });
     }
@@ -125,7 +131,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_LBUTTONDOWN => { SetFocus(h); let k = at(x, y); match k { Some(i) if ctrl => { s.items[i].sel = !s.items[i].sel; redraw(&s.items[i].r); } Some(i) => { if !s.items[i].sel { only(k); } } None => if !ctrl { only(None); } } s.down = Some(POINT { x, y }); s.drag = k.is_some(); SetCapture(h); }
         WM_MOUSEMOVE => if let Some(d) = s.down {
             if (x - d.x).abs() < 5 && (y - d.y).abs() < 5 && s.band.is_none() { return 0; }
-            if s.drag { s.down = None; ReleaseCapture(); let f = files(); if !f.is_empty() { let p = parent(&f[0]); let same = f.iter().all(|x| eqi(&parent(x), &p)); let o = helper::ui_object(h, &f, &helper::IID_DATA, !same); if !o.is_null() { let mut e = 0; SHDoDragDrop(h, o as _, null_mut(), DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK, &mut e); release(o); } } return 0; }
+            if s.drag { s.down = None; ReleaseCapture(); let f = files(); if !f.is_empty() { let p = parent(&f[0]); let same = f.iter().all(|x| eqi(&parent(x), &p)); OleInitialize(null()); let o = helper::ui_object(h, &f, &helper::IID_DATA, !same); if !o.is_null() { let mut e = 0; SHDoDragDrop(h, o as _, null_mut(), DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK, &mut e); release(o); } } return 0; }
             let b = rc(d.x.min(x), d.y.min(y), d.x.max(x), d.y.max(y)); if let Some(o) = s.band.replace(b) { redraw(&rc(o.left - 1, o.top - 1, o.right + 1, o.bottom + 1)); } redraw(&b);
             for i in &mut s.items { let hit = i.r.left < b.right && i.r.right > b.left && i.r.top < b.bottom && i.r.bottom > b.top; if hit != i.sel { i.sel = hit; redraw(&i.r); } }
         },
@@ -152,7 +158,7 @@ fn watch(h: usize, d: W) {
     });
 }
 pub unsafe fn run() {
-    let c = uz("FeatherDesktop"); if !FindWindowW(c.as_ptr(), null()).is_null() { return; } OleInitialize(null());
+    let c = uz("FeatherDesktop"); if !FindWindowW(c.as_ptr(), null()).is_null() { return; }
     let mut wc: WNDCLASSW = zeroed(); wc.style = CS_DBLCLKS; wc.lpfnWndProc = Some(proc); wc.hInstance = GetModuleHandleW(null()); wc.lpszClassName = c.as_ptr(); wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW); RegisterClassW(&wc);
     let dpi = GetDpiForSystem() as i32; let font = CreateFontW(-12 * dpi / 96, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET as _, 0, 0, CLEARTYPE_QUALITY as _, 0, uz("Segoe UI").as_ptr());
     ST = Box::into_raw(Box::new(St { h: null_mut(), items: vec![], dpi, font, back: null_mut(), down: None, band: None, drag: false, prim: zeroed() }));

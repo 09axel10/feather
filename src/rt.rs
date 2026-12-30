@@ -39,6 +39,36 @@ unsafe impl GlobalAlloc for Heap {
         "3:", "sub rcx, rax", "test [rcx], rcx", "pop rax", "pop rcx", "ret")
 }
 
+extern "C" { static __ImageBase: u8; }
+/// Finds a function of a delay-loaded library the first time it is called; the linker's stubs come here. Only Windows' own copy is used.
+#[no_mangle] pub unsafe extern "system" fn __delayLoadHelper2(d: *const [u32; 8], slot: *mut usize) -> usize {
+    use windows_sys::Win32::System::LibraryLoader::*;
+    let at = |rva: u32| (&raw const __ImageBase).add(rva as usize); let d = &*d; let module = at(d[2]) as *mut HMODULE;
+    if (*module).is_null() { *module = LoadLibraryExA(at(d[1]), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32); if (*module).is_null() { ExitProcess(102); } }
+    let i = (slot as usize - at(d[3]) as usize) / 8; let n = *(at(d[4]) as *const u64).add(i);
+    match GetProcAddress(*module, if n >> 63 != 0 { (n & 0xffff) as _ } else { at(n as u32 + 2) }) { Some(f) => { *slot = f as usize; f as usize } None => ExitProcess(103) }
+}
+
+/// The command line split by Windows' usual rules, without the program itself. (Windows' own function would load all of shell32.)
+pub fn args() -> Vec<W> { split_args(&unsafe { from_ptr(windows_sys::Win32::System::Environment::GetCommandLineW()) }) }
+fn split_args(l: &[u16]) -> Vec<W> {
+    let (q, blank) = (34u16, |c: u16| c == 32 || c == 9); let mut i = 0; let mut out = vec![];
+    if l.first() == Some(&q) { i = 1; while i < l.len() && l[i] != q { i += 1; } i += 1; } else { while i < l.len() && !blank(l[i]) { i += 1; } }
+    loop {
+        while i < l.len() && blank(l[i]) { i += 1; } if i >= l.len() { return out; }
+        let (mut a, mut quoted) = (vec![], false);
+        while i < l.len() && (quoted || !blank(l[i])) {
+            let s = i; while i < l.len() && l[i] == 92 { i += 1; } let n = i - s;
+            if l.get(i) == Some(&q) { a.resize(a.len() + n / 2, 92); i += 1; if n % 2 == 1 { a.push(q); } else if quoted && l.get(i) == Some(&q) { a.push(q); i += 1; quoted = false; } else { quoted = !quoted; } }
+            else if n > 0 { a.resize(a.len() + n, 92); } else { a.push(l[i]); i += 1; }
+        }
+        out.push(a);
+    }
+}
+
+/// For processes without text fields: no input method. Windows otherwise loads one (3 MB in some cases) when a window gets the keyboard.
+pub unsafe fn no_typing() { use windows_sys::Win32::System::LibraryLoader::*; if let Some(f) = GetProcAddress(LoadLibraryExA(b"imm32.dll\0".as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32), b"ImmDisableIME\0".as_ptr()) { core::mem::transmute::<_, unsafe extern "system" fn(u32) -> i32>(f)(u32::MAX); } }
+
 /// Runs a closure on a new thread.
 pub fn spawn<F: FnOnce() + Send + 'static>(f: F) {
     unsafe extern "system" fn tramp(p: *mut c_void) -> u32 { let f = Box::from_raw(p as *mut Box<dyn FnOnce()>); f(); 0 }

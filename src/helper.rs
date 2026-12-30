@@ -106,7 +106,7 @@ unsafe fn linger() {
     let start = GetTickCount64();
     loop {
         let mut m: MSG = zeroed();
-        MsgWaitForMultipleObjects(0, null(), 0, 250, QS_ALLINPUT);
+        MsgWaitForMultipleObjects(0, null(), 0, if GetTickCount64() - start < 5000 { 250 } else { 1000 }, QS_ALLINPUT);
         while PeekMessageW(&mut m, null_mut(), 0, 0, PM_REMOVE) != 0 { TranslateMessage(&m); DispatchMessageW(&m); }
         // Some shell extensions never let go of the thread reference, so that alone holds us for a minute at most.
         let mut busy = REFS > 1 && GetTickCount64() - start < 60_000; EnumWindows(Some(any), &mut busy as *mut _ as isize);

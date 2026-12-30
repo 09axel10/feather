@@ -7,7 +7,6 @@ use windows_sys::Win32::{Foundation::*, Globalization::*, Graphics::{Dwm::*, Gdi
 struct Task { h: HWND, app: W, exe: W, title: W, icon: HICON, mon: HMONITOR, flash: bool }
 /// `files`: the File Explorer pin, which opens Feather.
 struct Pin { path: W, icon: HICON, name: W, files: bool, id: W, exe: W }
-impl Pin { unsafe fn new(path: W, icon: HICON, name: W, files: bool) -> Pin { let mut s: P = null_mut(); if SHGetPropertyStoreFromParsingName(z(&path).as_ptr(), null_mut(), 0, &STORE, &mut s) < 0 { s = null_mut(); } let (id, exe) = (prop(s, &APP_ID), prop(s, &TARGET)); release(s); Pin { path, icon, name, files, id, exe } } }
 const EXPLORER: &str = "microsoft.windows.explorer";
 #[derive(Clone, Copy, PartialEq)]
 enum Act { None, Start, Pin(usize), Task(HWND), Tray, Icon(usize), Quick, Clock, Desktop }
@@ -43,7 +42,8 @@ unsafe fn listed(h: HWND) -> bool {
     let mut b = [0u16; 40]; let n = GetClassNameW(h, b.as_mut_ptr(), 40); if is(&b[..n as usize], "progman") { return false; }
     e & WS_EX_APPWINDOW != 0 || e & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) == 0 && GetWindow(h, GW_OWNER).is_null()
 }
-unsafe fn file_icon(p: &[u16]) -> HICON { file_info(p).0 }
+/// Icon, name, id and program of a shortcut or app. Only the short-lived `--icons` process calls this.
+pub unsafe fn describe(p: &[u16]) -> (HICON, W, W, W) { let (i, n) = file_info(p); let mut s: P = null_mut(); if SHGetPropertyStoreFromParsingName(z(p).as_ptr(), null_mut(), 0, &STORE, &mut s) < 0 { s = null_mut(); } let (id, exe) = (prop(s, &APP_ID), prop(s, &TARGET)); release(s); (i, n, id, exe) }
 /// Icon and display name, also for Store apps ("shell:AppsFolder\\...").
 unsafe fn file_info(p: &[u16]) -> (HICON, W) { let mut s: SHFILEINFOW = zeroed(); let id = helper::pidl(p); if id.is_null() { return (null_mut(), vec![]); } SHGetFileInfoW(id as _, 0, &mut s, size_of::<SHFILEINFOW>() as u32, SHGFI_PIDL | SHGFI_ICON | SHGFI_LARGEICON | SHGFI_DISPLAYNAME); ILFree(id); (s.hIcon, cut(&s.szDisplayName).to_vec()) }
 unsafe fn exe_of(h: HWND) -> W {
@@ -76,7 +76,8 @@ fn same(p: &Pin, t: &Task) -> bool {
 unsafe fn icon(h: HWND) -> HICON {
     for k in [ICON_BIG, ICON_SMALL2] { let mut r = 0usize; if SendMessageTimeoutW(h, WM_GETICON, k as usize, 0, SMTO_ABORTIFHUNG, 50, &mut r) != 0 && r != 0 { return CopyIcon(r as _); } }
     let c = GetClassLongPtrW(h, GCLP_HICON); if c != 0 { return CopyIcon(c as _); }
-    file_icon(&exe_of(h))
+    let mut i: HICON = null_mut(); let mut id = 0; let mut b = [0u16; 260]; let e = exe_of(h); if e.len() < 260 { b[..e.len()].copy_from_slice(&e); PrivateExtractIconsW(b.as_ptr(), 0, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), &mut i, &mut id, 1, 0); }
+    if i.is_null() { CopyIcon(LoadIconW(null_mut(), IDI_APPLICATION)) } else { i }
 }
 unsafe extern "system" fn collect(h: HWND, l: LPARAM) -> i32 { if listed(h) { (*(l as *mut Vec<HWND>)).push(h); } 1 }
 unsafe fn refresh() {
@@ -114,8 +115,8 @@ unsafe fn load_pins() {
     let (own, hide) = saved(); for p in st().pins.drain(..) { DestroyIcon(p.icon); }
     let dir = join(&env("APPDATA"), &u("Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar")); let mut v = vec![];
     crate::fs::each(&dir, |n, a, _, _, _| { if a & crate::fs::DIR == 0 && is(ext(n), "lnk") { v.push(join(&dir, n)); } true }); v.sort(); v.retain(|p| !hide.iter().any(|h| eqi(h, p)));
-    for p in v { let n = base(&p); let name = n[..n.len() - 4].to_vec(); let icon = file_icon(&p); let files = { let b = crate::fs::read(&p, 1 << 16).unwrap_or_default(); let has = |t: &str| { let q: Vec<u8> = t.encode_utf16().flat_map(|c| c.to_le_bytes()).collect(); b.windows(q.len()).any(|w| w.eq_ignore_ascii_case(&q)) }; has(EXPLORER) || has("\\explorer.exe") }; st().pins.push(Pin::new(p, icon, name, files)); }
-    for id in own { let path = cat(&[&u(crate::start::APPS), &id]); let (icon, name) = file_info(&path); if !icon.is_null() { let files = is(&id, EXPLORER); st().pins.push(Pin::new(path, icon, name, files)); } }
+    let links = v.len(); v.extend(own.iter().map(|id| cat(&[&u(crate::start::APPS), id]))); let got = crate::icons::fetch(&v, GetSystemMetrics(SM_CXICON).max(32), true); let mut own = own.into_iter();
+    for (k, (p, g)) in v.into_iter().zip(got).enumerate() { let icon = g.icon(); if k >= links { let files = own.next().is_some_and(|id| is(&id, EXPLORER)); if !icon.is_null() { st().pins.push(Pin { path: p, icon, name: g.name, files, id: g.id, exe: g.exe }); } continue; } let n = base(&p); let name = n[..n.len() - 4].to_vec(); let files = { let b = crate::fs::read(&p, 1 << 16).unwrap_or_default(); let has = |t: &str| { let q: Vec<u8> = t.encode_utf16().flat_map(|c| c.to_le_bytes()).collect(); b.windows(q.len()).any(|w| w.eq_ignore_ascii_case(&q)) }; has(EXPLORER) || has("\\explorer.exe") }; st().pins.push(Pin { path: p, icon, name, files, id: g.id, exe: g.exe }); }
 }
 unsafe fn layout() {
     let s = st(); let icons = if s.shell { shell::icons() } else { vec![] };
@@ -220,6 +221,7 @@ unsafe fn hotkey(id: usize, k: u32) {
     match k { 69 => { shell::launch(&mut cat(&[&[34], &exe(), &[34, 0]])); } 82 => { helper::run(s.main, "run", &[vec![]]); } 68 | 77 => show_desktop(), 73 => { helper::run(s.main, "open", &[u("control.exe")]); } 83 => start_menu(), 65 | 75 => show_panel("quick"), 88 => menu(Act::None), 49..=57 => { let i = (k - 49) as usize; if i < s.pins.len() { press(i); } } _ => snap(k) }
 }
 unsafe fn volume(by: i32) {
+    windows_sys::Win32::System::Com::CoInitializeEx(null(), 2);
     if let Some((v, _)) = panel::volume() { if by == 0 { panel::toggle_mute(); } else { panel::set_volume(v + by); } }
     if let (Some((v, m)), Some(b)) = (panel::volume(), under()) { let f = frame(b); if let Some((r, _)) = b.hits.iter().find(|q| q.1 == Act::Quick) { tip::show(rc(f.left + r.left, f.top, f.left + r.right, f.bottom), &u(&if m { String::from("Muted") } else { format!("Volume {}%", v) }), null_mut(), b.dpi); tip::fade(1500); } }
 }
@@ -389,9 +391,9 @@ unsafe extern "system" fn event(_: HWINEVENTHOOK, e: u32, h: HWND, obj: i32, chi
 }
 pub unsafe fn run(alone: bool) {
     let cls = uz("FeatherBar"); if !FindWindowW(cls.as_ptr(), null()).is_null() { return; }
-    windows_sys::Win32::System::Com::CoInitializeEx(null(), 2); let cur = LoadCursorW(null_mut(), IDC_ARROW);
+    let cur = LoadCursorW(null_mut(), IDC_ARROW);
     for (n, p) in [("FeatherBar", proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT), ("FeatherBarView", view)] { let c = uz(n); let mut wc: WNDCLASSW = zeroed(); wc.style = CS_DBLCLKS; wc.lpfnWndProc = Some(p); wc.hInstance = GetModuleHandleW(null()); wc.lpszClassName = c.as_ptr(); wc.hCursor = cur; RegisterClassW(&wc); }
-    shell::me(&format!("--guard {}", GetCurrentProcessId())); let alone = alone && (shell::take_over() || FindWindowW(uz("Shell_TrayWnd").as_ptr(), null()).is_null());
+    no_typing(); shell::me(&format!("--guard {}", GetCurrentProcessId())); let alone = alone && (shell::take_over() || FindWindowW(uz("Shell_TrayWnd").as_ptr(), null()).is_null());
     let dark = theme::system_dark(); if dark { theme::dark_menus(); }
     ST = Box::into_raw(Box::new(St { main: null_mut(), bars: vec![], tasks: vec![], pins: vec![], dark, active: null_mut(), peek: false, hook: RegisterWindowMessageW(uz("SHELLHOOK").as_ptr()), created: RegisterWindowMessageW(uz("TaskbarCreated").as_ptr()), shell: alone, tray: null_mut(), mins: vec![], mons: vec![], every: false, titles: false, show_pins: true, group: true })); options();
     let h = CreateWindowExW(WS_EX_TOOLWINDOW, cls.as_ptr(), cls.as_ptr(), WS_POPUP, 0, 0, 0, 0, null_mut(), null_mut(), null_mut(), null()); if h.is_null() { return; }

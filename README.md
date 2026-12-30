@@ -1,7 +1,7 @@
 # Feather
 
 A superlight file manager, taskbar, Start menu, desktop and tiling window manager for Windows 10/11 in one small Rust program.
-Under half a megabyte, a few megabytes of memory, no runtime, framework, services or network access.
+About half a megabyte, a few megabytes of memory, no runtime, framework, services or network access.
 
 **Early version.** It has been tested on one Windows 11 PC. The file manager is the safest part to start with; replacing Explorer is experimental.
 
@@ -73,11 +73,23 @@ panels open instead. Joining a new Wi-Fi network needs Windows; saved ones work.
 Creating RAR files, opening archives like folders, encrypted 7z/rar, FTP, phone (MTP) browsing, thumbnails in the file list.
 A move that replaced or merged existing files is not undoable for those files.
 
+## Memory
+Measured with version 0.2.0 on one Windows 11 PC, at rest. Your numbers will depend on pins, icons and monitors.
+
+| | Reserved | Private RAM in use |
+|---|---|---|
+| Taskbar | 1.4 MB | 0.9 MB |
+| Desktop | 2.4 MB | 1.9 MB |
+| Guard | 0.9 MB | 0.5 MB |
+| File manager window | 6.5 MB | 3.7 MB |
+
+Dragging files off the desktop loads more of Windows, which stays loaded until Feather restarts.
+
 ## Building
 `cargo +stable-x86_64-pc-windows-msvc build --release`. The setup program is the same file, renamed to FeatherSetup.exe. No Windows SDK or C++ runtime needed. `res/make-res.ps1` rebuilds the icon and manifest.
 
 Shell menus, file copying, archives and opening files run in a short-lived second `feather.exe`, so the memory they
-need is given back and a crashing shell extension can't take the window down.
+need is given back and a crashing shell extension can't take the window down. Icons for the taskbar and desktop are fetched the same way.
 
 ## Third-party code
 microsoft/windows-rs (`windows-sys`, `windows-link`), `miniz_oxide` and `adler2`; see THIRD-PARTY-LICENSES.txt.
