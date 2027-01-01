@@ -1,7 +1,7 @@
 # Feather
 
 A superlight file manager, taskbar, Start menu, desktop and tiling window manager for Windows 10/11 in one small Rust program.
-About 0.8 megabytes, a few megabytes of memory, no runtime, framework, services or network access.
+About 0.9 megabytes, a few megabytes of memory, no runtime, framework, services or network access.
 
 **Early version.** It has been tested on one Windows 11 PC. The file manager is the safest part to start with; replacing Explorer is experimental.
 
@@ -40,13 +40,16 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
     feather.exe --wm-stop    stop it, and bring back any hidden windows
 
 ## File manager
-- Tabs, dual pane, sidebar with pins and drive usage, saved session, light/dark theme
+- Tabs, dual pane, sidebar with pins and drive usage, saved session
+- Themes: as Windows, dark, light, or coloured after your wallpaper (`...` menu)
 - Details, list and large-icon views; natural sort; folders refresh themselves
+- Each folder remembers its view and sorting (`%APPDATA%\Feather\views.ini`). `...` menu > Use this view for all folders sets one for all and forgets the rest
+- Paste a copied picture or text into a folder and it becomes a file
 - Large icons show what is in pictures, videos, music covers and PDFs, as far as Windows can. They are made by a process that ends again
 - Go to or run (Ctrl+P): type a few letters of a folder you have been in, or of any command. `hopo` finds `Holiday Photos`
 - Filter as you type; Enter searches subfolders on several threads; `*` `?` wildcards; `text:word` looks inside files
-- Copy, cut, paste and drag and drop that work with Explorer and other programs; undo/redo for moves and renames
-- Rename in place, or several files at once by pattern (`Trip ###`, `old => new`)
+- Copy, cut, paste and drag and drop that work with Explorer and other programs; undo/redo for moves, renames and deletions
+- Rename in place, or several files at once by pattern (`Trip ###`, `old => new`), with the new names shown while you type
 - The real Windows right-click menu, plus open in tab, copy path, archives, SHA-256
 - Archives open like folders: look around, search, open files, copy them out. Nothing in the archive is changed
 - Extracts zip, 7z, rar, tar, gz, bz2, xz, zst, cab, iso and more, with a password where needed; creates zip, 7z and tar.*
@@ -54,6 +57,7 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
 - Find duplicate files: compares whole contents, always keeps one copy, and moves the others to the Recycle Bin. Hidden folders are left out
 - Picture viewer: arrows for the next one, wheel to zoom, R to turn, F11 full screen. `...` menu > Open pictures in Feather turns it off
 - Copies many small files on several threads; anything unusual, such as a name that is taken, is left to Windows' own copying
+- Permanent deletion (Shift+Delete) runs on several threads, asks once, and never follows links
 - Preview pane (Space): text, pictures, and anything Windows can make a thumbnail of
 - Colour marks for files and folders (right-click > Colour)
 - Compare both panes (Ctrl+Shift+D): selects what the other side lacks or has in an older version
@@ -75,10 +79,12 @@ Settings: `%APPDATA%\Feather\wm.ini`.
 The taskbar is a row of floating islands: processor, memory, status and clock, a pill, your apps, free disk space, desktop. Its colours come from your
 wallpaper. Right-click the pill for options: which islands and monitors, one icon per program or per window, taskbar at the top, start with Windows, stop Explorer, go back.
 Left click on an app switches or minimizes, middle click closes, right click pins. A pinned app and its open windows share one icon.
+Turn the mouse wheel over an app to change the volume of that app only. Win+Ctrl+T keeps the current window above all others, or lets it go.
+The taskbar can hide until the mouse is at the edge of the screen; nothing runs while it waits.
 
 - **Pill**: click for the home panel with timer, to-do list, a shelf for files (drop them on the bar), notifications, calendar and your own events, and the playing song
 - **Start** (Win key): all apps as tiles in their folders, or as a list; search for apps, settings, files and commands; type a sum to get the result
-- **Quick settings** (Win+A): Wi-Fi, Bluetooth, sound, power plan, brightness, volume, quiet mode, focus timer, dark mode, screenshot, colour picker
+- **Quick settings** (Win+A): Wi-Fi, Bluetooth, sound, power plan, brightness, volume, quiet mode, focus timer, dark mode, screenshot, colour picker, auto-hide, and "Stay awake", which keeps the PC and screen on until you turn it off or Feather restarts
 - **Clipboard** (Win+V): what you copied, with search, previews, and entries to keep
 - **Alt+Tab**: live pictures of the open windows
 
@@ -88,9 +94,11 @@ The clipboard list is stored as ordinary, unencrypted files in `%APPDATA%\Feathe
 Copies that a program marks as private, as password managers do, are not stored.
 
 With `--bar`, Explorer keeps running and `^` swaps in its taskbar for the tray icons.
-With the taskbar at the top and Explorer still running, Windows keeps the strip of its own hidden taskbar at the bottom free.
+With the taskbar at the top or hidden, and Explorer still running, Feather gives your windows the strip that the hidden Windows taskbar keeps free.
 With `--shell`, Explorer is asked to exit and Feather shows the tray, notifications of tray programs, desktop, volume, Wi-Fi and
-calendar itself. A guard process starts Explorer again when Feather exits, crashes or hangs. Windows' shell setting is never
+calendar itself. A guard process starts Explorer again when Feather exits.
+If the taskbar crashes or hangs, the guard starts it again; if that happens within a minute of starting, it goes back to Windows instead.
+What happened is noted in `%APPDATA%\Feather\log.txt`, on this PC only. Windows' shell setting is never
 changed, so a restart gives normal Windows (then Feather, if "Start with Windows" is on).
 
 ## Using it instead of Explorer
@@ -102,16 +110,17 @@ Without Explorer (`--shell`): the Windows Settings app, app notifications, Task 
 panels open instead. Joining a new Wi-Fi network needs Windows; saved ones work. Desktop icons are sorted, not placed by hand.
 Weather and other things that need the network. Creating RAR files, changing files inside an archive, encrypted 7z/rar, FTP, phone (MTP) browsing.
 A move that replaced or merged existing files is not undoable for those files.
+Undoing a deletion takes the files out of the Recycle Bin, so it can't help after a permanent deletion or once the bin is emptied. It never replaces a file that has the same name now.
 
 ## Memory
 Measured after 0.2.0, on one Windows 11 PC, at rest. Your numbers will depend on pins, icons and monitors.
 
 | | Reserved | Private RAM in use |
 |---|---|---|
-| Taskbar | 2.9 MB | 2.3 MB |
+| Taskbar | 2.6 MB | 2.0 MB |
 | Desktop | 1.6 MB | 1.2 MB |
 | Guard | 0.9 MB | 0.5 MB |
-| File manager window | 6.6 MB | 3.8 MB |
+| File manager window | 6.9 MB | 4.0 MB |
 | The same, after scrolling through 300 pictures as large icons | 10.2 MB | 7.0 MB |
 | Go to or run, while open | 1.8 MB | 1.3 MB |
 | Start menu, while open | 3.5 MB | 3.0 MB |
@@ -133,7 +142,9 @@ need is given back and a crashing shell extension can't take the window down. Ic
 
 ## Thanks
 The look of the taskbar and panels follows [Smooth](https://github.com/fursonek/smooth); it is drawn by Feather's own code. Ideas for features came from
-[WinRust](https://github.com/HuhDept/WinRust) and [RustyFiles](https://github.com/gelenmedya/rustyfiles).
+[WinRust](https://github.com/HuhDept/WinRust) and [RustyFiles](https://github.com/gelenmedya/rustyfiles), and later from
+[Arke](https://github.com/Koimsurai/Arke), [Atlas](https://github.com/neondeex/atlas-filemanager), [Cajonera](https://github.com/javicordero/cajonera), [Strata](https://github.com/lgse/strata),
+[GlassShell](https://github.com/leqsiii/GlassShell) and [OpenTaskbar](https://github.com/alztrk/opentaskbar). No code was taken from any of them.
 
 ## Third-party code
 microsoft/windows-rs (`windows-sys`, `windows-link`), `miniz_oxide` and `adler2`; see THIRD-PARTY-LICENSES.txt.

@@ -36,7 +36,7 @@ pub unsafe fn fast(a: &[W]) -> Option<bool> {
     let threads = if spins(&from) || spins(to) { 1 } else { let mut i: windows_sys::Win32::System::SystemInformation::SYSTEM_INFO = zeroed(); windows_sys::Win32::System::SystemInformation::GetSystemInfo(&mut i); (i.dwNumberOfProcessors as usize).clamp(2, 8) };
     // This thread shows the progress, so the work runs on others; `j` stays here until they are done.
     let p = &j as *const Job as usize; let n = j.files.len(); let work = move || { let r = &*(p as *const Job); par(n, threads, &|i| one(&*(p as *const Job), i)); r.over.store(true, SeqCst); };
-    if !spawn(work) { return None; } progress(&j, total);
+    if !spawn(work) { return None; } progress(&j, total, "Copying");
     if j.stop.load(SeqCst) { return Some(false); } let bad = j.bad.load(SeqCst); if bad > 0 { message(&format!("{} of {} could not be copied.\n\n{}", bad, n, { let f = j.first.load(Relaxed); if f == 0 { String::from("A folder could not be made.") } else { format!("{}: {}", String::from_utf16_lossy(&j.files[(f >> 32) as usize].1), String::from_utf16_lossy(&crate::ui::error_text(f as u32))) } })); } Some(bad == 0)
 }
 unsafe fn one(j: &Job, i: usize) {
@@ -44,13 +44,38 @@ unsafe fn one(j: &Job, i: usize) {
     let ok = CopyFileExW(lp(&join(s, n)).as_ptr(), lp(&join(t, n)).as_ptr(), if *size > 1 << 20 { Some(step) } else { None }, &mut o as *mut _ as _, &j.cancel as *const _ as _, COPY_FILE_FAIL_IF_EXISTS) != 0;
     if ok { if o.last == 0 { j.done.fetch_add(*size, Relaxed); } } else if !j.stop.load(Relaxed) { let e = GetLastError(); if j.bad.fetch_add(1, Relaxed) == 0 { j.first.store((i as u64) << 32 | e as u64, Relaxed); } } j.count.fetch_add(1, Relaxed);
 }
+/// Deletes for good, after asking once. Many files at a time; links are removed, never followed. What is left, such as files that need
+/// an administrator or are in use, goes to Windows, which says why.
+pub unsafe fn wipe(a: &[W]) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    if a.iter().any(|f| f.len() < 4 || base(f).is_empty()) { return crate::helper::file_op("purge", a); }
+    let what = if a.len() == 1 { cat(&[&u("Permanently delete \""), base(&a[0]), &u("\"?")]) } else { u(&format!("Permanently delete these {} items?", a.len())) };
+    if MessageBoxW(null_mut(), z(&cat(&[&what, &u("\n\nThis can't be undone.")])).as_ptr(), uz("Feather").as_ptr(), MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND) != IDYES { return false; }
+    let mut j = Job { dirs: vec![], files: vec![], stop: AtomicBool::new(false), cancel: AtomicI32::new(0), over: AtomicBool::new(false), done: AtomicU64::new(0), count: AtomicUsize::new(0), bad: AtomicUsize::new(0), first: AtomicU64::new(0) }; let (mut links, mut total, mut i) = (vec![], 0u64, 0);
+    for f in a {
+        let mut d: WIN32_FILE_ATTRIBUTE_DATA = zeroed(); if GetFileAttributesExW(lp(f).as_ptr(), GetFileExInfoStandard, &mut d as *mut _ as _) == 0 { continue; } let t = d.dwFileAttributes;
+        if t & DIR == 0 { let s = (d.nFileSizeHigh as u64) << 32 | d.nFileSizeLow as u64; total += s; j.files.push((u32::MAX, f.clone(), s)); } else if t & FILE_ATTRIBUTE_REPARSE_POINT != 0 { links.push(f.clone()); } else { j.dirs.push((f.clone(), vec![])); }
+    }
+    while i < j.dirs.len() { let s = j.dirs[i].0.clone(); fs::each(&s, |n, a, size, _, _| { if a & DIR == 0 { total += size; j.files.push((i as u32, n.to_vec(), size)); } else if a & FILE_ATTRIBUTE_REPARSE_POINT != 0 { links.push(join(&s, n)); } else { j.dirs.push((join(&s, n), vec![])); } true }); i += 1; }
+    let threads = if spins(&a[0]) { 1 } else { 8 }; let p = &j as *const Job as usize; let n = j.files.len();
+    let work = move || { let r = &*(p as *const Job); par(n, threads, &|i| gone(&*(p as *const Job), i)); r.over.store(true, SeqCst); }; if !spawn(work) { return crate::helper::file_op("finish", a); } progress(&j, total, "Deleting");
+    if j.stop.load(SeqCst) { return false; }
+    let plain = |p: &[u16]| { let q = lp(p); if RemoveDirectoryW(q.as_ptr()) == 0 && GetFileAttributesW(q.as_ptr()) & FILE_ATTRIBUTE_READONLY != 0 { SetFileAttributesW(q.as_ptr(), FILE_ATTRIBUTE_NORMAL); RemoveDirectoryW(q.as_ptr()); } };
+    for l in &links { plain(l); } for (d, _) in j.dirs.iter().rev() { plain(d); }
+    let left: Vec<W> = a.iter().filter(|f| GetFileAttributesW(lp(f).as_ptr()) != INVALID_FILE_ATTRIBUTES).cloned().collect(); left.is_empty() || crate::helper::file_op("finish", &left)
+}
+unsafe fn gone(j: &Job, i: usize) {
+    if j.stop.load(Relaxed) { return; } let (d, n, size) = &j.files[i]; let p = if *d == u32::MAX { lp(n) } else { lp(&join(&j.dirs[*d as usize].0, n)) };
+    if DeleteFileW(p.as_ptr()) == 0 && GetLastError() == ERROR_ACCESS_DENIED { let t = GetFileAttributesW(p.as_ptr()); if t != INVALID_FILE_ATTRIBUTES && t & FILE_ATTRIBUTE_READONLY != 0 { SetFileAttributesW(p.as_ptr(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(p.as_ptr()); } }
+    j.done.fetch_add(*size, Relaxed); j.count.fetch_add(1, Relaxed);
+}
 /// Windows' own progress window, once it is clear that this takes a moment.
-unsafe fn progress(j: &Job, total: u64) {
+unsafe fn progress(j: &Job, total: u64, title: &str) {
     const CLASS: windows_sys::core::GUID = guid(0xF8383852, 0xFCD3, 0x11D1, [0xA6, 0xB9, 0, 0x60, 0x97, 0xDF, 0x5B, 0xD4]); const IID: windows_sys::core::GUID = guid(0xEBBC7C04, 0x315E, 0x11D2, [0xB6, 0x2F, 0, 0x60, 0x97, 0xDF, 0x5B, 0xD4]);
     let t0 = GetTickCount64(); let mut d: P = null_mut();
     while !j.over.load(SeqCst) {
         Sleep(if GetTickCount64() - t0 < 300 { 2 } else { 60 });
-        if d.is_null() && GetTickCount64() - t0 > 900 && j.done.load(Relaxed) < total / 10 * 9 { if CoCreateInstance(&CLASS, null_mut(), CLSCTX_ALL, &IID, &mut d) >= 0 && !d.is_null() { vt::<unsafe extern "system" fn(P, *const u16) -> i32>(d, 5)(d, uz("Copying").as_ptr()); vt::<unsafe extern "system" fn(P, HWND, P, u32, *const c_void) -> i32>(d, 3)(d, null_mut(), null_mut(), 2, null()); } else { d = null_mut(); } }
+        if d.is_null() && GetTickCount64() - t0 > 900 && j.done.load(Relaxed) < total / 10 * 9 { if CoCreateInstance(&CLASS, null_mut(), CLSCTX_ALL, &IID, &mut d) >= 0 && !d.is_null() { vt::<unsafe extern "system" fn(P, *const u16) -> i32>(d, 5)(d, uz(title).as_ptr()); vt::<unsafe extern "system" fn(P, HWND, P, u32, *const c_void) -> i32>(d, 3)(d, null_mut(), null_mut(), 2, null()); } else { d = null_mut(); } }
         if !d.is_null() { let c = j.count.load(Relaxed); vt::<unsafe extern "system" fn(P, u64, u64) -> i32>(d, 9)(d, j.done.load(Relaxed), total.max(1)); vt::<unsafe extern "system" fn(P, u32, *const u16, i32, *const c_void) -> i32>(d, 10)(d, 1, uz(&format!("{} of {} files, {} of {}", c, j.files.len(), size_text(j.done.load(Relaxed)), size_text(total))).as_ptr(), 0, null()); if vt::<unsafe extern "system" fn(P) -> i32>(d, 7)(d) != 0 { j.stop.store(true, SeqCst); j.cancel.store(1, SeqCst); } }
     }
     if !d.is_null() { vt::<unsafe extern "system" fn(P) -> i32>(d, 4)(d); release(d); }

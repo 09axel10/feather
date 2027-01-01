@@ -74,17 +74,31 @@ pub unsafe fn intruder(main: HWND) {
 
 /// `--guard <pid>`: waits next to the taskbar. If that ends, crashes or hangs, the normal Windows shell is put back.
 pub unsafe fn guard(pid: u32) {
-    let p = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, 0, pid); let mut stuck = 0;
+    let p = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid); let (mut stuck, mut alone, t0) = (0, false, GetTickCount64());
     while !p.is_null() && WaitForSingleObject(p, 5000) == WAIT_TIMEOUT {
-        let w = find("FeatherBar"); if w.is_null() || owner(w) != pid { continue; }
+        let w = find("FeatherBar"); if w.is_null() || owner(w) != pid { continue; } alone = active();
         let mut r = 0; if SendMessageTimeoutW(w, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 4000, &mut r) == 0 { stuck += 1; } else { stuck = 0; } if stuck >= 4 { TerminateProcess(p, 1); }
     }
-    if GetSystemMetrics(SM_SHUTTINGDOWN) != 0 { return; } restore();
+    if GetSystemMetrics(SM_SHUTTINGDOWN) != 0 { return; }
+    let mut code = 0; if p.is_null() || GetExitCodeProcess(p, &mut code) == 0 { code = 0; }
+    if code == 0 { log("Taskbar closed."); restore(); return; }
+    let why = if stuck >= 4 { u("it stopped responding") } else if code >> 24 == 0x0F { u(&format!("internal error {:06x}", code & 0xff_ffff)) } else { u(&format!("ended with code {:08x}", code)) };
+    // Started again only if it had been working for a while; a second end soon after brings Windows back.
+    let long = if cfg!(feature = "hidden-desktop-tests") && !env("FEATHER_SOON").is_empty() { 2000 } else { 60_000 };
+    let mut again = GetTickCount64() - t0 > long;
+    if again { me(if alone { "--shell-run" } else { "--bar" }); let t = GetTickCount64(); while find("FeatherBar").is_null() { if GetTickCount64() - t > 8000 { again = false; break; } Sleep(50); } }
+    log(&format!("Taskbar stopped: {}. {}", String::from_utf16_lossy(&why), if again { "Started again." } else { "Back to Windows." }));
+    if !again { restore(); }
+}
+/// Adds a line to `log.txt`, which keeps the latest 16 KB. Only ever says what happened to Feather itself.
+unsafe fn log(what: &str) {
+    let p = join(&env("APPDATA"), &u("Feather\\log.txt")); let mut b = crate::fs::read(&p, 1 << 16).unwrap_or_default(); if b.len() > 16_000 { let n = b.len() - 8000; let n = n + b[n..].iter().position(|&c| c == 10).map_or(0, |i| i + 1); b.drain(..n); }
+    let mut t: SYSTEMTIME = zeroed(); GetLocalTime(&mut t); b.extend_from_slice(format!("{}-{:02}-{:02} {:02}:{:02}:{:02}  {}\r\n", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, what).as_bytes()); crate::fs::write(&p, &b);
 }
 /// Brings the Windows desktop and taskbar back, whatever state things are in.
 pub unsafe fn restore() {
     let d = find("FeatherDesktop"); if !d.is_null() { PostMessageW(d, WM_CLOSE, 0, 0); gone("FeatherDesktop", 3000); }
-    bar::windows_bars(true); if cfg!(feature = "hidden-desktop-tests") { crate::ini::save("restored.ini", &[("ok", u("1"))]); return; }
+    bar::windows_bars(true); bar::give_back(); if cfg!(feature = "hidden-desktop-tests") { crate::ini::save("restored.ini", &[("ok", u("1"))]); return; }
     // `--bar-stop` and the guard both get here, and Windows often restarts Explorer by itself. A start too many opens a stray folder window.
     let m = CreateMutexW(null(), 0, uz("FeatherRestore").as_ptr()); WaitForSingleObject(m, 40_000);
     let t = GetTickCount64(); while find("Shell_TrayWnd").is_null() && GetTickCount64() - t < 3000 { Sleep(100); }

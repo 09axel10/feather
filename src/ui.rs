@@ -23,21 +23,26 @@ struct Side { label: W, path: W, glyph: u16, used: i32, pin: bool }
 #[derive(Clone, Copy, PartialEq)]
 enum Act { None, Cmd(u32), Tab(usize, usize), Close(usize, usize), Side(usize), Bin }
 struct Hit { r: RECT, act: Act }
-enum Undo { Rename(Vec<(W, W)>), Move(Vec<(W, W)>) }
+enum Undo { Rename(Vec<(W, W)>), Move(Vec<(W, W)>), Delete(Vec<W>, u64) }
+/// Now, as Windows notes it for deleted files.
+unsafe fn clock() -> u64 { let mut t: FILETIME = zeroed(); windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime(&mut t); (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64 }
 struct App {
     h: HWND, addr: HWND, find: HWND, text: HWND, panes: [Pane; 2], act: usize, dual: bool, preview: bool, hidden: bool, view: u8, dark: bool, theme: u8,
     font: HFONT, bold: HFONT, glyph: HFONT, dpi: i32, side: Vec<Side>, pins: Vec<W>, scroll: i32, hits: Vec<Hit>, hover: Act, status: W, note: W,
     undo: Vec<Undo>, redo: Vec<Undo>, closed: Vec<W>, exts: BTreeMap<W, (i32, u16)>, types: Vec<W>, drag: Vec<W>, dropto: Option<W>, hilite: (usize, i32),
     bmp: HBITMAP, pgen: u32, pfile: W, fieldbr: HBRUSH, bgbr: HBRUSH, track: bool, ole: bool, single: bool, photos: bool, tags: BTreeMap<W, u8>,
     big: HIMAGELIST, blank: HIMAGELIST, pics: BTreeMap<W, Pic>, want: Vec<(W, W, u64)>, turn: u32, fetching: bool, visited: Vec<W>,
+    k: Colors, small: HIMAGELIST, tall: HIMAGELIST, base: Look, folders: BTreeMap<W, Look>, made: W,
 }
+/// View (0 to 2), the column it is sorted by, and whether from the top down.
+type Look = (u8, u8, bool);
 /// A small picture of a file's contents. `seen`: in which round of painting it was last used.
 struct Pic { b: HBITMAP, w: i32, h: i32, time: u64, seen: u32 }
 impl Drop for Pic { fn drop(&mut self) { if !self.b.is_null() { unsafe { DeleteObject(self.b as _); } } } }
 static mut APP: *mut App = null_mut();
 fn app() -> &'static mut App { unsafe { &mut *APP } }
 fn px(n: i32) -> i32 { n * app().dpi / 96 }
-fn colors() -> &'static Colors { if app().dark { &theme::DARK } else { &theme::LIGHT } }
+fn colors() -> &'static Colors { &app().k }
 unsafe fn send(h: HWND, m: u32, w: usize, l: isize) -> isize { SendMessageW(h, m, w, l) }
 fn rc(l: i32, t: i32, r: i32, b: i32) -> RECT { RECT { left: l, top: t, right: r, bottom: b } }
 fn inside(r: &RECT, x: i32, y: i32) -> bool { x >= r.left && x < r.right && y >= r.top && y < r.bottom }
@@ -72,9 +77,20 @@ unsafe fn unwatch(p: usize) { let w = &mut app().panes[p].watch; if *w != 0 { Fi
 unsafe fn show(p: usize) {
     let a = app(); let pane = &mut a.panes[p];
     unwatch(p); pane.filter.clear(); pane.search = false; pane.l = Listing::default(); send(pane.list, LVM_SETITEMCOUNT, 0, 0);
+    look(p);
     // A new location owes nothing to the old one's undisplayed selection.
     pane.busy = true; reload(p, false); arrows(p); if p == a.act { fields(); } layout();
 }
+/// Each folder comes back the way it was last shown.
+unsafe fn look(p: usize) {
+    let a = app(); let k = low(a.panes[p].path()); let v = a.folders.get(&k).copied().unwrap_or(a.base); let t = a.panes[p].tab(); t.col = v.1; t.desc = v.2; if p == a.act && v.0 != a.view { set_view(v.0); }
+}
+unsafe fn keep_look(p: usize) {
+    let a = app(); if a.panes[p].search { return; } let t = a.panes[p].tab().clone(); let (k, v) = (low(&t.path), (a.view, t.col, t.desc));
+    if v == a.base { a.folders.remove(&k); } else { if a.folders.len() >= 500 { a.folders.pop_first(); } a.folders.insert(k, v); } save_looks();
+}
+unsafe fn save_looks() { let v: Vec<(String, W)> = app().folders.iter().map(|(k, v)| (format!("{}{}{}", v.0, v.1, v.2 as u8), k.clone())).collect(); let v: Vec<(&str, W)> = v.iter().map(|x| (x.0.as_str(), x.1.clone())).collect(); ini::save("views.ini", &v); }
+fn read_look(t: &str) -> Look { let b = t.as_bytes(); let d = |i: usize, max: u8| b.get(i).map_or(0, |c| c.wrapping_sub(48)).min(max); (d(0, 2), d(1, 3), d(2, 1) == 1) }
 unsafe fn navigate(p: usize, to: W) {
     if !to.is_empty() && arc::inside(&to).is_none() { let v = &mut app().visited; if v.last() != Some(&to) { v.push(to.clone()); if v.len() > 100 { v.remove(0); } } }
     let t = app().panes[p].tab(); if t.path != to { let old = core::mem::replace(&mut t.path, to); t.back.push(old); if t.back.len() > 50 { t.back.remove(0); } t.fwd.clear(); }
@@ -197,7 +213,7 @@ unsafe fn transfer(copy: bool, dest: W, files: Vec<W>) {
     let mut a = vec![dest]; a.extend(files); helper::run(app().h, if copy { "copy" } else { "move" }, &a);
 }
 unsafe fn revert(undo: bool) {
-    let a = app(); let Some(x) = (if undo { a.undo.pop() } else { a.redo.pop() }) else { note(&u("Nothing to undo. Deleted files can be restored from the Recycle Bin.")); return };
+    let a = app(); let Some(x) = (if undo { a.undo.pop() } else { a.redo.pop() }) else { note(&u("Nothing to undo")); return };
     let flip = |v: &Vec<(W, W)>| v.iter().rev().map(|(f, t)| (t.clone(), f.clone())).collect::<Vec<_>>();
     let inv = match &x {
         Undo::Rename(v) => { for (f, t) in v.iter().rev() { if exists(t) && (!exists(f) || eqi(f, t)) { MoveFileW(lp(t).as_ptr(), lp(f).as_ptr()); } } Undo::Rename(flip(v)) }
@@ -206,6 +222,11 @@ unsafe fn revert(undo: bool) {
             for (f, t) in v { if exists(t) && !exists(f) { by.entry(parent(f)).or_default().push(t.clone()); } }
             for (d, fs) in by { let mut l = vec![d]; l.extend(fs); helper::run(a.h, "move", &l); }
             Undo::Move(flip(v))
+        }
+        Undo::Delete(v, t) => {
+            if undo { let mut l = vec![u(&format!("{}", t))]; l.extend(v.iter().cloned()); helper::run(a.h, "restore", &l); a.redo.push(Undo::Delete(v.clone(), *t)); note(&u(&format!("Bringing back {} item(s) from the Recycle Bin...", v.len()))); }
+            else { a.undo.push(Undo::Delete(v.clone(), clock())); helper::run(a.h, "delete", v); }
+            return;
         }
     };
     if undo { a.redo.push(inv) } else { a.undo.push(inv) }
@@ -231,7 +252,9 @@ pub unsafe fn clip_text(h: HWND, t: &[u16]) {
 pub unsafe fn dropped(h: HDROP) -> Vec<W> { (0..DragQueryFileW(h, u32::MAX, null_mut(), 0)).map(|i| { let n = DragQueryFileW(h, i, null_mut(), 0) as usize; let mut b = vec![0u16; n + 1]; DragQueryFileW(h, i, b.as_mut_ptr(), n as u32 + 1); b.truncate(n); b }).collect() }
 unsafe fn paste() {
     let a = app(); let dest = a.panes[a.act].path().clone(); if dest.is_empty() { return; } let (files, cut) = clip_get(a.h);
-    if files.is_empty() { note(&u("There are no files on the clipboard")); } else { transfer(!cut, dest, files); }
+    if !files.is_empty() { transfer(!cut, dest, files); return; }
+    // A copied picture or text becomes a file.
+    let Some((name, ext)) = helper::pasted() else { note(&u("There is nothing on the clipboard that could be a file")); return }; let to = helper::unique(&dest, &u(name), ext); a.made = base(&to).to_vec(); helper::run(a.h, "pasteas", &[to]);
 }
 /// Files on the clipboard, and whether they were cut (then the clipboard is emptied: they can be moved only once).
 pub unsafe fn clip_get(h: HWND) -> (Vec<W>, bool) {
@@ -263,12 +286,17 @@ fn pattern(pat: &[u16], file: &[u16], n: usize) -> W {
     while i < pat.len() { match pat[i] { 42 => o.extend_from_slice(stem), 35 => { let mut w = 1; while pat.get(i + 1) == Some(&35) { w += 1; i += 1; } o.extend(format!("{:0w$}", n, w = w).encode_utf16()); } c => o.push(c) } i += 1; }
     o.extend_from_slice(tail); o
 }
+/// The new path of every file, and what is wrong with them, if anything.
+unsafe fn plan(pat: &[u16], files: &[W]) -> (Vec<W>, W) {
+    let to: Vec<W> = files.iter().enumerate().map(|(i, f)| join(&parent(f), &pattern(pat, f, i + 1))).collect();
+    let bad = if to.iter().any(|t| { let n = base(t); n.is_empty() || n.iter().any(|&c| c < 32 || [34, 42, 47, 58, 60, 62, 63, 124].contains(&c)) }) || pat.contains(&92) { u("A name can't be empty or contain \\ / : * ? \" < > |") }
+        else if to.iter().map(|t| low(t)).collect::<BTreeSet<W>>().len() != to.len() { u("Two files would get the same name. Add a # counter") }
+        else if let Some((_, t)) = files.iter().zip(&to).find(|(f, t)| !eqi(f, t) && exists(t)) { cat(&[&u("Already exists: "), base(t)]) } else { vec![] };
+    (to, bad)
+}
 unsafe fn bulk(files: Vec<W>) {
-    let Some(pat) = prompt("Rename several files", "* = old name, ### = counter      or:  old => new", &u("* (#)")) else { return };
-    let to: Vec<W> = files.iter().enumerate().map(|(i, f)| join(&parent(f), &pattern(&pat, f, i + 1))).collect();
-    let uniq: BTreeSet<W> = to.iter().map(|t| low(t)).collect();
-    if uniq.len() != to.len() { note(&u("Nothing renamed: two files would get the same name. Add a # counter.")); return; }
-    if let Some((_, t)) = files.iter().zip(&to).find(|(f, t)| !eqi(f, t) && exists(t)) { note(&cat(&[&u("Nothing renamed: already exists: "), base(t)])); return; }
+    let Some(pat) = prompt("Rename several files", "* = old name, ### = counter      or:  old => new", &u("* (#)"), &files) else { return };
+    let (to, bad) = plan(&pat, &files); if !bad.is_empty() { note(&cat(&[&u("Nothing renamed: "), &bad])); return; }
     let mut done = vec![]; let mut err = 0;
     for (f, t) in files.iter().zip(&to) { if f == t { continue; } if MoveFileW(lp(f).as_ptr(), lp(t).as_ptr()) == 0 { err = GetLastError(); break; } done.push((f.clone(), t.clone())); }
     note(&cat(&[&u(&format!("Renamed {} of {}. ", done.len(), files.len())), &if err != 0 { error_text(err) } else { vec![] }]));
@@ -278,20 +306,27 @@ unsafe fn bulk(files: Vec<W>) {
 }
 
 // ---------------------------------------------------------------- small input window
-struct Prompt { edit: HWND, hint: W, done: i32 }
+struct Prompt { edit: HWND, hint: W, done: i32, files: Vec<W>, to: Vec<W>, bad: W }
+const SHOWN: usize = 8;
 static mut PROMPT: *mut Prompt = null_mut();
 unsafe extern "system" fn prompt_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         WM_CLOSE => { (*PROMPT).done = 2; 0 }
+        WM_COMMAND if (w >> 16) as u32 == EN_CHANGE && !(*PROMPT).files.is_empty() => { let q = &mut *PROMPT; (q.to, q.bad) = plan(&get_text(l as _), &q.files); let mut r = zeroed(); GetClientRect(h, &mut r); r.top = px(76); InvalidateRect(h, &r, 1); 0 }
         WM_CTLCOLOREDIT => edit_color(w as _),
-        WM_ERASEBKGND => { let mut r = zeroed(); GetClientRect(h, &mut r); fill(w as _, &r, colors().panel); let mut t = rc(px(16), px(12), r.right - px(16), px(36)); text(w as _, app().font, &(*PROMPT).hint, &mut t, colors().dim, 0); let b = rc(px(14), px(40), r.right - px(14), px(72)); round(w as _, &b, colors().field, colors().line); 1 }
+        WM_ERASEBKGND => { let mut r = zeroed(); GetClientRect(h, &mut r); fill(w as _, &r, colors().panel); let mut t = rc(px(16), px(12), r.right - px(16), px(36)); text(w as _, app().font, &(*PROMPT).hint, &mut t, colors().dim, 0); let b = rc(px(14), px(40), r.right - px(14), px(72)); round(w as _, &b, colors().field, colors().line);
+            // Before and after of the first few files.
+            let q = &*PROMPT; let (dc, mid) = (w as HDC, (r.left + r.right) / 2); let mut y = px(82);
+            for (f, t) in q.files.iter().zip(&q.to).take(SHOWN) { text(dc, app().font, base(f), &mut rc(px(16), y, mid - px(14), y + px(22)), colors().dim, 0); text(dc, app().font, &[0x2192], &mut rc(mid - px(12), y, mid + px(8), y + px(22)), colors().dim, 0); text(dc, app().font, base(t), &mut rc(mid + px(10), y, r.right - px(16), y + px(22)), if f == t { colors().dim } else { colors().text }, 0); y += px(22); }
+            if !q.files.is_empty() { let more = q.files.len().saturating_sub(SHOWN); let (t, c) = if !q.bad.is_empty() { (q.bad.clone(), 0x5A6CFF) } else if more > 0 { (u(&format!("and {} more", more)), colors().dim) } else { (vec![], 0) }; text(dc, app().font, &t, &mut rc(px(16), y + px(2), r.right - px(16), y + px(26)), c, 0); }
+            1 }
         _ => DefWindowProcW(h, m, w, l),
     }
 }
-unsafe fn prompt(title: &str, hint: &str, init: &[u16]) -> Option<W> {
+unsafe fn prompt(title: &str, hint: &str, init: &[u16], files: &[W]) -> Option<W> {
     let a = app(); let cls = uz("FeatherPrompt"); let mut wc: WNDCLASSW = zeroed(); wc.lpfnWndProc = Some(prompt_proc); wc.lpszClassName = cls.as_ptr(); wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW); RegisterClassW(&wc);
-    let mut st = Prompt { edit: null_mut(), hint: u(hint), done: 0 }; PROMPT = &mut st;
-    let mut r = zeroed(); GetWindowRect(a.h, &mut r); let (w, h) = (px(460), px(130));
+    let mut st = Prompt { edit: null_mut(), hint: u(hint), done: 0, files: files.to_vec(), to: vec![], bad: vec![] }; if !files.is_empty() { (st.to, st.bad) = plan(init, files); } PROMPT = &mut st;
+    let mut r = zeroed(); GetWindowRect(a.h, &mut r); let (w, h) = if files.is_empty() { (px(460), px(130)) } else { (px(620), px(160) + px(22) * files.len().min(SHOWN) as i32) };
     let d = CreateWindowExW(WS_EX_DLGMODALFRAME, cls.as_ptr(), uz(title).as_ptr(), WS_POPUP | WS_CAPTION | WS_SYSMENU, (r.left + r.right - w) / 2, (r.top + r.bottom - h) / 2, w, h, a.h, null_mut(), null_mut(), null());
     theme::apply(d, a.dark);
     let mut c = zeroed(); GetClientRect(d, &mut c);
@@ -300,7 +335,7 @@ unsafe fn prompt(title: &str, hint: &str, init: &[u16]) -> Option<W> {
     EnableWindow(a.h, 0); ShowWindow(d, SW_SHOW); SetFocus(st.edit);
     let mut m: MSG = zeroed();
     while (*PROMPT).done == 0 && GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
-        if m.message == WM_KEYDOWN && m.wParam == VK_RETURN as usize { (*PROMPT).done = 1; } else if m.message == WM_KEYDOWN && m.wParam == VK_ESCAPE as usize { (*PROMPT).done = 2; } else { TranslateMessage(&m); DispatchMessageW(&m); }
+        if m.message == WM_KEYDOWN && m.wParam == VK_RETURN as usize { if (*PROMPT).bad.is_empty() { (*PROMPT).done = 1; } else { MessageBeep(0); } } else if m.message == WM_KEYDOWN && m.wParam == VK_ESCAPE as usize { (*PROMPT).done = 2; } else { TranslateMessage(&m); DispatchMessageW(&m); }
     }
     let t = get_text(st.edit); let ok = (*PROMPT).done == 1; EnableWindow(a.h, 1); DestroyWindow(d); SetFocus(a.panes[a.act].list); if ok && !t.is_empty() { Some(t) } else { None }
 }
@@ -322,7 +357,8 @@ unsafe fn command(id: u32) {
         cmd::BACK => history(p, true), cmd::FORWARD => history(p, false), cmd::UP => up(p),
         cmd::REFRESH => { sidebar(); reload(p, true); }
         cmd::NEWDIR => create(true), cmd::NEWFILE => create(false),
-        cmd::VIEW => set_view((a.view + 1) % 3), cmd::DETAILS => set_view(0), cmd::LIST => set_view(1), cmd::ICONS => set_view(2),
+        cmd::VIEW | cmd::DETAILS | cmd::LIST | cmd::ICONS => { set_view(match id { cmd::VIEW => (a.view + 1) % 3, cmd::DETAILS => 0, cmd::LIST => 1, _ => 2 }); keep_look(p); }
+        cmd::VIEWALL => { let t = a.panes[p].tab(); a.base = (a.view, t.col, t.desc); a.folders.clear(); save_looks(); note(&u("All folders now look like this one, until you change them")); }
         cmd::DUAL => {
             a.dual = !a.dual;
             if a.dual { if a.panes[1].tabs.is_empty() { let t = a.panes[0].path().clone(); a.panes[1].tabs.push(Tab { path: t, ..Default::default() }); } layout(); show(1); }
@@ -338,7 +374,7 @@ unsafe fn command(id: u32) {
         cmd::REOPEN => if let Some(t) = a.closed.pop() { new_tab(p, t, true) },
         cmd::NEXTTAB | cmd::PREVTAB => { let q = &mut a.panes[p]; let n = q.tabs.len(); if n > 1 { q.cur = (q.cur + if id == cmd::NEXTTAB { 1 } else { n - 1 }) % n; q.keep = None; show(p); } }
         cmd::COPY => clip_files(false), cmd::CUT => clip_files(true), cmd::PASTE => paste(),
-        cmd::DELETE | cmd::PURGE => { let s = picked(p); if !s.is_empty() && !a.panes[p].path().is_empty() { helper::run(h, if id == cmd::DELETE { "delete" } else { "purge" }, &s); } }
+        cmd::DELETE | cmd::PURGE => { let s = picked(p); if !s.is_empty() && !a.panes[p].path().is_empty() { if id == cmd::DELETE { a.undo.push(Undo::Delete(s.clone(), clock())); a.redo.clear(); } helper::run(h, if id == cmd::DELETE { "delete" } else { "purge" }, &s); } }
         cmd::RENAME => { let s = picked(p); if a.panes[p].path().is_empty() { } else if s.len() > 1 { bulk(s); } else if let Some(&r) = rows(p).first() { SetFocus(a.panes[p].list); send(a.panes[p].list, LVM_EDITLABELW, r, 0); } }
         cmd::SELALL => state(a.panes[p].list, -1, 2, 2),
         cmd::INVERT => { let s: BTreeSet<usize> = rows(p).into_iter().collect(); for r in 0..a.panes[p].l.view.len() { state(a.panes[p].list, r as i32, if s.contains(&r) { 0 } else { 2 }, 2); } }
@@ -363,7 +399,7 @@ unsafe fn command(id: u32) {
             let on = shellreg::is_default();
             if on || ask("Open folders, drives and Win+E in Feather instead of File Explorer?\n\nThis changes settings for your account only and can be turned off from this same menu. Turn it off before deleting or moving Feather.") { let ok = shellreg::set_default(!on); note(&u(if !ok { "Could not change the setting" } else if on { "File Explorer is the default again" } else { "Feather is now the default file manager" })); }
         }
-        cmd::THEME => { a.theme = (a.theme + 1) % 3; retheme(); note(&u(["Theme: follow Windows", "Theme: dark", "Theme: light"][a.theme as usize])); }
+        cmd::THEME => { a.theme = (a.theme + 1) % 4; if a.theme == 3 && crate::glass::accent(true).is_none() { crate::shell::me("--glass"); } retheme(); note(&u(["Theme: follow Windows", "Theme: dark", "Theme: light", "Theme: wallpaper colours"][a.theme as usize])); }
         cmd::EMPTYBIN => { SHEmptyRecycleBinW(h, null(), 0); }
         cmd::COMPARE => compare(),
         cmd::SPACE => { let s = picked(p); let t = s.into_iter().next().filter(|f| is_dir(f)).unwrap_or_else(|| a.panes[p].path().clone()); let mut l = cat(&[&[34], &exe(), &u("\" --space \""), &t, &u(if t.last() == Some(&92) { "\\\"" } else { "\"" }), &[0]]); launch(&mut l); }
@@ -478,6 +514,8 @@ unsafe fn prev_rect() -> RECT { let a = app(); let mut c: RECT = zeroed(); GetCl
 
 unsafe fn fill(dc: HDC, r: &RECT, c: u32) { SetDCBrushColor(dc, c); FillRect(dc, r, GetStockObject(DC_BRUSH) as _); }
 unsafe fn round(dc: HDC, r: &RECT, c: u32, line: u32) { SetDCBrushColor(dc, c); SetDCPenColor(dc, line); SelectObject(dc, GetStockObject(DC_BRUSH)); SelectObject(dc, GetStockObject(DC_PEN)); RoundRect(dc, r.left, r.top, r.right, r.bottom, px(8), px(8)); }
+/// A thin bar with round ends.
+unsafe fn bar4(dc: HDC, r: &RECT, c: u32) { SetDCBrushColor(dc, c); SetDCPenColor(dc, c); SelectObject(dc, GetStockObject(DC_BRUSH)); SelectObject(dc, GetStockObject(DC_PEN)); RoundRect(dc, r.left, r.top, r.right, r.bottom, px(3), px(3)); }
 unsafe fn text(dc: HDC, f: HFONT, t: &[u16], r: &mut RECT, c: u32, fl: u32) { if t.is_empty() { return; } SelectObject(dc, f); SetTextColor(dc, c); SetBkMode(dc, TRANSPARENT as i32); DrawTextW(dc, t.as_ptr(), t.len() as i32, r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS | fl); }
 unsafe fn paint(dc: HDC) {
     let a = app(); let k = colors(); let mut c: RECT = zeroed(); GetClientRect(a.h, &mut c); fill(dc, &c, k.panel);
@@ -494,7 +532,8 @@ unsafe fn paint(dc: HDC) {
                 text(dc, a.glyph, &[g], &mut r, if lit { k.accent } else if on { k.text } else { k.line }, DT_CENTER);
             }
             Act::Tab(p, i) => {
-                let cur = a.panes[p].cur == i; if cur { fill(dc, &r, k.bg); if p == a.act { fill(dc, &rc(r.left, r.top, r.right, r.top + px(2)), k.accent); } } else if hot { fill(dc, &r, k.hot); }
+                let cur = a.panes[p].cur == i; if cur || hot { let s = SaveDC(dc); IntersectClipRect(dc, r.left, r.top, r.right, r.bottom); let c = if cur { k.bg } else { k.hot }; round(dc, &rc(r.left, r.top + px(2), r.right, r.bottom + px(8)), c, c); RestoreDC(dc, s); }
+                if cur && p == a.act { bar4(dc, &rc(r.left + px(10), r.bottom - px(4), r.left + px(34), r.bottom - px(1)), k.accent); }
                 r.left += px(10); r.right -= px(28); text(dc, a.font, &title(&a.panes[p].tabs[i].path), &mut r, if cur { k.text } else { k.dim }, 0);
             }
             Act::Close(..) => { if hot { round(dc, &r, k.sel, k.sel); } SetTextColor(dc, k.dim); text(dc, a.font, &[0xD7], &mut r, k.dim, DT_CENTER); }
@@ -503,7 +542,7 @@ unsafe fn paint(dc: HDC) {
                 if cur || hot || drop { round(dc, &r, if cur || drop { k.sel } else { k.hot }, if drop { k.accent } else { k.panel }); }
                 let mut g = rc(r.left + px(8), r.top, r.left + px(28), if s.used >= 0 { r.top + px(28) } else { r.bottom }); text(dc, a.glyph, &[s.glyph], &mut g, if cur { k.accent } else { k.dim }, 0);
                 let mut t = rc(r.left + px(34), r.top, r.right - px(6), g.bottom); text(dc, a.font, &s.label, &mut t, k.text, 0);
-                if s.used >= 0 && r.bottom - r.top >= px(34) { let b = rc(t.left, r.bottom - px(9), t.right, r.bottom - px(5)); fill(dc, &b, k.line); fill(dc, &rc(b.left, b.top, b.left + (b.right - b.left) * s.used / 100, b.bottom), if s.used > 90 { 0x3a3ae0 } else { k.accent }); }
+                if s.used >= 0 && r.bottom - r.top >= px(34) { let b = rc(t.left, r.bottom - px(9), t.right, r.bottom - px(5)); bar4(dc, &b, k.line); if s.used > 0 { bar4(dc, &rc(b.left, b.top, b.left + ((b.right - b.left) * s.used / 100).max(px(4)), b.bottom), if s.used > 90 { 0x3a3ae0 } else { k.accent }); } }
             }
             Act::Bin => { if hot { round(dc, &r, k.hot, k.panel); } let mut g = r; g.left += px(8); text(dc, a.glyph, &[0xE74D], &mut g, k.dim, 0); r.left += px(34); text(dc, a.font, &u("Recycle Bin"), &mut r, k.text, 0); }
             Act::None => {}
@@ -618,6 +657,24 @@ unsafe fn tile(p: usize, row: usize, dc: HDC) {
     } }
     let (mut w, mut h) = (0, 0); ImageList_GetIconSize(a.big, &mut w, &mut h); ImageList_Draw(a.big, icon(p, row).0, dc, cx - w / 2, cy - h / 2, ILD_TRANSPARENT | if faint { ILD_BLEND50 } else { 0 });
 }
+/// One file in the list: the mark behind it, its icon or picture, and its texts.
+unsafe fn row(p: usize, i: usize, dc: HDC, hot: bool) {
+    const TAG: [u32; 7] = [0, 0x5b5bf2, 0x3c96f5, 0x32c3f0, 0x6cc65a, 0xf6a24a, 0xe87fb4];
+    let a = app(); let k = colors(); let l = a.panes[p].list; let Some(e) = a.panes[p].l.at(i).copied() else { return }; let part = |what: u32| { let mut r = rc(what as i32, 0, 0, 0); send(l, LVM_GETITEMRECT, i, &mut r as *mut _ as isize); r };
+    let on = send(l, LVM_GETITEMSTATE, i, (LVIS_SELECTED | LVIS_FOCUSED | LVIS_DROPHILITED) as isize) as u32; let here = GetFocus() == l; let (sel, drop) = (on & LVIS_SELECTED != 0, on & LVIS_DROPHILITED != 0);
+    let all = part(if a.view == 0 { LVIR_BOUNDS } else { LVIR_SELECTBOUNDS }); let m = if a.view == 0 { rc(all.left + px(4), all.top + 1, all.right - px(4), all.bottom - 1) } else { rc(all.left + 1, all.top + 1, all.right - 1, all.bottom - 1) };
+    let back = if drop { theme::mix(k.bg, k.accent, 110) } else if sel && here { theme::mix(k.bg, k.accent, if hot { 76 } else { 60 }) } else if sel { k.sel } else if hot { k.hot } else { k.bg }; let ring = on & LVIS_FOCUSED != 0 && here && !sel;
+    if back != k.bg || ring { round(dc, &m, back, if drop { k.accent } else if ring { k.line } else { back }); }
+    if sel && here && a.view == 0 { let y = (m.top + m.bottom) / 2; let b = rc(m.left, y - px(7), m.left + px(3), y + px(7)); SetDCBrushColor(dc, k.accent); SetDCPenColor(dc, k.accent); SelectObject(dc, GetStockObject(DC_BRUSH)); SelectObject(dc, GetStockObject(DC_PEN)); RoundRect(dc, b.left, b.top, b.right, b.bottom, px(3), px(3)); }
+    let faint = e.attr & FILE_ATTRIBUTE_HIDDEN != 0; let tag = if a.tags.is_empty() { None } else { full(p, i).and_then(|f| a.tags.get(&low(&f)).copied()) }; let ink = tag.map_or(if faint { k.dim } else { k.text }, |t| TAG[t as usize]);
+    let words = |c: i32| { let mut b = [0u16; 520]; let mut t: LVITEMW = zeroed(); t.mask = LVIF_TEXT; t.iItem = i as i32; t.iSubItem = c; t.pszText = b.as_mut_ptr(); t.cchTextMax = 520; cell(p, &mut t); cut(&b).to_vec() };
+    if a.view == 2 {
+        tile(p, i, dc); let mut r = part(LVIR_LABEL); r.left += px(2); r.right -= px(2); let t = words(0); SelectObject(dc, a.font); SetTextColor(dc, ink); SetBkMode(dc, TRANSPARENT as i32); DrawTextW(dc, t.as_ptr(), t.len() as i32, &mut r, DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS | DT_NOPREFIX); return;
+    }
+    let (mut w, mut h) = (0, 0); ImageList_GetIconSize(a.small, &mut w, &mut h); let q = part(LVIR_ICON); let x = q.left + if a.view == 0 { px(8) } else { px(4) }; ImageList_Draw(a.small, icon(p, i).0, dc, x, (q.top + q.bottom - h) / 2, ILD_TRANSPARENT | if faint { ILD_BLEND50 } else { 0 });
+    let mut r = part(LVIR_LABEL); r.left = x + w + px(7); r.right -= px(4); text(dc, a.font, &words(0), &mut r, ink, 0);
+    if a.view == 0 { for c in 1..4 { let mut r = rc(LVIR_BOUNDS as i32, c, 0, 0); if send(l, LVM_GETSUBITEMRECT, i, &mut r as *mut _ as isize) == 0 || r.right - r.left < px(20) { continue; } r.left += px(7); r.right -= px(7); text(dc, a.font, &words(c), &mut r, if sel { k.text } else { k.dim }, if c == 1 { DT_RIGHT } else { 0 }); } }
+}
 type Pics = Vec<(W, u64, crate::icons::Got)>;
 /// Fetches what the last painting missed, in small portions so that the first ones show early.
 unsafe fn fetch_pics() {
@@ -653,25 +710,29 @@ unsafe fn arrows(p: usize) {
 unsafe fn set_view(v: u8) { let a = app(); a.view = v; if v != 2 { a.pics.clear(); a.want.clear(); } for q in &a.panes { send(q.list, LVM_SETVIEW, [LV_VIEW_DETAILS, LV_VIEW_LIST, LV_VIEW_ICON][v as usize] as usize, 0); if v == 1 { send(q.list, LVM_SETCOLUMNWIDTH, 0, px(260) as isize); } } layout(); }
 unsafe extern "system" fn list_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, p: usize) -> LRESULT {
     // The header reports its painting here; its text colour can only be changed this way.
-    if m == WM_NOTIFY && (*(l as *const NMHDR)).code == NM_CUSTOMDRAW { let c = &*(l as *const NMCUSTOMDRAW); if c.dwDrawStage == CDDS_PREPAINT { return CDRF_NOTIFYITEMDRAW as isize; } if c.dwDrawStage == CDDS_ITEMPREPAINT { SetTextColor(c.hdc, colors().dim); return CDRF_DODEFAULT as isize; } }
+    if m == WM_NOTIFY && (*(l as *const NMHDR)).code == NM_CUSTOMDRAW { let c = &*(l as *const NMCUSTOMDRAW); let k = colors(); if c.dwDrawStage == CDDS_PREPAINT { let mut r = zeroed(); GetClientRect(c.hdr.hwndFrom, &mut r); fill(c.hdc, &r, k.bg); return (CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT) as isize; }
+        if c.dwDrawStage == CDDS_POSTPAINT { let mut r: RECT = zeroed(); GetClientRect(c.hdr.hwndFrom, &mut r); let mut x = 0; for i in 0..4 { let mut q: RECT = zeroed(); send(c.hdr.hwndFrom, HDM_GETITEMRECT, i, &mut q as *mut _ as isize); x = x.max(q.right); } r.left = x; fill(c.hdc, &r, k.bg); return 0; }
+        if c.dwDrawStage == CDDS_ITEMPREPAINT {
+            let i = c.dwItemSpec; let mut r = c.rc; fill(c.hdc, &r, k.bg); let t = app().panes[p].tab(); let by = t.col as usize == i; if c.uItemState & CDIS_SELECTED != 0 { round(c.hdc, &rc(r.left + px(2), r.top + 1, r.right - px(2), r.bottom - 1), k.hot, k.hot); }
+            r.left += if i == 0 { px(12) } else { px(7) }; r.right -= px(7); let n = u(["Name", "Size", "Type", "Modified"][i.min(3)]); let w = cat(&[&n, if by { if t.desc { &[32, 0x25BE] } else { &[32, 0x25B4] } } else { &[] }]); text(c.hdc, app().font, &w, &mut r, if by { k.text } else { k.dim }, if i == 1 { DT_RIGHT } else { 0 }); return CDRF_SKIPDEFAULT as isize;
+        } }
     if m == WM_XBUTTONUP { command(if w >> 16 == 1 { cmd::BACK } else { cmd::FORWARD }); return 1; }
     if m == WM_MBUTTONUP { let mut i: LVHITTESTINFO = zeroed(); i.pt = POINT { x: l as i16 as i32, y: (l >> 16) as i16 as i32 }; let r = send(h, LVM_HITTEST, 0, &mut i as *mut _ as isize); if r >= 0 { if let Some(f) = full(p, r as usize).filter(|f| is_dir(f) || opens_inside(f) || app().panes[p].l.at(r as usize).is_some_and(|e| e.attr & DIR != 0)) { new_tab(p, f, false); } } return 0; }
-    if m == WM_MOUSEWHEEL && w & 8 != 0 { let v = app().view; set_view(if (w >> 16) as i16 > 0 { 2 } else if v == 2 { 0 } else { v }); return 0; }
+    if m == WM_MOUSEWHEEL && w & 8 != 0 { let v = app().view; set_view(if (w >> 16) as i16 > 0 { 2 } else if v == 2 { 0 } else { v }); keep_look(app().act); return 0; }
     DefSubclassProc(h, m, w, l)
 }
 unsafe fn notify(l: LPARAM) -> LRESULT {
     let n = &*(l as *const NMHDR); let a = app(); let p = if n.hwndFrom == a.panes[0].list { 0 } else if n.hwndFrom == a.panes[1].list { 1 } else { return 0 };
     match n.code {
-        NM_CUSTOMDRAW if !a.tags.is_empty() || a.view == 2 => {
-            const C: [u32; 7] = [0, 0x5b5bf2, 0x3c96f5, 0x32c3f0, 0x6cc65a, 0xf6a24a, 0xe87fb4]; let c = &mut *(l as *mut NMLVCUSTOMDRAW); if c.nmcd.dwDrawStage == CDDS_PREPAINT { return CDRF_NOTIFYITEMDRAW as isize; }
-            if c.nmcd.dwDrawStage == CDDS_ITEMPREPAINT { let mut r = if a.view == 2 { CDRF_NOTIFYPOSTPAINT } else { 0 }; if !a.tags.is_empty() { if let Some(&t) = full(p, c.nmcd.dwItemSpec).and_then(|f| a.tags.get(&low(&f))) { c.clrText = C[t as usize]; r |= CDRF_NEWFONT; } } return r as isize; }
-            if c.nmcd.dwDrawStage == CDDS_ITEMPOSTPAINT && a.view == 2 { tile(p, c.nmcd.dwItemSpec, c.nmcd.hdc); }
+        NM_CUSTOMDRAW => {
+            let c = &*(l as *const NMLVCUSTOMDRAW); if c.nmcd.dwDrawStage == CDDS_PREPAINT { fill(c.nmcd.hdc, &c.nmcd.rc, colors().bg); return CDRF_NOTIFYITEMDRAW as isize; }
+            if c.nmcd.dwDrawStage == CDDS_ITEMPREPAINT { row(p, c.nmcd.dwItemSpec, c.nmcd.hdc, c.nmcd.uItemState & CDIS_HOT != 0); return CDRF_SKIPDEFAULT as isize; }
         }
         LVN_GETDISPINFOW => cell(p, &mut (*(l as *mut NMLVDISPINFOW)).item),
         NM_SETFOCUS => if a.act != p { a.act = p; fields(); layout(); status(); },
         LVN_ITEMCHANGED | LVN_ODSTATECHANGED => { SetTimer(a.h, T_SEL, 40, None); }
         LVN_ITEMACTIVATE => { a.act = p; open_sel(false) }
-        LVN_COLUMNCLICK => { let c = (*(l as *const NMLISTVIEW)).iSubItem as u8; let t = a.panes[p].tab(); if t.col == c { t.desc = !t.desc } else { t.col = c; t.desc = c == 1 || c == 3; } arrows(p); arrange(p); }
+        LVN_COLUMNCLICK => { let c = (*(l as *const NMLISTVIEW)).iSubItem as u8; let t = a.panes[p].tab(); if t.col == c { t.desc = !t.desc } else { t.col = c; t.desc = c == 1 || c == 3; } arrows(p); arrange(p); keep_look(p); }
         LVN_BEGINLABELEDITW => {
             if a.panes[p].path().is_empty() || arc::inside(a.panes[p].path()).is_some() { return 1; } a.act = p;
             let e = send(n.hwndFrom, LVM_GETEDITCONTROL, 0, 0) as HWND; if let Some(f) = full(p, (*(l as *const NMLVDISPINFOW)).item.iItem as usize) { let b = base(&f); set_text(e, b); let x = ext(b).len(); let end = if x > 0 && !is_dir(&f) { b.len() - x - 1 } else { b.len() }; PostMessageW(e, EM_SETSEL, 0, end as isize); }
@@ -718,7 +779,7 @@ fn hit(x: i32, y: i32) -> Act { app().hits.iter().rev().find(|h| inside(&h.r, x,
 // ---------------------------------------------------------------- window
 unsafe fn edit_color(dc: HDC) -> LRESULT { let k = colors(); SetTextColor(dc, k.text); SetBkColor(dc, k.field); app().fieldbr as isize }
 unsafe fn retheme() {
-    let a = app(); a.dark = match a.theme { 1 => true, 2 => false, _ => theme::system_dark() }; let k = colors(); theme::apply(a.h, a.dark);
+    let a = app(); a.dark = match a.theme { 1 => true, 2 => false, _ => theme::system_dark() }; a.k = theme::colors(a.dark, a.theme == 3); let k = colors(); theme::apply(a.h, a.dark); theme::caption(a.h, k.panel);
     DeleteObject(a.fieldbr as _); DeleteObject(a.bgbr as _); a.fieldbr = CreateSolidBrush(k.field); a.bgbr = CreateSolidBrush(k.panel);
     for q in &a.panes { theme::control(q.list, a.dark, "DarkMode_Explorer"); theme::control(send(q.list, LVM_GETHEADER, 0, 0) as _, a.dark, "DarkMode_ItemsView"); send(q.list, LVM_SETBKCOLOR, 0, k.bg as isize); send(q.list, LVM_SETTEXTBKCOLOR, 0, k.bg as isize); send(q.list, LVM_SETTEXTCOLOR, 0, k.text as isize); }
     theme::control(a.text, a.dark, "DarkMode_Explorer"); RedrawWindow(a.h, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE | RDW_FRAME);
@@ -726,20 +787,21 @@ unsafe fn retheme() {
 unsafe fn fonts() {
     let a = app(); for f in [a.font, a.bold, a.glyph] { DeleteObject(f as _); }
     let mk = |h: i32, w: i32, n: &str| CreateFontW(-px(h), 0, 0, 0, w, 0, 0, 0, DEFAULT_CHARSET as _, 0, 0, CLEARTYPE_QUALITY as _, 0, uz(n).as_ptr());
-    a.font = mk(12, 400, "Segoe UI"); a.bold = mk(12, 600, "Segoe UI");
+    a.font = mk(12, 400, "Segoe UI"); a.bold = mk(12, 600, "Segoe UI"); if exists(&join(&env("WINDIR"), &u("Fonts\\SegUIVar.ttf"))) { for f in [a.font, a.bold] { DeleteObject(f as _); } a.font = mk(12, 400, "Segoe UI Variable Text"); a.bold = mk(12, 600, "Segoe UI Variable Text"); }
     // Windows 11 icon font, or the Windows 10 one with the same symbols.
     let win11 = exists(&join(&env("WINDIR"), &u("Fonts\\SegoeIcons.ttf"))); a.glyph = mk(14, 400, if win11 { "Segoe Fluent Icons" } else { "Segoe MDL2 Assets" });
     for h in [a.addr, a.find, a.text, a.panes[0].list, a.panes[1].list] { send(h, WM_SETFONT, a.font as usize, 1); }
     let mut s: SHFILEINFOW = zeroed(); let il = SHGetFileInfoW(uz("x").as_ptr(), DIR, &mut s, size_of::<SHFILEINFOW>() as u32, SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES);
     const IID: windows_sys::core::GUID = guid(0x46EB5926, 0x582E, 0x4017, [0x9F, 0xDF, 0xE8, 0x99, 0x8D, 0xAA, 0x09, 0x50]); let mut big: P = null_mut(); SHGetImageList(SHIL_EXTRALARGE as i32, &IID, &mut big);
     // Large icons are drawn here, so that files can show what is in them; the list only needs to know how much room they take.
+    let was = a.tall; a.small = il as _; a.tall = ImageList_Create(1, px(26), ILC_COLOR32, 0, 1);
     a.big = big as _; let old = a.blank; a.blank = ImageList_Create(px(TILE), px(TILE), ILC_COLOR32, 0, 1); a.pics.clear();
-    for q in &a.panes { send(q.list, LVM_SETIMAGELIST, LVSIL_SMALL as usize, il as isize); send(q.list, LVM_SETIMAGELIST, LVSIL_NORMAL as usize, a.blank as isize); } if old != 0 { ImageList_Destroy(old); }
+    for q in &a.panes { send(q.list, LVM_SETIMAGELIST, LVSIL_SMALL as usize, il as isize); send(q.list, LVM_SETIMAGELIST, LVSIL_NORMAL as usize, a.blank as isize); send(q.list, LVM_SETIMAGELIST, LVSIL_STATE as usize, a.tall as isize); } if was != 0 { ImageList_Destroy(was); } if old != 0 { ImageList_Destroy(old); }
 }
 unsafe fn save() {
     crate::goto::remember(core::mem::take(&mut app().visited));
     let a = app(); let mut w: WINDOWPLACEMENT = zeroed(); w.length = size_of::<WINDOWPLACEMENT>() as u32; GetWindowPlacement(a.h, &mut w); let r = w.rcNormalPosition; let n = |v: &[i32]| u(&v.iter().map(|x| format!("{}", x)).collect::<Vec<_>>().join(","));
-    let mut v = vec![("window", n(&[r.left, r.top, r.right, r.bottom, (w.showCmd == SW_SHOWMAXIMIZED as u32) as i32])), ("options", n(&[a.dual as i32, a.preview as i32, a.hidden as i32, a.view as i32, a.theme as i32, !a.photos as i32])), ("current", n(&[a.panes[0].cur as i32, a.panes[1].cur as i32]))];
+    let mut v = vec![("window", n(&[r.left, r.top, r.right, r.bottom, (w.showCmd == SW_SHOWMAXIMIZED as u32) as i32])), ("options", n(&[a.dual as i32, a.preview as i32, a.hidden as i32, a.base.0 as i32, a.theme as i32, !a.photos as i32, a.base.1 as i32, a.base.2 as i32])), ("current", n(&[a.panes[0].cur as i32, a.panes[1].cur as i32]))];
     if a.single {
         // A window opened on one folder keeps the main window's saved tabs.
         v.retain(|x| x.0 != "current"); for (k, t) in ini::load("feather.ini") { match k.as_str() { "tab" => v.push(("tab", t)), "tab2" => v.push(("tab2", t)), "current" => v.push(("current", t)), _ => {} } }
@@ -754,7 +816,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_NOTIFY => return notify(l),
         WM_LOADED => loaded(Box::from_raw(l as *mut Loaded)), WM_FOUND => found(Box::from_raw(l as *mut Found)), WM_PREV => show_prev(Box::from_raw(l as *mut Prev)),
         WM_DIRSIZE => { let d = Box::from_raw(l as *mut DirSize); if SIZEGEN[d.pane].load(Relaxed) == d.gen { let q = &mut a.panes[d.pane]; if d.idx == u32::MAX { arrange(d.pane); } else if let Some(e) = q.l.ents.get_mut(d.idx as usize) { e.size = d.size; InvalidateRect(q.list, null(), 0); } } }
-        WM_HELPER => { if w == 0 { if l == 0 { a.note.clear(); } else { note(&u("The operation was cancelled or did not finish")); } refresh_all(); } else { command(w as u32); } }
+        WM_HELPER => { if w == 0 { let made = core::mem::take(&mut a.made); if l == 0 { a.note.clear(); if !made.is_empty() && !a.panes[a.act].search { select_after(a.act, &[made], false); reload(a.act, false); return 0; } } else { note(&u("The operation was cancelled or did not finish")); } refresh_all(); } else { command(w as u32); } }
         WM_PAINT => { let mut ps: PAINTSTRUCT = zeroed(); let dc = BeginPaint(h, &mut ps); let r = ps.rcPaint; let (bw, bh) = (r.right - r.left, r.bottom - r.top); if bw > 0 && bh > 0 { let mem = CreateCompatibleDC(dc); let b = CreateCompatibleBitmap(dc, bw, bh); let o = SelectObject(mem, b as _); SetViewportOrgEx(mem, -r.left, -r.top, null_mut()); paint(mem); BitBlt(dc, r.left, r.top, bw, bh, mem, r.left, r.top, SRCCOPY); SelectObject(mem, o); DeleteObject(b as _); DeleteDC(mem); } EndPaint(h, &ps); }
         WM_ERASEBKGND => return 1,
         WM_SIZE => layout(),
@@ -799,9 +861,10 @@ pub unsafe fn run(open: Option<W>, find: Option<W>) {
     let ini = ini::load("feather.ini"); let ints = |k: &str| -> Vec<i32> { ini.iter().find(|x| x.0 == k).map(|x| x.1.split(|&c| c == 44).map(|s| num(s) as i32).collect()).unwrap_or_default() };
     let pane = || Pane { tabs: vec![], cur: 0, list: null_mut(), l: Listing::default(), filter: vec![], search: false, busy: false, dirty: false, watch: 0, keep: None, err: vec![], sizes: None };
     let opt = ints("options"); let o = |i: usize| if i == 0 && open.is_some() { 0 } else { opt.get(i).copied().unwrap_or(0) };
-    APP = Box::into_raw(Box::new(App { h: null_mut(), addr: null_mut(), find: null_mut(), text: null_mut(), panes: [pane(), pane()], act: 0, dual: o(0) != 0, preview: o(1) != 0, hidden: o(2) != 0, view: o(3).clamp(0, 2) as u8, dark: false, theme: o(4).clamp(0, 2) as u8,
+    APP = Box::into_raw(Box::new(App { h: null_mut(), addr: null_mut(), find: null_mut(), text: null_mut(), panes: [pane(), pane()], act: 0, dual: o(0) != 0, preview: o(1) != 0, hidden: o(2) != 0, view: o(3).clamp(0, 2) as u8, dark: false, theme: o(4).clamp(0, 3) as u8,
         font: null_mut(), bold: null_mut(), glyph: null_mut(), dpi: 96, side: vec![], pins: vec![], scroll: 0, hits: vec![], hover: Act::None, status: vec![], note: vec![], undo: vec![], redo: vec![], closed: vec![], exts: BTreeMap::new(), types: vec![], drag: vec![], dropto: None, hilite: (0, -1),
-        bmp: null_mut(), pgen: 0, pfile: vec![], fieldbr: null_mut(), bgbr: null_mut(), track: false, tags: load_tags(), ole: false, single: open.is_some(), photos: o(5) == 0, big: 0, blank: 0, pics: BTreeMap::new(), want: vec![], turn: 0, fetching: false, visited: vec![] }));
+        bmp: null_mut(), pgen: 0, pfile: vec![], fieldbr: null_mut(), bgbr: null_mut(), track: false, tags: load_tags(), ole: false, single: open.is_some(), photos: o(5) == 0, big: 0, blank: 0, pics: BTreeMap::new(), want: vec![], turn: 0, fetching: false, visited: vec![],
+        k: theme::DARK, small: 0, tall: 0, base: (o(3).clamp(0, 2) as u8, o(6).clamp(0, 3) as u8, o(7) != 0), folders: ini::load("views.ini").into_iter().map(|(k, v)| (v, read_look(&k))).collect(), made: vec![] }));
     let a = app(); let w = ints("window"); let ok = w.len() == 5 && w[2] - w[0] > 300 && !MonitorFromRect(&rc(w[0], w[1], w[2], w[3]), MONITOR_DEFAULTTONULL).is_null();
     let (x, y, cx, cy) = if ok { (w[0], w[1], w[2] - w[0], w[3] - w[1]) } else { (CW_USEDEFAULT, 0, 1100, 680) };
     let h = CreateWindowExW(WS_EX_ACCEPTFILES, cls.as_ptr(), uz("Feather").as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, x, y, cx, cy, null_mut(), null_mut(), hi, null()); if h.is_null() { return; }

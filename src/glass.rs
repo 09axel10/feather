@@ -26,6 +26,8 @@ pub unsafe fn reload() {
 pub fn pal() -> Pal { unsafe { if PAL.is_none() { reload(); } PAL.unwrap_or_else(|| ExitProcess(104)) } }
 use windows_sys::Win32::System::Threading::ExitProcess;
 fn hsv(h: u32, s: f32, v: f32) -> u32 { let h = (h % 360) as f32 / 60.0; let i = h as i32; let f = h - i as f32; let (p, q, t) = (v * (1.0 - s), v * (1.0 - s * f), v * (1.0 - s * (1.0 - f))); let (r, g, b) = match i { 0 => (v, t, p), 1 => (q, v, p), 2 => (p, v, t), 3 => (p, q, v), 4 => (t, p, v), _ => (v, p, q) }; let c = |x: f32| (x * 255.0 + 0.5) as u32; c(r) << 16 | c(g) << 8 | c(b) }
+/// The accent taken from the wallpaper, if the taskbar has made one.
+pub fn accent(dark: bool) -> Option<u32> { let b = fs::read(&file(), 1 << 16)?; if b.len() != (TW * TH + 1) * 4 { return None; } let n = b.len() - 4; let h = u32::from_le_bytes([b[n], b[n + 1], b[n + 2], b[n + 3]]); Some(if dark { hsv(h, 0.50, 0.97) } else { hsv(h, 0.72, 0.70) }) }
 /// Hue (0-359), and how much a colour counts when the accent is chosen.
 fn hue(c: u32) -> (u32, u32) { let (r, g, b) = ((c >> 16 & 255) as i32, (c >> 8 & 255) as i32, (c & 255) as i32); let (hi, lo) = (r.max(g).max(b), r.min(g).min(b)); let d = hi - lo; if d < 12 { return (0, 0); } let h = if hi == r { 60 * (g - b) / d } else if hi == g { 120 + 60 * (b - r) / d } else { 240 + 60 * (r - g) / d }; (((h + 360) % 360) as u32, (d * d / hi.max(1)) as u32) }
 

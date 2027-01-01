@@ -32,6 +32,7 @@ fn place(a: &[W], i: usize) -> (i32, i32, i32) { let n = |i: usize, d: i32| a.ge
         Some(a) if is(a, "--clip") => clips::save(),
         Some(a) if is(a, "--glass") => glass::make(),
         Some(a) if is(a, "--song") => media::watch(),
+        Some(a) if is(a, "--loud") && args.len() > 2 => panel::loud(&args[1], num(&args[2]) as i32 - 100),
         Some(a) if is(a, "--shot") => shot::run(false),
         Some(a) if is(a, "--colour") => shot::run(true),
         Some(a) if is(a, "--tasks") => tasks::run(),

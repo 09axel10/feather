@@ -13,7 +13,10 @@ unsafe impl GlobalAlloc for Heap {
     unsafe fn realloc(&self, p: *mut u8, _: Layout, n: usize) -> *mut u8 { HeapReAlloc(GetProcessHeap(), 0, p as _, n) as _ }
 }
 #[global_allocator] static HEAP: Heap = Heap;
-#[panic_handler] fn panic(_: &core::panic::PanicInfo) -> ! { unsafe { ExitProcess(101) } }
+#[panic_handler] fn panic(i: &core::panic::PanicInfo) -> ! {
+    // The exit code says where: the line, and the file's name as a sum of its letters.
+    let c = i.location().map_or(0, |l| (l.file().bytes().fold(0u32, |a, b| a + b as u32) & 0xff) << 16 | l.line() & 0xffff); unsafe { ExitProcess(0x0F00_0000 | c) }
+}
 
 #[no_mangle] pub static _fltused: i32 = 0;
 #[no_mangle] pub unsafe extern "C" fn memcpy(d: *mut u8, s: *const u8, n: usize) -> *mut u8 {

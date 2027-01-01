@@ -65,6 +65,9 @@ pub fn entry(handle: usize) {
                 if !exec(&uz("wt.exe"), &uz("-d ."), &dir) { exec(&uz("powershell.exe"), &[0], &dir); }
                 return;
             }
+            "pasteas" => { ok = paste_as(&a[0]); }
+            "purge" => ok = crate::copy::wipe(&a),
+            "restore" => { ok = undelete(num64(&a[0]), &a[1..]); }
             "props" => { invoke_verb(&a, b"properties\0"); linger(); return; }
             "menu" | "bgmenu" => { menu(main, verb == "bgmenu", num(&a[0]) as i32, num(&a[1]) as i32, num(&a[2]) != 0, &a[3..]); return; }
             "hash" => { hash(&a[0]); return; }
@@ -216,12 +219,12 @@ pub fn is_archive(p: &[u16]) -> bool { crate::arc::READ.iter().any(|e| is(ext(p)
 unsafe fn item(p: &[u16]) -> P { let mut o = null_mut(); SHCreateItemFromParsingName(z(p).as_ptr(), null_mut(), &IID_ITEM, &mut o); o }
 
 /// copy/move: [dest, files..]; delete/purge: [files..]; rename: [file, new name]; mkdir: [folder, name]
-unsafe fn file_op(verb: &str, a: &[W]) -> bool {
+pub unsafe fn file_op(verb: &str, a: &[W]) -> bool {
     let mut op: P = null_mut();
     if CoCreateInstance(&CLSID_OP, null_mut(), CLSCTX_ALL, &IID_OP, &mut op) < 0 { return false; }
     const ELEVATE: u32 = 0x4_0000; const RECYCLE: u32 = 0x8_0000;
     let mut fl = ELEVATE | FOF_NOCONFIRMMKDIR as u32;
-    if verb != "purge" { fl |= FOF_ALLOWUNDO as u32; }
+    if verb == "finish" { fl |= FOF_NOCONFIRMATION as u32; } else if verb != "purge" { fl |= FOF_ALLOWUNDO as u32; }
     // Warn before anything that cannot go to the Recycle Bin is destroyed.
     if verb == "delete" { fl |= RECYCLE | FOF_WANTNUKEWARNING as u32; }
     if verb == "copy" && a.len() > 1 && eqi(&a[0], &parent(&a[1])) { fl |= FOF_RENAMEONCOLLISION as u32; }
@@ -234,12 +237,63 @@ unsafe fn file_op(verb: &str, a: &[W]) -> bool {
             for f in &a[1..] { let i = item(f); if !i.is_null() { queued += (vt::<F4>(op, if verb == "copy" { 16 } else { 14 })(op, i, d, null(), null_mut()) >= 0) as usize; } }
             if queued != a.len() - 1 && queued == 0 { return false; }
         }
-        "delete" | "purge" => for f in a { let i = item(f); if !i.is_null() { queued += (vt::<unsafe extern "system" fn(P, P, P) -> i32>(op, 18)(op, i, null_mut()) >= 0) as usize; } },
+        "delete" | "purge" | "finish" => for f in a { let i = item(f); if !i.is_null() { queued += (vt::<unsafe extern "system" fn(P, P, P) -> i32>(op, 18)(op, i, null_mut()) >= 0) as usize; } },
         "rename" if a.len() > 1 => { let i = item(&a[0]); if !i.is_null() { vt::<unsafe extern "system" fn(P, P, *const u16, P) -> i32>(op, 12)(op, i, z(&a[1]).as_ptr(), null_mut()); queued = 1; } }
         "mkdir" if a.len() > 1 => { let d = item(&a[0]); if !d.is_null() { vt::<unsafe extern "system" fn(P, P, u32, *const u16, *const u16, P) -> i32>(op, 20)(op, d, fs::DIR, z(&a[1]).as_ptr(), null(), null_mut()); queued = 1; } }
         _ => return false,
     }
     queued > 0 && vt::<unsafe extern "system" fn(P) -> i32>(op, 21)(op) >= 0
+}
+
+const PNG: &str = "PNG";
+/// What a file made from the clipboard would be called: a picture first, else text.
+pub fn pasted() -> Option<(&'static str, &'static str)> {
+    unsafe {
+        if cfg!(feature = "hidden-desktop-tests") { return match ext(&env("FEATHER_CLIP")) { e if is(e, "bmp") => Some(("Pasted picture", ".png")), e if is(e, "txt") => Some(("Pasted text", ".txt")), _ => None }; }
+        use windows_sys::Win32::System::DataExchange::*; let has = |f: u32| IsClipboardFormatAvailable(f) != 0;
+        if has(RegisterClipboardFormatW(uz(PNG).as_ptr())) || has(2) { Some(("Pasted picture", ".png")) } else if has(13) { Some(("Pasted text", ".txt")) } else { None }
+    }
+}
+unsafe fn paste_as(to: &[u16]) -> bool {
+    use windows_sys::Win32::System::DataExchange::*; let test = env("FEATHER_CLIP"); let plain = |t: &[u16]| fs::write(to, String::from_utf16_lossy(cut(t)).as_bytes());
+    if cfg!(feature = "hidden-desktop-tests") && !test.is_empty() { if is(ext(&test), "txt") { let t = String::from_utf8_lossy(&fs::read(&test, 1 << 20).unwrap_or_default()).into_owned(); return plain(&u(&t)); } let b = LoadImageW(null_mut(), z(&test).as_ptr(), IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE); return save_png(b as _, to); }
+    let mut open = false; for _ in 0..20 { if OpenClipboard(null_mut()) != 0 { open = true; break; } Sleep(15); } if !open { return false; }
+    let data = |f: u32| -> Option<Vec<u8>> { let h = GetClipboardData(f); if h.is_null() { return None; } let p = GlobalLock(h) as *const u8; if p.is_null() { return None; } let v = core::slice::from_raw_parts(p, GlobalSize(h)).to_vec(); GlobalUnlock(h); Some(v) };
+    let ok = if is(ext(to), "txt") { data(13).is_some_and(|b| plain(&b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<W>())) }
+        else if let Some(b) = data(RegisterClipboardFormatW(uz(PNG).as_ptr())).filter(|b| b.starts_with(&[0x89, 0x50, 0x4E, 0x47])) { fs::write(to, &b) } else { let b = GetClipboardData(2); !b.is_null() && save_png(b as _, to) };
+    CloseClipboard(); ok
+}
+unsafe fn save_png(b: P, to: &[u16]) -> bool {
+    use windows_sys::Win32::System::LibraryLoader::*; if b.is_null() { return false; } let m = LoadLibraryExW(uz("gdiplus.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32); if m.is_null() { return false; }
+    macro_rules! f { ($n:literal, $t:ty) => { match GetProcAddress(m, concat!($n, "\0").as_ptr()) { Some(p) => core::mem::transmute::<_, $t>(p), None => return false } }; }
+    let up = f!("GdiplusStartup", unsafe extern "system" fn(*mut usize, *const [usize; 3], *mut c_void) -> i32); let make = f!("GdipCreateBitmapFromHBITMAP", unsafe extern "system" fn(P, P, *mut P) -> i32); let save = f!("GdipSaveImageToFile", unsafe extern "system" fn(P, *const u16, *const GUID, *const c_void) -> i32);
+    const KIND: GUID = guid(0x557CF406, 0x1A04, 0x11D3, [0x9A, 0x73, 0, 0, 0xF8, 0x1E, 0xF3, 0x2E]); let mut t = 0; if up(&mut t, &[1, 0, 0], null_mut()) != 0 { return false; }
+    let mut i = null_mut(); make(b, null_mut(), &mut i) == 0 && save(i, z(to).as_ptr(), &KIND, null()) == 0
+}
+fn num64(t: &[u16]) -> u64 { t.iter().filter(|c| (48..58).contains(*c)).fold(0u64, |a, &c| a.wrapping_mul(10).wrapping_add(c as u64 - 48)) }
+/// Brings files back from the Recycle Bin that were deleted at or after `since`. Nothing that exists now is replaced.
+/// Each deleted item there is a pair: `$I...` tells the old path and time, `$R...` is the item itself.
+unsafe fn undelete(since: u64, files: &[W]) -> bool {
+    let mut left: Vec<&W> = files.iter().collect(); let mut drives: Vec<W> = files.iter().filter(|f| f.get(1) == Some(&58)).map(|f| f[..2].iter().map(|&c| if c > 96 && c < 123 { c - 32 } else { c }).collect()).collect(); drives.sort(); drives.dedup();
+    for d in drives {
+        let top = join(&d, &u("$Recycle.Bin")); let mut users = vec![]; fs::each(&top, |n, a, _, _, _| { if a & fs::DIR != 0 { users.push(join(&top, n)); } true });
+        for dir in users {
+            let mut found: Vec<(u64, W, W)> = vec![];
+            fs::each(&dir, |n, a, _, _, _| { if a & fs::DIR == 0 && n.len() > 2 && n[0] == 36 && n[1] | 32 == 105 { if let Some((when, from)) = fs::read(&join(&dir, n), 70_000).and_then(|b| record(&b)) { if when >= since { found.push((when, from, n.to_vec())); } } } true });
+            found.sort_by(|a, b| b.0.cmp(&a.0));
+            for (_, from, n) in found {
+                let Some(k) = left.iter().position(|f| eqi(f, &from)) else { continue };
+                let mut r = n.clone(); r[1] = 82; let up = parent(&from); if GetFileAttributesW(lp(&up).as_ptr()) == INVALID_FILE_ATTRIBUTES { SHCreateDirectoryExW(null_mut(), z(&up).as_ptr(), null()); }
+                if MoveFileW(lp(&join(&dir, &r)).as_ptr(), lp(&from).as_ptr()) != 0 { DeleteFileW(lp(&join(&dir, &n)).as_ptr()); SHChangeNotify(SHCNE_UPDATEDIR as i32, SHCNF_PATHW, z(&up).as_ptr() as _, null()); left.remove(k); }
+            }
+        }
+    }
+    left.is_empty()
+}
+/// When and from where, out of an `$I` file (Windows 10's form, or the older one with a fixed-length path).
+fn record(b: &[u8]) -> Option<(u64, W)> {
+    let at = match b.first()? { 2 => 28, 1 => 24, _ => return None }; if b.len() < at + 2 { return None; }
+    let when = u64::from_le_bytes(b[16..24].try_into().ok()?); let p: W = b[at..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect(); Some((when, p))
 }
 
 /// First of "name.ext", "name (2).ext", ... that does not exist yet.

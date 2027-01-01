@@ -10,6 +10,25 @@ unsafe fn speaker<R>(f: impl FnOnce(P) -> R) -> Option<R> {
     vt::<unsafe extern "system" fn(P, i32, i32, *mut P) -> i32>(e, 4)(e, 0, 1, &mut d); if !d.is_null() { vt::<unsafe extern "system" fn(P, *const GUID, u32, *const c_void, *mut P) -> i32>(d, 3)(d, &VOL, CLSCTX_ALL, null(), &mut v); }
     let r = if v.is_null() { None } else { Some(f(v)) }; for p in [v, d, e] { release(p); } r
 }
+/// `--loud`: changes how loud one program is, in all its processes, and tells the taskbar. -1: it is silent and has no volume yet.
+pub unsafe fn loud(app: &[u16], by: i32) {
+    CoInitializeEx(null(), 2); let mut now = -1i32;
+    const CLS: GUID = guid(0xBCDE0395, 0xE52F, 0x467C, [0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E]); const IID: GUID = guid(0xA95664D2, 0x9614, 0x4F35, [0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6]); const MAN: GUID = guid(0x77AA99A0, 0x1BD6, 0x484F, [0x8B, 0xC7, 0x2C, 0x65, 0x4C, 0x9A, 0x9B, 0x6F]);
+    const S2: GUID = guid(0xBFB7FF88, 0x7239, 0x4FC9, [0x8F, 0xA2, 0x07, 0xC9, 0x50, 0xBE, 0x9C, 0x6D]); const VOL: GUID = guid(0x87CE5498, 0x68D6, 0x44E5, [0x92, 0x15, 0x6D, 0xA4, 0x7E, 0xF8, 0x83, 0xD8]);
+    type Ask = unsafe extern "system" fn(P, *const GUID, *mut P) -> i32; let (mut e, mut d, mut m, mut l): (P, P, P, P) = (null_mut(), null_mut(), null_mut(), null_mut());
+    if CoCreateInstance(&CLS, null_mut(), CLSCTX_ALL, &IID, &mut e) >= 0 { vt::<unsafe extern "system" fn(P, i32, i32, *mut P) -> i32>(e, 4)(e, 0, 1, &mut d); }
+    if !d.is_null() { vt::<unsafe extern "system" fn(P, *const GUID, u32, *const c_void, *mut P) -> i32>(d, 3)(d, &MAN, CLSCTX_ALL, null(), &mut m); } if !m.is_null() { vt::<unsafe extern "system" fn(P, *mut P) -> i32>(m, 5)(m, &mut l); }
+    if !l.is_null() {
+        let mut n = 0i32; vt::<unsafe extern "system" fn(P, *mut i32) -> i32>(l, 3)(l, &mut n);
+        for i in 0..n {
+            let (mut c, mut s, mut v): (P, P, P) = (null_mut(), null_mut(), null_mut()); vt::<unsafe extern "system" fn(P, i32, *mut P) -> i32>(l, 4)(l, i, &mut c); if c.is_null() { continue; }
+            vt::<Ask>(c, 0)(c, &S2, &mut s); vt::<Ask>(c, 0)(c, &VOL, &mut v); let mut pid = 0u32; if !s.is_null() { vt::<unsafe extern "system" fn(P, *mut u32) -> i32>(s, 14)(s, &mut pid); }
+            if !v.is_null() && pid != 0 && eqi(&crate::bar::exe_by(pid), app) { let mut x = 0f32; vt::<unsafe extern "system" fn(P, *mut f32) -> i32>(v, 4)(v, &mut x); if now < 0 { now = ((x * 100.0 + 0.5) as i32 + by).clamp(0, 100); } vt::<unsafe extern "system" fn(P, f32, *const GUID) -> i32>(v, 3)(v, now as f32 / 100.0, null()); if by > 0 { vt::<unsafe extern "system" fn(P, i32, *const GUID) -> i32>(v, 5)(v, 0, null()); } }
+            for q in [v, s, c] { release(q); }
+        }
+    }
+    for q in [l, m, d, e] { release(q); } let w = FindWindowW(uz("FeatherBar").as_ptr(), null()); if !w.is_null() { PostMessageW(w, crate::bar::WM_SAY, 3, now as isize); }
+}
 static mut MUTED: bool = false;
 /// Mute state when it was last asked for.
 pub fn last() -> bool { unsafe { MUTED } }
@@ -65,12 +84,12 @@ pub unsafe fn flag(k: &str) -> bool { ini::load("bar.ini").iter().any(|o| o.0 ==
 unsafe fn set_flag(k: &str, on: bool) { crate::bar::put(&[k], vec![(k, u(if on { "1" } else { "0" }))]); let w = FindWindowW(uz("FeatherBar").as_ptr(), null()); if !w.is_null() { PostMessageW(w, crate::bar::WM_OPTIONS, 0, 0); } }
 pub unsafe fn power_state() -> Option<(u32, bool)> { let mut s: SYSTEM_POWER_STATUS = zeroed(); GetSystemPowerStatus(&mut s); if s.BatteryFlag & 128 != 0 || s.BatteryLifePercent > 100 { None } else { Some((s.BatteryLifePercent as u32, s.ACLineStatus == 1)) } }
 
-struct Quick { vol: Option<(i32, bool)>, nets: Option<Vec<(W, W, u32, bool)>>, radios: Vec<(i32, bool)>, light: Option<i32>, built_in: bool, page: u8, quiet: bool, night: bool, dark: bool, pos: f32, to: f32 }
+struct Quick { vol: Option<(i32, bool)>, nets: Option<Vec<(W, W, u32, bool)>>, radios: Vec<(i32, bool)>, light: Option<i32>, built_in: bool, page: u8, quiet: bool, night: bool, dark: bool, awake: bool, hide: bool, pos: f32, to: f32 }
 const WM_NETS: u32 = WM_APP + 1;
 const WM_RADIOS: u32 = WM_APP + 2;
 const WM_LIGHT: u32 = WM_APP + 3;
 /// Symbol, label, Settings page, and what to open while Explorer is not running.
-const TILES: [(u16, &str, &str, &str); 8] = [(0xE7ED, "Quiet", "", ""), (0xE916, "Focus 25", "", ""), (0xE793, "Dark", "", ""), (0xE722, "Screenshot", "", ""), (0xEF3C, "Pick colour", "", ""), (0xE706, "Night light", "", ""), (0xEBC6, "Cast", "ms-settings-connectabledevices:devicediscovery", "displayswitch.exe"), (0xE776, "Accessibility", "ms-settings:easeofaccess", "utilman.exe")];
+const TILES: [(u16, &str, &str, &str); 12] = [(0xE7ED, "Quiet", "", ""), (0xE916, "Focus 25", "", ""), (0xE793, "Dark", "", ""), (0xE722, "Screenshot", "", ""), (0xEF3C, "Pick colour", "", ""), (0xE706, "Night light", "", ""), (0xEBC6, "Cast", "ms-settings-connectabledevices:devicediscovery", "displayswitch.exe"), (0xE776, "Accessibility", "ms-settings:easeofaccess", "utilman.exe"), (0xEC32, "Stay awake", "", ""), (0xE90E, "Auto-hide", "", ""), (0xE721, "Find files", "", ""), (0xE9D9, "Tasks", "", "")];
 unsafe fn give<T: 'static>(m: u32, get: impl FnOnce() -> T + Send + 'static) { let h = sheet::window() as usize; spawn(move || { let p = Box::into_raw(Box::new(get())); if PostMessageW(h as HWND, m, 0, p as isize) == 0 { drop(Box::from_raw(p)); } }); }
 impl Quick {
     fn on(&self, k: i32) -> Option<bool> { self.radios.iter().find(|r| r.0 == k).map(|r| r.1) }
@@ -84,7 +103,7 @@ impl Quick {
     }
 }
 impl View for Quick {
-    fn size(&mut self) -> (i32, i32) { (382, if self.page == 1 { 440 } else if self.light.is_some() { 460 } else { 414 }) }
+    fn size(&mut self) -> (i32, i32) { (382, if self.page == 1 { 440 } else if self.light.is_some() { 533 } else { 487 }) }
     fn draw(&mut self, g: &mut Ui) {
         let k = pal(); let p = sheet::rounded;
         if self.page == 1 {
@@ -100,8 +119,8 @@ impl View for Quick {
             g.text(BOLD, &u(name), &g.r(x + 58, y + 10, x + 146, y + 32), k.text); g.text(SMALL, &sub, &g.r(x + 58, y + 30, x + 146, y + 52), k.dim); let a = g.r(x + 144, y + 14, x + 168, y + 48); g.row(&a, 10, 11 + i as u32, false); g.sym(10, 0xE76C, &a, k.dim);
         }
         let mut y = 162; if let Some(l) = self.light { g.slider(0xE706, l, &g.r(16, y, 366, y + 38), 5); y += 46; } g.slider(if mute { 0xE74F } else { 0xE767 }, if mute { 0 } else { v }, &g.r(16, y, 366, y + 38), 6); y += 52;
-        for (i, t) in TILES.iter().enumerate() { let (x, y) = (16 + (i as i32 % 4) * 89, y + (i as i32 / 4) * 73); let on = [self.quiet, false, self.dark, false, false, self.night, false, false][i]; let r = g.r(x, y, x + 83, y + 66); let id = 30 + i as u32; if on { g.fill(&r, 14, k.accent, 256); g.hit(r, id); } else { g.card(&r, 14, id); } let c = if on { k.on } else { k.text }; g.sym(18, t.0, &g.r(x, y + 8, x + 83, y + 38), c); g.mid((11, 400), &u(t.1), &g.r(x + 2, y + 38, x + 81, y + 60), c); }
-        y += 152; let t = match bat { Some((p, ac)) => format!("{}%{}", p, if ac { ", plugged in" } else { "" }), None => String::from("Mains power") }; g.sym(16, if bat.is_some() { 0xE83F } else { 0xE945 }, &g.r(18, y, 44, y + 36), k.dim); g.text(BODY, &u(&t), &g.r(50, y, 220, y + 36), k.dim); for (i, s) in [0xE72E, 0xE713, 0xE7E8].into_iter().enumerate() { let x = 240 + i as i32 * 43; g.button(15, s, &g.r(x, y, x + 40, y + 38), 41 + i as u32); }
+        for (i, t) in TILES.iter().enumerate() { let (x, y) = (16 + (i as i32 % 4) * 89, y + (i as i32 / 4) * 73); let on = [self.quiet, false, self.dark, false, false, self.night, false, false, self.awake, self.hide, false, false][i]; let r = g.r(x, y, x + 83, y + 66); let id = if i == 11 { 50 } else { 30 + i as u32 }; if on { g.fill(&r, 14, k.accent, 256); g.hit(r, id); } else { g.card(&r, 14, id); } let c = if on { k.on } else { k.text }; g.sym(18, t.0, &g.r(x, y + 8, x + 83, y + 38), c); g.mid((11, 400), &u(t.1), &g.r(x + 2, y + 38, x + 81, y + 60), c); }
+        y += 225; let t = match bat { Some((p, ac)) => format!("{}%{}", p, if ac { ", plugged in" } else { "" }), None => String::from("Mains power") }; g.sym(16, if bat.is_some() { 0xE83F } else { 0xE945 }, &g.r(18, y, 44, y + 36), k.dim); g.text(BODY, &u(&t), &g.r(50, y, 220, y + 36), k.dim); for (i, s) in [0xE72E, 0xE713, 0xE7E8].into_iter().enumerate() { let x = 240 + i as i32 * 43; g.button(15, s, &g.r(x, y, x + 40, y + 38), 41 + i as u32); }
     }
     fn click(&mut self, id: u32, right: bool) { unsafe {
         if right { return; }
@@ -109,6 +128,8 @@ impl View for Quick {
             1 | 2 => { let k = if id == 1 { media::WIFI } else { media::BLUETOOTH }; match self.on(k) { Some(on) => { for r in &mut self.radios { if r.0 == k { r.1 = !on; } } give(WM_RADIOS, move || media::radios(Some((k, !on)))); } None if id == 1 => { self.page = 1; sheet::resize(); } None => self.go("ms-settings:bluetooth", "devicepairingwizard.exe") } }
             3 => { toggle_mute(); self.vol = volume(); } 4 | 14 => self.plan(), 11 => { self.page = 1; self.pos = 0.0; self.to = 0.0; give(WM_NETS, || wifi(None)); sheet::resize(); } 12 => self.go("ms-settings:bluetooth", "devicepairingwizard.exe"), 13 => self.go("ms-settings:sound", "mmsys.cpl"),
             20 => { self.page = 0; sheet::resize(); } 21 => self.go("ms-settings:network-wifi", "ncpa.cpl"),
+            38 => { self.awake = !self.awake; set_flag("awake", self.awake); } 39 => { self.hide = !self.hide; set_flag("hide", self.hide); }
+            40 => { shell::me("--seek"); sheet::close(); } 50 => { shell::me("--tasks"); sheet::close(); }
             30 => { self.quiet = !self.quiet; set_flag("quiet", self.quiet); } 31 => { set_flag("quiet", true); let w = FindWindowW(uz("FeatherBar").as_ptr(), null()); PostMessageW(w, crate::bar::WM_ALARM, 25 * 60, 1); sheet::close(); } 32 => { self.dark = !self.dark; dark(self.dark); crate::glass::reload(); }
             33 | 34 => { ShowWindow(sheet::window(), SW_HIDE); shell::me(if id == 33 { "--shot" } else { "--colour" }); sheet::close(); } 35 => { self.night = !self.night; night(self.night); set_flag("night", self.night); } 36 | 37 => { let t = TILES[id as usize - 30]; self.go(t.2, t.3); }
             41 => { LockWorkStation(); sheet::close(); } 42 => self.go("ms-settings:", "control.exe"), 43 => start::power(),
@@ -126,6 +147,6 @@ impl View for Quick {
 pub unsafe fn run(x: i32, y: i32, w: i32) {
     sheet::run("FeatherPanel", x, y, w, false, || {
         let light = lcd(None); give(WM_NETS, || wifi(None)); give(WM_RADIOS, || media::radios(None)); if light.is_none() { give(WM_LIGHT, || outside(None)); }
-        Box::new(Quick { vol: volume(), nets: None, radios: vec![], light, built_in: light.is_some(), page: 0, quiet: flag("quiet"), night: flag("night"), dark: crate::theme::system_dark(), pos: 0.0, to: 0.0 })
+        Box::new(Quick { vol: volume(), nets: None, radios: vec![], light, built_in: light.is_some(), page: 0, quiet: flag("quiet"), night: flag("night"), dark: crate::theme::system_dark(), awake: flag("awake"), hide: flag("hide"), pos: 0.0, to: 0.0 })
     });
 }
