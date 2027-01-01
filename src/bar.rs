@@ -18,7 +18,7 @@ struct Bar { h: HWND, mon: HMONITOR, dpi: i32, area: RECT, strip: i32, at: RECT,
 struct Note { glyph: u16, text: W, level: Option<i32> }
 /// Which islands are left out, and other choices, as they are called in bar.ini.
 const ISLANDS: [(&str, &str); 4] = [("cpu", "Processor"), ("mem", "Memory"), ("disk", "Free disk space"), ("desktop", "Show desktop button")];
-struct St { main: HWND, bars: Vec<Bar>, tasks: Vec<Task>, pins: Vec<Pin>, dark: bool, active: HWND, peek: bool, hook: u32, created: u32, shell: bool, tray: HWND, mins: Vec<HWND>, mons: Vec<W>, every: bool, titles: bool, show_pins: bool, group: bool, off: Vec<W>, tabs: bool, clip: bool, music: bool, quiet: bool, top: bool, hide: bool, awake: bool, moved: bool, fights: u32, loud: (W, i32), carry: bool, low: Vec<W>, note: Option<Note>, song: W, alarm: u64, focus: bool, pill: f32, cpu: Vec<u8>, times: (u64, u64), mem: (u32, u64), disk: (u32, u64), online: bool, battery: Option<(u32, bool)>, small: Vec<(usize, Vec<u32>)> }
+struct St { main: HWND, bars: Vec<Bar>, tasks: Vec<Task>, pins: Vec<Pin>, dark: bool, active: HWND, peek: bool, hook: u32, created: u32, shell: bool, tray: HWND, mins: Vec<HWND>, mons: Vec<W>, every: bool, titles: bool, show_pins: bool, group: bool, off: Vec<W>, tabs: bool, clip: bool, music: bool, quiet: bool, top: bool, hide: bool, secs: bool, awake: bool, moved: bool, fights: u32, loud: (W, i32), carry: bool, low: Vec<W>, note: Option<Note>, song: W, alarm: u64, focus: bool, pill: f32, cpu: Vec<u8>, times: (u64, u64), mem: (u32, u64), disk: (u32, u64), online: bool, battery: Option<(u32, bool)>, small: Vec<(usize, Vec<u32>)> }
 static mut ST: *mut St = null_mut();
 fn st() -> &'static mut St { unsafe { &mut *ST } }
 pub fn rc(l: i32, t: i32, r: i32, b: i32) -> RECT { RECT { left: l, top: t, right: r, bottom: b } }
@@ -34,6 +34,7 @@ const T_CLIP: usize = 9;
 const T_LOUD: usize = 10;
 const T_HIDE: usize = 11;
 const T_WORK: usize = 12;
+const T_SECS: usize = 13;
 /// Sent by the home panel: a timer of so many seconds (0 stops it).
 pub const WM_ALARM: u32 = WM_APP + 31;
 const WM_SEEK: u32 = WM_APP + 32;
@@ -77,11 +78,13 @@ pub unsafe fn exe_by(pid: u32) -> W {
     let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid); if p.is_null() { return u(&format!("{}", pid)); }
     let mut b = [0u16; 512]; let mut n = 512; QueryFullProcessImageNameW(p, 0, b.as_mut_ptr(), &mut n); CloseHandle(p); cut(&b).to_vec()
 }
-const STORE: windows_sys::core::GUID = guid(0x886D8EEB, 0x8CF2, 0x4446, [0x8D, 0x02, 0xCD, 0xBA, 0x1D, 0xBD, 0xCF, 0x99]);
+pub const STORE: windows_sys::core::GUID = guid(0x886D8EEB, 0x8CF2, 0x4446, [0x8D, 0x02, 0xCD, 0xBA, 0x1D, 0xBD, 0xCF, 0x99]);
 /// The id a program or shortcut goes by on the taskbar, and the .exe a shortcut starts.
-const APP_ID: PROPERTYKEY = PROPERTYKEY { fmtid: guid(0x9F4C2855, 0x9F79, 0x4B39, [0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3]), pid: 5 };
+pub const APP_ID: PROPERTYKEY = PROPERTYKEY { fmtid: guid(0x9F4C2855, 0x9F79, 0x4B39, [0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3]), pid: 5 };
 const TARGET: PROPERTYKEY = PROPERTYKEY { fmtid: guid(0xB9B4B3FC, 0x2B51, 0x4A42, [0xB5, 0xD8, 0x32, 0x41, 0x46, 0xAF, 0xCF, 0x25]), pid: 2 };
-unsafe fn prop(s: P, key: &PROPERTYKEY) -> W {
+/// What a link is called in such a menu.
+pub const TITLE: PROPERTYKEY = PROPERTYKEY { fmtid: guid(0xF29F85E0, 0x4FF9, 0x1068, [0xAB, 0x91, 0x08, 0x00, 0x2B, 0x27, 0xB3, 0xD9]), pid: 2 };
+pub unsafe fn prop(s: P, key: &PROPERTYKEY) -> W {
     // A PROPVARIANT: type 31 is a string, whose address is in the second half.
     let mut v = [0u64; 3]; if s.is_null() || vt::<unsafe extern "system" fn(P, *const PROPERTYKEY, *mut u64) -> i32>(s, 5)(s, key, v.as_mut_ptr()) < 0 || v[0] as u16 != 31 || v[1] == 0 { return vec![]; }
     let t = v[1] as *const u16; let r = core::slice::from_raw_parts(t, lstrlenW(t) as usize).to_vec(); windows_sys::Win32::System::Com::CoTaskMemFree(t as _); r
@@ -124,13 +127,16 @@ unsafe fn refresh() {
     }
     layout(); if s.active != switch::front() { switch::noted(s.active); } tip::sync(|h| st().tasks.iter().find(|t| t.h == h).map(|t| t.title.clone()));
 }
-fn saved() -> (Vec<W>, Vec<W>) { let (mut p, mut h) = (vec![], vec![]); for (k, v) in ini::load("bar.ini") { if k == "pin" { p.push(v); } else if k == "hide" { h.push(v); } } (p, h) }
+/// Before, "hide" stood for hiding the bar as well as for programs that are not to be pinned.
+fn old_hide(v: &[u16]) -> bool { is(v, "0") || is(v, "1") }
+pub fn hides() -> bool { let v = ini::load("bar.ini"); v.iter().rev().find(|o| o.0 == "autohide").or(v.iter().rev().find(|o| o.0 == "hide" && old_hide(&o.1))).is_some_and(|o| is(&o.1, "1")) }
+fn saved() -> (Vec<W>, Vec<W>) { let (mut p, mut h) = (vec![], vec![]); for (k, v) in ini::load("bar.ini") { if k == "pin" { p.push(v); } else if k == "hide" && !old_hide(&v) { h.push(v); } } (p, h) }
 /// Replaces the entries called `keys` in bar.ini and keeps the rest.
 pub fn put(keys: &[&str], new: Vec<(&str, W)>) { let old = ini::load("bar.ini"); let mut kv: Vec<(&str, W)> = old.iter().filter(|o| !keys.contains(&o.0.as_str())).map(|o| (o.0.as_str(), o.1.clone())).collect(); kv.extend(new); if kv.is_empty() { kv.push(("v", u("1"))); } ini::save("bar.ini", &kv); }
-fn store(p: Vec<W>, h: Vec<W>) { let mut kv: Vec<(&str, W)> = p.into_iter().map(|v| ("pin", v)).collect(); kv.extend(h.into_iter().map(|v| ("hide", v))); put(&["pin", "hide"], kv); }
+fn store(p: Vec<W>, h: Vec<W>) { let mut kv: Vec<(&str, W)> = p.into_iter().map(|v| ("pin", v)).collect(); kv.extend(h.into_iter().map(|v| ("hide", v))); let old = ini::load("bar.ini"); if !old.iter().any(|o| o.0 == "autohide") { if let Some(o) = old.iter().rev().find(|o| o.0 == "hide" && old_hide(&o.1)) { kv.push(("autohide", o.1.clone())); } } put(&["pin", "hide"], kv); }
 /// Which monitors get a bar (none listed = all), and whether each bar lists the windows of all monitors.
 /// Also whether windows show their titles, whether pinned apps are shown, and whether a program's windows share one button.
-fn options() { let s = st(); s.mons.clear(); s.every = false; s.titles = false; s.show_pins = true; s.group = true; s.off.clear(); s.tabs = true; s.clip = true; s.music = false; s.quiet = false; s.top = false; s.hide = false; let was = s.awake; s.awake = false; for (k, v) in ini::load("bar.ini") { if k == "monitor" { s.mons.push(v); } else if k == "every" { s.every = is(&v, "1"); } else if k == "titles" { s.titles = is(&v, "1"); } else if k == "pins" { s.show_pins = !is(&v, "0"); } else if k == "group" { s.group = !is(&v, "0"); } else if k == "off" { s.off.push(v); } else if k == "tabs" { s.tabs = !is(&v, "0"); } else if k == "clipboard" { s.clip = !is(&v, "0"); } else if k == "top" { s.top = is(&v, "1"); } else if k == "hide" { s.hide = is(&v, "1"); } else if k == "awake" { s.awake = is(&v, "1"); } else if k == "music" { s.music = is(&v, "1"); } else if k == "quiet" { s.quiet = is(&v, "1"); } }
+fn options() { let s = st(); s.mons.clear(); s.every = false; s.titles = false; s.show_pins = true; s.group = true; s.off.clear(); s.tabs = true; s.clip = true; s.music = false; s.quiet = false; s.top = false; s.hide = false; s.secs = false; let mut told = false; let was = s.awake; s.awake = false; for (k, v) in ini::load("bar.ini") { if k == "monitor" { s.mons.push(v); } else if k == "every" { s.every = is(&v, "1"); } else if k == "titles" { s.titles = is(&v, "1"); } else if k == "pins" { s.show_pins = !is(&v, "0"); } else if k == "group" { s.group = !is(&v, "0"); } else if k == "off" { s.off.push(v); } else if k == "tabs" { s.tabs = !is(&v, "0"); } else if k == "clipboard" { s.clip = !is(&v, "0"); } else if k == "top" { s.top = is(&v, "1"); } else if k == "autohide" { s.hide = is(&v, "1"); told = true; } else if k == "hide" && !told && old_hide(&v) { s.hide = is(&v, "1"); } else if k == "seconds" { s.secs = is(&v, "1"); } else if k == "awake" { s.awake = is(&v, "1"); } else if k == "music" { s.music = is(&v, "1"); } else if k == "quiet" { s.quiet = is(&v, "1"); } }
     if s.awake != was { unsafe { use windows_sys::Win32::System::Power::*; SetThreadExecutionState(ES_CONTINUOUS | if s.awake { ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED } else { 0 }); } }
 }
 /// The strip at the edge that brings a hidden bar back: as good as invisible, and nothing has to keep looking where the mouse is.
@@ -205,7 +211,10 @@ unsafe fn pill_says() -> (u16, W, Option<i32>) {
     (0, u(greeting()), None)
 }
 pub unsafe fn greeting() -> &'static str { let mut t = zeroed(); windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t); match t.wHour { 5..=11 => "Good morning", 12..=17 => "Good afternoon", 18..=22 => "Good evening", _ => "Good night" } }
-pub unsafe fn time_text() -> W { let mut t = [0u16; 40]; GetTimeFormatEx(null(), TIME_NOSECONDS, null(), null(), t.as_mut_ptr(), 40); cut(&t).to_vec() }
+/// The time as Windows writes it, with seconds if the clock shows them.
+unsafe fn clock_text() -> W { time(if st().secs { 0 } else { TIME_NOSECONDS }) }
+pub unsafe fn time_text() -> W { time(TIME_NOSECONDS) }
+unsafe fn time(how: u32) -> W { let mut t = [0u16; 40]; GetTimeFormatEx(null(), how, null(), null(), t.as_mut_ptr(), 40); cut(&t).to_vec() }
 unsafe fn day_text() -> W { let mut d = [0u16; 40]; GetDateFormatEx(null(), 0, null(), uz("ddd d").as_ptr(), d.as_mut_ptr(), 40, null()); cut(&d).to_vec() }
 /// Shows something in the pill for a moment.
 pub unsafe fn note(glyph: u16, text: &str, level: Option<i32>, ms: u32) { st().note = Some(Note { glyph, text: u(text), level }); SetTimer(st().main, T_NOTE, ms, None); SetTimer(st().main, T_MOVE, 15, None); }
@@ -233,7 +242,7 @@ unsafe fn arrange(parts: Option<&[Act]>) {
         let mut isles: Vec<(i32, Vec<(i32, Act)>)> = vec![];
         if on("cpu") { isles.push((38, vec![(p(140), Act::Cpu)])); }
         if on("mem") { isles.push((38, vec![(p(52) + width(f, &u("100%")) + width(f2, &u(&size_text(s.mem.1))), Act::Mem)])); }
-        let mut q = vec![]; if !s.shell { q.push((p(34), Act::Tray)); } q.push((p(if s.battery.is_some() { 118 } else { 70 }), Act::Quick)); q.push((width(f2, &day_text()) + width(font(p(14), 600), &time_text()) + p(36), Act::Clock)); isles.push((38, q));
+        let mut q = vec![]; if !s.shell { q.push((p(34), Act::Tray)); } q.push((p(if s.battery.is_some() { 118 } else { 70 }), Act::Quick)); q.push((width(f2, &day_text()) + width(font(p(14), 600), &clock_text()) + p(36), Act::Clock)); isles.push((38, q));
         let pill = (s.pill * dpi as f32 / 96.0) as i32; isles.push((46, vec![(pill, Act::Pill)])); let row = isles.len(); isles.push((38, vec![]));
         if s.shell && nth == 0 && !s.small.is_empty() { let mut v = vec![(p(6), Act::None)]; v.extend(s.small.iter().map(|i| (p(28), Act::Icon(i.0)))); v.push((p(6), Act::None)); isles.push((38, v)); }
         if on("disk") { isles.push((38, vec![(p(48) + width(f, &u(&size_text(s.disk.1))) + width(f2, &u("free")), Act::Disk)])); }
@@ -292,7 +301,7 @@ unsafe fn paint(b: &Bar, c: &mut Canvas) {
                 let vol = panel::last(); let mut x = r.left + p(6); for g in [if s.online { 0xE701 } else { 0xF384 }, if vol { 0xE74F } else { 0xE767 }] { c.mid(sym, &[g], &rc(x, r.top, x + p(28), r.bottom), k.text); x += p(29); }
                 if let Some((v, ac)) = s.battery { let q = rc(x + p(2), my - p(5), x + p(18), my + p(5)); c.ring(&q, p(3), p(1).max(1) as f32, k.ink, 170); let i = glass::inset(&q, p(2)); c.fill(&rc(i.left, i.top, i.left + (i.right - i.left) * v as i32 / 100, i.bottom), p(1), if v < 20 && !ac { 0xf2605c } else { k.text }, 256); c.line(f2, &u(&format!("{}%", v)), &rc(x + p(22), r.top, r.right, r.bottom), k.dim); }
             }
-            Act::Clock => { let t = time_text(); let w = width(big, &t); c.line(f2, &day_text(), &rc(r.left + p(8), r.top, r.right, r.bottom), k.dim); c.line(big, &t, &rc(r.right - p(16) - w, r.top, r.right, r.bottom), k.text); }
+            Act::Clock => { let t = clock_text(); let w = width(big, &t); c.line(f2, &day_text(), &rc(r.left + p(8), r.top, r.right, r.bottom), k.dim); c.line(big, &t, &rc(r.right - p(16) - w, r.top, r.right, r.bottom), k.text); }
             Act::Cpu => { c.mid(sym, &[0xE950], &rc(r.left + p(8), r.top, r.left + p(32), r.bottom), k.dim); c.line(f, &u(&format!("{}%", s.cpu.last().copied().unwrap_or(0))), &rc(r.left + p(36), r.top, r.right, r.bottom), k.text); c.spark(&rc(r.right - p(66), my - p(9), r.right - p(14), my + p(9)), &s.cpu, blue, p(3) as f32 / 1.6); }
             Act::Mem => { let m = s.mem.0; ring(c, m, if m > 90 { 0xf2605c } else if m > 80 { 0xf5b93a } else { blue }); let t = u(&format!("{}%", m)); let w = width(f, &t); c.line(f, &t, &rc(r.left + p(38), r.top, r.right, r.bottom), k.text); c.line(f2, &u(&size_text(s.mem.1)), &rc(r.left + p(38) + w + p(8), r.top, r.right, r.bottom), k.dim); }
             Act::Disk => { ring(c, 100 - s.disk.0, if s.disk.0 < 8 { 0xf2605c } else { blue }); let t = u(&size_text(s.disk.1)); let w = width(f, &t); c.line(f, &t, &rc(r.left + p(38), r.top, r.right, r.bottom), k.text); c.line(f2, &u("free"), &rc(r.left + p(38) + w + p(6), r.top, r.right, r.bottom), k.dim); }
@@ -347,14 +356,14 @@ unsafe fn snap(k: u32) {
             SetWindowPos(h, null_mut(), l - (i.left - o.left), w.top - (i.top - o.top), half + (i.left - o.left) + (o.right - i.right), w.bottom - w.top + (i.top - o.top) + (o.bottom - i.bottom), SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS); }
     }
 }
-unsafe fn hotkeys(h: HWND) { for (i, k) in [69u32, 82, 68, 77, 73, 83, 88, 65, 75].into_iter().chain([VK_UP as u32, VK_DOWN as u32, VK_LEFT as u32, VK_RIGHT as u32]).chain(49..58).enumerate() { RegisterHotKey(h, i as i32 + 1, MOD_WIN | MOD_NOREPEAT, k); } RegisterHotKey(h, 90, MOD_WIN | MOD_SHIFT | MOD_NOREPEAT, 83); }
+unsafe fn hotkeys(h: HWND) { for (i, k) in [69u32, 82, 68, 77, 73, 83, 88, 65, 75].into_iter().chain([VK_UP as u32, VK_DOWN as u32, VK_LEFT as u32, VK_RIGHT as u32]).chain(49..58).enumerate() { RegisterHotKey(h, i as i32 + 1, MOD_WIN | MOD_NOREPEAT, k); } RegisterHotKey(h, 90, MOD_WIN | MOD_SHIFT | MOD_NOREPEAT, 83); for (i, k) in [(92, VK_LEFT), (93, VK_RIGHT)] { RegisterHotKey(h, i, MOD_WIN | MOD_SHIFT | MOD_NOREPEAT, k as u32); } }
 /// Keeps a window above all others, or lets it go again.
 unsafe fn on_top(h: HWND) {
     if !st().tasks.iter().any(|t| t.h == h) { return; } let was = GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0; let ok = SetWindowPos(h, if was { HWND_NOTOPMOST } else { HWND_TOPMOST }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) != 0;
     note(0xE718, if !ok { "Windows does not allow that" } else if was { "No longer on top" } else { "Stays on top" }, None, 1800);
 }
 unsafe fn hotkey(id: usize, k: u32) {
-    if id == 91 { on_top(GetForegroundWindow()); return; } let s = st(); if id == 90 { helper::run(s.main, "exec", &[u("snippingtool.exe"), u("/clip")]); return; }
+    if id == 91 { on_top(GetForegroundWindow()); return; } let s = st(); if id == 92 || id == 93 { let h = GetForegroundWindow(); if s.tasks.iter().any(|t| t.h == h) { other_screen(h, if id == 92 { -1 } else { 1 }); } return; } if id == 90 { helper::run(s.main, "exec", &[u("snippingtool.exe"), u("/clip")]); return; }
     match k { 69 => { shell::launch(&mut cat(&[&[34], &exe(), &[34, 0]])); } 82 => { helper::run(s.main, "run", &[vec![]]); } 68 | 77 => show_desktop(), 73 => { helper::run(s.main, "open", &[u("control.exe")]); } 83 => start_menu(), 65 | 75 => show_panel("quick"), 88 => menu(Act::None), 49..=57 => { let i = (k - 49) as usize; if i < s.pins.len() { press(i); } } _ => snap(k) }
 }
 unsafe fn volume(by: i32) {
@@ -422,18 +431,35 @@ unsafe fn click(a: Act) {
         Act::None => {}
     }
 }
+/// Lines for the top of a button's menu: title, program (none for a folder of ours) and what it gets.
+unsafe fn offers(a: Act, pin: Option<usize>) -> Vec<crate::jump::Line> {
+    let s = st(); let id = match (a, pin) { (_, Some(i)) if s.pins[i].files => return ini::load(crate::goto::FILE).into_iter().take(8).map(|(_, p)| (if p.len() <= 3 { p.clone() } else { base(&p).to_vec() }, vec![], p)).collect(), (_, Some(i)) => s.pins[i].id.clone(), (Act::Task(h), _) => s.tasks.iter().find(|t| t.h == h).map_or(vec![], |t| t.app.clone()), _ => vec![] };
+    crate::jump::lines(&id)
+}
+/// Moves a window to the next or previous monitor, to the same place there.
+unsafe fn other_screen(h: HWND, by: i32) {
+    let v = monitors(); let n = v.len() as i32; if n < 2 || GetWindowLongW(h, GWL_STYLE) as u32 & WS_CHILD != 0 { return; } let m = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST); let i = v.iter().position(|&x| x == m).unwrap_or(0) as i32; let (a, b) = (monitor(m).monitorInfo.rcWork, monitor(v[(i + by).rem_euclid(n) as usize]).monitorInfo.rcWork);
+    let full = IsZoomed(h) != 0; if IsIconic(h) != 0 { ShowWindowAsync(h, SW_RESTORE); return; }
+    // The size a maximized window goes back to, and where that is on its monitor.
+    let mut r = zeroed(); if full { let mut p: WINDOWPLACEMENT = zeroed(); p.length = size_of::<WINDOWPLACEMENT>() as u32; GetWindowPlacement(h, &mut p); r = p.rcNormalPosition; ShowWindowAsync(h, SW_RESTORE); } else { GetWindowRect(h, &mut r); }
+    let fit = |from: i32, to: i32, a0: i32, a1: i32, b0: i32, b1: i32| { let w = (to - from).min(b1 - b0); let free = (a1 - a0 - (to - from)).max(1); (b0 + ((from - a0).clamp(0, free) as i64 * (b1 - b0 - w) as i64 / free as i64) as i32, w) };
+    let ((x, w), (y, t)) = (fit(r.left, r.right, a.left, a.right, b.left, b.right), fit(r.top, r.bottom, a.top, a.bottom, b.top, b.bottom)); let size = if GetWindowLongW(h, GWL_STYLE) as u32 & WS_THICKFRAME == 0 { SWP_NOSIZE } else { 0 };
+    SetWindowPos(h, null_mut(), x, y, w, t, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | size); if full { ShowWindowAsync(h, SW_MAXIMIZE); }
+}
 unsafe fn menu(a: Act) {
     let s = st(); tip::hide(); tip::hide_list(); if matches!(a, Act::Icon(_)) { return; } let m = CreatePopupMenu(); let mut p = zeroed(); GetCursorPos(&mut p); let mons = monitors(); let here = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST); let pin = pin_of(a);
+    // First what the program itself offers, or the folders used last.
+    let more = offers(a, pin); for (i, l) in more.iter().enumerate() { add(m, 200 + i as u32, &String::from_utf16_lossy(&l.0).replace('&', "&&")); } if !more.is_empty() { add(m, 0, ""); }
     match a {
         Act::Task(h) if group(h).len() > 1 => { add(m, 1, "Minimize all"); add(m, 3, &format!("Close all {} windows", group(h).len())); }
-        Act::Task(_) => { add(m, 1, "Minimize"); add(m, 2, "Maximize"); add(m, 18, "Keep on top\tWin+Ctrl+T"); if let Act::Task(h) = a { if GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 { CheckMenuItem(m, 18, MF_CHECKED); } } add(m, 3, "Close window"); }
+        Act::Task(_) => { add(m, 1, "Minimize"); add(m, 2, "Maximize"); add(m, 18, "Keep on top\tWin+Ctrl+T"); if let Act::Task(h) = a { if GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 { CheckMenuItem(m, 18, MF_CHECKED); } } if mons.len() > 1 { add(m, 20, "Move to the other monitor"); } add(m, 3, "Close window"); }
         Act::Pin(i) => { add(m, 4, &format!("Open {}", String::from_utf16_lossy(&s.pins[i].name))); add(m, 11, "Run as administrator"); add(m, 12, "Unpin from taskbar"); }
         _ => { add(m, 5, "Task Manager"); add(m, 10, "Run..."); if !s.shell { add(m, 6, "Windows taskbar settings"); } 
             let sub = CreatePopupMenu(); add(sub, 97, "All monitors"); if s.mons.is_empty() { CheckMenuItem(sub, 97, MF_CHECKED); } add(sub, 98, "Only this monitor"); add(sub, 0, "");
             for (k, &h) in mons.iter().enumerate() { let i = monitor(h); let q = i.monitorInfo.rcMonitor; let id = 100 + k as u32; add(sub, id, &format!("Monitor {}: {} x {}{}", k + 1, q.right - q.left, q.bottom - q.top, if i.monitorInfo.dwFlags & 1 != 0 { " (main)" } else { "" })); if s.bars.iter().any(|b| b.mon == h) { CheckMenuItem(sub, id, MF_CHECKED); } }
             add(sub, 0, ""); add(sub, 99, "Every taskbar lists all windows"); if s.every { CheckMenuItem(sub, 99, MF_CHECKED); } AppendMenuW(m, MF_POPUP, sub as usize, uz("Show taskbar on").as_ptr());
             add(m, 13, "Icons only (hide window titles)"); if !s.titles { CheckMenuItem(m, 13, MF_CHECKED); } add(m, 14, "Show pinned apps"); if s.show_pins { CheckMenuItem(m, 14, MF_CHECKED); }
-            add(m, 17, "Taskbar at the top"); if s.top { CheckMenuItem(m, 17, MF_CHECKED); } add(m, 19, "Hide until the mouse is at the edge"); if s.hide { CheckMenuItem(m, 19, MF_CHECKED); } add(m, 15, "One icon per program"); if s.group { CheckMenuItem(m, 15, MF_CHECKED); }
+            add(m, 17, "Taskbar at the top"); if s.top { CheckMenuItem(m, 17, MF_CHECKED); } add(m, 19, "Hide until the mouse is at the edge"); if s.hide { CheckMenuItem(m, 19, MF_CHECKED); } add(m, 21, "Seconds in the clock"); if s.secs { CheckMenuItem(m, 21, MF_CHECKED); } add(m, 15, "One icon per program"); if s.group { CheckMenuItem(m, 15, MF_CHECKED); }
             let sub = CreatePopupMenu(); for (k, (key, name)) in ISLANDS.iter().enumerate() { add(sub, 60 + k as u32, name); if on(key) { CheckMenuItem(sub, 60 + k as u32, MF_CHECKED); } } add(sub, 0, ""); for (id, name, v) in [(70, "Music in the pill", s.music), (71, "Alt+Tab with live windows", s.tabs), (72, "Clipboard list (Win+V)", s.clip)] { add(sub, id, name); if v { CheckMenuItem(sub, id, MF_CHECKED); } } AppendMenuW(m, MF_POPUP, sub as usize, uz("Islands and functions").as_ptr());
             add(m, 7, "Start with Windows"); if shellreg::bar_autostart() { CheckMenuItem(m, 7, MF_CHECKED); } add(m, 0, ""); if s.shell { add(m, 8, "Go back to Windows (start Explorer)"); } else { add(m, 9, "Replace Windows completely (stop Explorer)"); add(m, 8, "Go back to the Windows taskbar"); } }
     }
@@ -453,7 +479,10 @@ unsafe fn menu(a: Act) {
         (13, _) => set_flag("titles", !s.titles),
         (15, _) => set_flag("group", !s.group),
         (18, Act::Task(h)) => on_top(h),
-        (19, _) => { set_flag("hide", !s.hide); SetTimer(s.main, T_SCREENS, 10, None); }
+        (19, _) => { set_flag("autohide", !s.hide); SetTimer(s.main, T_SCREENS, 10, None); }
+        (21, _) => { set_flag("seconds", !s.secs); second(); }
+        (20, Act::Task(h)) => for h in group(h) { other_screen(h, 1); },
+        (i, _) if i >= 200 && (i as usize - 200) < more.len() => { let (_, p, x) = more[i as usize - 200].clone(); if p.is_empty() { shell::launch(&mut cat(&[&[34], &exe(), &u("\" "), &if x.contains(&32) { cat(&[&[34], &x, &[34]]) } else { x }, &[0]])); } else { crate::jump::start(s.main, p, x); } }
         (17, _) => { set_flag("top", !s.top); SetTimer(s.main, T_SCREENS, 10, None); }
         (14, _) => set_flag("pins", !s.show_pins),
         (97, _) => set_options(vec![], s.every),
@@ -489,6 +518,8 @@ unsafe fn screens() {
     // The chosen monitor is not connected right now: use the main one meanwhile.
     if !some { if let Some(&m) = all.iter().find(|&&m| monitor(m).monitorInfo.dwFlags & 1 != 0) { screen(m); } }
     st().bars.sort_by_key(|b| { let mut m: MONITORINFO = zeroed(); m.cbSize = size_of::<MONITORINFO>() as u32; GetMonitorInfoW(b.mon, &mut m); m.dwFlags & 1 == 0 }); }
+/// Only while the clock shows seconds: draws it again, just after the second has changed.
+unsafe fn second() { let s = st(); if !s.secs { return; } let mut t = zeroed(); windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t); SetTimer(s.main, T_SECS, 1005 - t.wMilliseconds.min(999) as u32, None); if s.bars.iter().any(|b| !b.hidden) { arrange(Some(&[Act::Clock])); } }
 unsafe fn clock() { let mut t = zeroed(); windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t); SetTimer(st().main, T_CLOCK, (60 - t.wSecond.min(59) as u32) * 1000 + 50, None); st().online = connected(); if t.wMinute % 10 == 0 && !cfg!(feature = "hidden-desktop-tests") { shell::me("--levels"); } measure_if_idle(); if let Some(t) = home::due() { note(0xE787, &String::from_utf16_lossy(&t), None, 20_000); windows_sys::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONEXCLAMATION); } layout(); }
 unsafe fn measure_if_idle() { let s = st(); if s.times.1 == 0 || !(on("cpu") || on("mem") || on("disk")) { measure(); } }
 
@@ -514,7 +545,7 @@ unsafe extern "system" fn view(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if ST.is_null() || st().main.is_null() { return DefWindowProcW(h, m, w, l); } let s = st();
     match m {
-        WM_TIMER => { KillTimer(h, w); match w { T_LIST => refresh(), T_TIP => show_tip(), T_MOVE => step(), T_NOTE => { s.note = None; step(); } T_STATS => { SetTimer(h, T_STATS, 2000, None); if s.bars.iter().any(|b| !b.hidden) { let old = (s.mem.0, s.mem.1 >> 27, s.disk.1 >> 27); measure(); let mut v = vec![Act::Cpu]; if (old.0, old.1) != (s.mem.0, s.mem.1 >> 27) { v.push(Act::Mem); } if old.2 != s.disk.1 >> 27 { v.push(Act::Disk); } arrange(Some(&v)); } } T_LOUD => { let (a, n) = core::mem::take(&mut s.loud); if n != 0 { shell::me(&format!("--loud \"{}\" {}", String::from_utf16_lossy(&a), (n + 100).clamp(0, 200))); } } T_HIDE => leave(), T_WORK => work(), T_ALARM => alarm(), T_CLIP => clips::noticed(), T_CLOCK => { clock(); if s.shell { shell::intruder(h); } if s.shell && FindWindowW(uz("FeatherDesktop").as_ptr(), null()).is_null() { shell::me("--desktop"); } } T_SCREENS => { s.fights = 0; unscreens(); screens(); SetTimer(h, T_WORK, 600, None); if !s.peek && !s.shell { windows_bars(false); } if s.shell { if let Some(b) = s.bars.first() { let r = frame(b); SetWindowPos(s.tray, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE); } } refresh(); } _ => {} } }
+        WM_TIMER => { KillTimer(h, w); match w { T_LIST => refresh(), T_TIP => show_tip(), T_MOVE => step(), T_NOTE => { s.note = None; step(); } T_STATS => { SetTimer(h, T_STATS, 2000, None); if s.bars.iter().any(|b| !b.hidden) { let old = (s.mem.0, s.mem.1 >> 27, s.disk.1 >> 27); measure(); let mut v = vec![Act::Cpu]; if (old.0, old.1) != (s.mem.0, s.mem.1 >> 27) { v.push(Act::Mem); } if old.2 != s.disk.1 >> 27 { v.push(Act::Disk); } arrange(Some(&v)); } } T_LOUD => { let (a, n) = core::mem::take(&mut s.loud); if n != 0 { shell::me(&format!("--loud \"{}\" {}", String::from_utf16_lossy(&a), (n + 100).clamp(0, 200))); } } T_HIDE => leave(), T_WORK => work(), T_SECS => second(), T_ALARM => alarm(), T_CLIP => clips::noticed(), T_CLOCK => { clock(); if s.shell { shell::intruder(h); } if s.shell && FindWindowW(uz("FeatherDesktop").as_ptr(), null()).is_null() { shell::me("--desktop"); } } T_SCREENS => { s.fights = 0; unscreens(); screens(); SetTimer(h, T_WORK, 600, None); if !s.peek && !s.shell { windows_bars(false); } if s.shell { if let Some(b) = s.bars.first() { let r = frame(b); SetWindowPos(s.tray, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE); } } refresh(); } _ => {} } }
         WM_DISPLAYCHANGE => { SetTimer(h, T_SCREENS, 700, None); }
         WM_TIMECHANGE => clock(),
         WM_SETTINGCHANGE => { if w == SPI_SETDESKWALLPAPER as usize { shell::me("--glass"); } if w == SPI_SETWORKAREA as usize && (s.top || s.hide) { SetTimer(h, T_WORK, 600, None); } let d = theme::system_dark(); if d != s.dark { s.dark = d; glass::reload(); layout(); } }
@@ -555,7 +586,7 @@ pub unsafe fn run(alone: bool) {
     { let (n, p) = ("FeatherBar", proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT); let c = uz(n); let mut wc: WNDCLASSW = zeroed(); wc.style = CS_DBLCLKS; wc.lpfnWndProc = Some(p); wc.hInstance = GetModuleHandleW(null()); wc.lpszClassName = c.as_ptr(); wc.hCursor = cur; RegisterClassW(&wc); }
     no_typing(); shell::me(&format!("--guard {}", GetCurrentProcessId())); let alone = alone && (shell::take_over() || FindWindowW(uz("Shell_TrayWnd").as_ptr(), null()).is_null());
     let dark = theme::system_dark(); if dark { theme::dark_menus(); }
-    ST = Box::into_raw(Box::new(St { main: null_mut(), bars: vec![], tasks: vec![], pins: vec![], dark, active: null_mut(), peek: false, hook: RegisterWindowMessageW(uz("SHELLHOOK").as_ptr()), created: RegisterWindowMessageW(uz("TaskbarCreated").as_ptr()), shell: alone, tray: null_mut(), mins: vec![], mons: vec![], every: false, titles: false, show_pins: true, group: true, off: vec![], tabs: true, clip: true, music: false, quiet: false, top: false, hide: false, awake: false, moved: false, fights: 0, loud: (vec![], 0), carry: false, low: vec![], note: None, song: vec![], alarm: 0, focus: false, pill: 0.0, cpu: vec![], times: (0, 0), mem: (0, 0), disk: (0, 0), online: true, battery: None, small: vec![] })); put(&["awake"], vec![]); options();
+    ST = Box::into_raw(Box::new(St { main: null_mut(), bars: vec![], tasks: vec![], pins: vec![], dark, active: null_mut(), peek: false, hook: RegisterWindowMessageW(uz("SHELLHOOK").as_ptr()), created: RegisterWindowMessageW(uz("TaskbarCreated").as_ptr()), shell: alone, tray: null_mut(), mins: vec![], mons: vec![], every: false, titles: false, show_pins: true, group: true, off: vec![], tabs: true, clip: true, music: false, quiet: false, top: false, hide: false, secs: false, awake: false, moved: false, fights: 0, loud: (vec![], 0), carry: false, low: vec![], note: None, song: vec![], alarm: 0, focus: false, pill: 0.0, cpu: vec![], times: (0, 0), mem: (0, 0), disk: (0, 0), online: true, battery: None, small: vec![] })); put(&["awake"], vec![]); options();
     let h = CreateWindowExW(WS_EX_TOOLWINDOW, cls.as_ptr(), cls.as_ptr(), WS_POPUP, 0, 0, 0, 0, null_mut(), null_mut(), null_mut(), null()); if h.is_null() { return; }
     st().main = h; RegisterHotKey(h, 91, MOD_WIN | MOD_CONTROL | MOD_NOREPEAT, 84); SetTimer(h, T_WORK, 1500, None); measure(); load_pins(); screens();
     // Never hide the real taskbar unless ours is there to take its place.
@@ -563,5 +594,5 @@ pub unsafe fn run(alone: bool) {
     if alone { shell::metrics(); let r = frame(&st().bars[0]); st().tray = shell::host(h, &r); hotkeys(h); shell::me("--desktop"); } else { windows_bars(false); }
     SetWindowsHookExW(WH_KEYBOARD_LL, Some(keys), GetModuleHandleW(null()), 0); shell::me("--index"); shell::me("--glass"); clips::forget(); if panel::flag("night") { panel::night(true); } windows_sys::Win32::System::DataExchange::AddClipboardFormatListener(h); meters(); if st().music { shell::me("--song"); }
     RegisterShellHookWindow(h); for (e, to) in [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE)] { SetWinEventHook(e, to, null_mut(), Some(event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS); }
-    clock(); refresh(); let mut m: MSG = zeroed(); while GetMessageW(&mut m, null_mut(), 0, 0) > 0 { TranslateMessage(&m); DispatchMessageW(&m); }
+    clock(); second(); refresh(); let mut m: MSG = zeroed(); while GetMessageW(&mut m, null_mut(), 0, 0) > 0 { TranslateMessage(&m); DispatchMessageW(&m); }
 }

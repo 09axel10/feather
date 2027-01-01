@@ -21,7 +21,7 @@ struct Pane { tabs: Vec<Tab>, cur: usize, list: HWND, l: Listing, filter: W, sea
 impl Pane { fn tab(&mut self) -> &mut Tab { let c = self.cur; &mut self.tabs[c] } fn path(&self) -> &W { &self.tabs[self.cur].path } }
 struct Side { label: W, path: W, glyph: u16, used: i32, pin: bool }
 #[derive(Clone, Copy, PartialEq)]
-enum Act { None, Cmd(u32), Tab(usize, usize), Close(usize, usize), Side(usize), Bin }
+enum Act { None, Cmd(u32), Tab(usize, usize), Close(usize, usize), Side(usize), Bin, Crumb(usize), Fork(usize) }
 struct Hit { r: RECT, act: Act }
 enum Undo { Rename(Vec<(W, W)>), Move(Vec<(W, W)>), Delete(Vec<W>, u64) }
 /// Now, as Windows notes it for deleted files.
@@ -33,6 +33,8 @@ struct App {
     bmp: HBITMAP, pgen: u32, pfile: W, fieldbr: HBRUSH, bgbr: HBRUSH, track: bool, ole: bool, single: bool, photos: bool, tags: BTreeMap<W, u8>,
     big: HIMAGELIST, blank: HIMAGELIST, pics: BTreeMap<W, Pic>, want: Vec<(W, W, u64)>, turn: u32, fetching: bool, visited: Vec<W>,
     k: Colors, small: HIMAGELIST, tall: HIMAGELIST, base: Look, folders: BTreeMap<W, Look>, made: W,
+    /// The parts of the path in the address bar (name, folder), whether it is being typed in instead, and the pane whose tab is being dragged.
+    crumbs: Vec<(W, W)>, typing: bool, pull: Option<usize>,
 }
 /// View (0 to 2), the column it is sorted by, and whether from the top down.
 type Look = (u8, u8, bool);
@@ -134,7 +136,34 @@ unsafe fn go(text: &[u16]) {
 }
 unsafe fn activate(p: usize) { let a = app(); if a.act != p { a.act = p; fields(); layout(); status(); } SetFocus(a.panes[p].list); }
 /// Puts the active pane's location and filter in the text boxes.
-unsafe fn fields() { let a = app(); let p = &a.panes[a.act]; set_text(a.addr, &if p.path().is_empty() { u("This PC") } else { p.path().clone() }); let f = p.filter.clone(); if get_text(a.find) != f { set_text(a.find, &f); } KillTimer(a.h, T_FILTER); set_text(a.h, &cat(&[&title(p.path()), &u(" - Feather")])); }
+unsafe fn typing(on: bool) { let a = app(); if a.typing == on { return; } a.typing = on; ShowWindow(a.addr, if on { SW_SHOWNA } else { SW_HIDE }); crumbs(); }
+/// Puts the parts of the path into the address bar, as many from the end as fit.
+unsafe fn crumbs() {
+    let a = app(); a.hits.retain(|h| !matches!(h.act, Act::Crumb(_) | Act::Fork(_)) && h.act != Act::Cmd(cmd::ADDR)); a.crumbs.clear(); let mut c: RECT = zeroed(); GetClientRect(a.h, &mut c); c.bottom = px(46); InvalidateRect(a.h, &c, 0); if a.typing || c.right == 0 { return; }
+    let f = top_fields(c.right).1; a.hits.push(Hit { r: f, act: Act::Cmd(cmd::ADDR) }); let p = a.panes[a.act].path().clone(); let mut v: Vec<(W, W)> = vec![(u("This PC"), vec![])];
+    if !p.is_empty() {
+        let root = if p.starts_with(&[92, 92]) { p.iter().enumerate().filter(|x| *x.1 == 92).nth(3).map_or(p.len(), |x| x.0) } else { p.len().min(3) }; v.push((p[..if p.get(1) == Some(&58) { 2 } else { root }].to_vec(), p[..root].to_vec())); let mut i = root;
+        while i < p.len() { if p[i] == 92 { i += 1; continue; } let e = p[i..].iter().position(|&c| c == 92).map_or(p.len(), |k| i + k); v.push((p[i..e].to_vec(), p[..e].to_vec())); i = e; }
+    }
+    let dc = GetDC(a.h); let o = SelectObject(dc, a.font as _); let w: Vec<i32> = v.iter().map(|x| { let mut s = zeroed(); GetTextExtentPoint32W(dc, x.0.as_ptr(), x.0.len() as i32, &mut s); s.cx + px(13) }).collect(); SelectObject(dc, o); ReleaseDC(a.h, dc);
+    let (fork, room) = (px(17), f.right - f.left - px(40)); let mut from = v.len() - 1; let mut used = w[from] + fork; while from > 0 && used + w[from - 1] + fork <= room { from -= 1; used += w[from] + fork; }
+    let mut x = f.left + px(4); for i in from..v.len() { let e = (x + w[i]).min(f.right - fork - px(4)); a.hits.push(Hit { r: rc(x, f.top + px(3), e, f.bottom - px(3)), act: Act::Crumb(i) }); a.hits.push(Hit { r: rc(e, f.top + px(3), e + fork, f.bottom - px(3)), act: Act::Fork(i) }); x = e + fork; } a.crumbs = v;
+    if cfg!(feature = "hidden-desktop-tests") { let t: String = a.hits.iter().filter_map(|h| { let n = match h.act { Act::Crumb(i) => format!("part {}", String::from_utf16_lossy(&a.crumbs[i].0)), Act::Fork(i) => format!("fork {}", String::from_utf16_lossy(&a.crumbs[i].0)), Act::Tab(p, i) => format!("tab {} {}", p, String::from_utf16_lossy(&title(&a.panes[p].tabs.get(i)?.path))), _ => return None }; Some(format!("{}|{}|{}\n", n, (h.r.left + h.r.right) / 2, (h.r.top + h.r.bottom) / 2)) }).collect(); fs::write(&join(&join(&env("APPDATA"), &u("Feather")), &u("parts.txt")), t.as_bytes()); }
+}
+/// The folders in one part of the path, as a menu below it.
+unsafe fn fork(i: usize) {
+    let a = app(); let Some((_, at)) = a.crumbs.get(i).cloned() else { return }; let next = a.crumbs.get(i + 1).map(|c| c.1.clone()); let Some(r) = a.hits.iter().find(|h| h.act == Act::Fork(i)).map(|h| h.r) else { return };
+    let mut v: Vec<W> = vec![]; if at.is_empty() { let d = fs::drives(); v = d.ents.iter().map(|e| d.name(e).to_vec()).collect(); } else { let all = a.hidden; fs::each(&at, |n, t, _, _, _| { if t & DIR != 0 && (all || t & FILE_ATTRIBUTE_HIDDEN == 0) { v.push(n.to_vec()); } v.len() < 2000 }); v.sort_by(|a, b| natcmp(a, b)); v.truncate(500); }
+    let q = CreatePopupMenu(); for (k, n) in v.iter().enumerate() { add(q, k as u32 + 1, &String::from_utf16_lossy(n).replace('&', "&&")); if next.as_ref().is_some_and(|x| eqi(x, &if at.is_empty() { n.clone() } else { join(&at, n) })) { CheckMenuItem(q, k as u32 + 1, MF_CHECKED); } } if v.is_empty() { AppendMenuW(q, MF_STRING | MF_GRAYED, 0, uz("No folders in here").as_ptr()); }
+    let mut pt = POINT { x: r.left, y: r.bottom }; ClientToScreen(a.h, &mut pt); let k = TrackPopupMenuEx(q, TPM_RETURNCMD, pt.x, pt.y, a.h, null()) as usize; DestroyMenu(q); if k > 0 { let n = &v[k - 1]; let p = a.act; navigate(p, if at.is_empty() { n.clone() } else { join(&at, n) }); SetFocus(a.panes[p].list); }
+}
+/// The menu of a tab.
+unsafe fn tab_menu(p: usize, i: usize) {
+    let a = app(); let n = a.panes[p].tabs.len(); let q = CreatePopupMenu(); add(q, 1, "Open a copy"); if a.dual { add(q, 2, "Open in the other side"); } add(q, 0, ""); add(q, 3, "Close"); if n > 1 { add(q, 4, "Close the others"); } if i + 1 < n { add(q, 5, "Close those to the right"); } if !a.closed.is_empty() { add(q, 0, ""); add(q, 6, "Open the last closed tab"); }
+    let mut pt = zeroed(); GetCursorPos(&mut pt); let k = TrackPopupMenuEx(q, TPM_RETURNCMD, pt.x, pt.y, a.h, null()); DestroyMenu(q); if k == 0 || i >= a.panes[p].tabs.len() { return; } let t = a.panes[p].tabs[i].path.clone();
+    match k { 1 => { activate(p); new_tab(p, t, true); } 2 => { activate(1 - p); new_tab(1 - p, t, true); } 3 => close_tab(p, i), 6 => command(cmd::REOPEN), _ => { if a.panes[p].cur != i { a.panes[p].cur = i; a.panes[p].keep = None; show(p); } for j in (0..n).rev() { if j > i || k == 4 && j < i { close_tab(p, j); } } } }
+}
+unsafe fn fields() { let a = app(); let p = &a.panes[a.act]; set_text(a.addr, &if p.path().is_empty() { u("This PC") } else { p.path().clone() }); let f = p.filter.clone(); if get_text(a.find) != f { set_text(a.find, &f); } KillTimer(a.h, T_FILTER); set_text(a.h, &cat(&[&title(p.path()), &u(" - Feather")])); crumbs(); }
 unsafe fn arrange(p: usize) {
     let hidden = app().hidden; let pane = &mut app().panes[p]; let (c, d) = (pane.tab().col, pane.tab().desc);
     let f = if pane.search { vec![] } else { pane.filter.clone() };
@@ -390,7 +419,7 @@ unsafe fn command(id: u32) {
         cmd::PIN => { let s = picked(p); let t = s.into_iter().next().filter(|f| is_dir(f)).unwrap_or_else(|| a.panes[p].path().clone()); if t.is_empty() { return; } if let Some(i) = a.pins.iter().position(|x| eqi(x, &t)) { a.pins.remove(i); } else { a.pins.push(t); } sidebar(); save(); }
         cmd::OTHERCOPY | cmd::OTHERMOVE => if a.dual { let d = a.panes[1 - p].path().clone(); let s = picked(p); transfer(id == cmd::OTHERCOPY, d, s); } else { note(&u("Turn on dual pane first (Ctrl+D)")); },
         cmd::SWITCH => if a.dual { activate(1 - p) },
-        cmd::ADDR => { SHAutoComplete(a.addr, SHACF_FILESYS_DIRS); SetFocus(a.addr); send(a.addr, EM_SETSEL, 0, -1); }
+        cmd::ADDR => { fields(); typing(true); SHAutoComplete(a.addr, SHACF_FILESYS_DIRS); SetFocus(a.addr); send(a.addr, EM_SETSEL, 0, -1); }
         cmd::FIND => { SetFocus(a.find); send(a.find, EM_SETSEL, 0, -1); }
         cmd::NEWWIN => { let mut l = cat(&[&[34], &exe(), &u("\" \""), a.panes[p].path(), &u(if a.panes[p].path().last() == Some(&92) { "\\\"" } else { "\"" }), &[0]]); launch(&mut l); }
         cmd::WM => { let w = FindWindowW(uz("FeatherWM").as_ptr(), null()); if !w.is_null() { PostMessageW(w, WM_CLOSE, 0, 0); note(&u("Window manager stopped")); } else { let mut l = cat(&[&[34], &exe(), &u("\" --wm\0")]); launch(&mut l); note(&u("Window manager running: Alt+T tiles windows, tray icon has the rest")); } }
@@ -497,7 +526,7 @@ unsafe fn layout() {
     for id in [cmd::BACK, cmd::FORWARD, cmd::UP, cmd::REFRESH] { hits.push(Hit { r: rc(x, top, x + b, top + px(32)), act: Act::Cmd(id) }); x += b; }
     let mut r = c.right - px(8);
     for id in [cmd::MENU, cmd::PREVIEW, cmd::DUAL, cmd::VIEW, cmd::NEWDIR] { hits.push(Hit { r: rc(r - b, top, r, top + px(32)), act: Act::Cmd(id) }); r -= b; }
-    let fw = ((r - x) / 3).min(px(280)).max(px(80)); let (f, ad) = field_rects(x, r, fw);
+    let (f, ad) = top_fields(c.right);
     let eh = px(18); let mv = |h: HWND, q: &RECT| { MoveWindow(h, q.left + px(10), q.top + (q.bottom - q.top - eh) / 2, (q.right - q.left - px(20)).max(1), eh, 1); };
     mv(a.addr, &ad); mv(a.find, &f);
     let (y0, y1) = (px(46), c.bottom - px(26)); let mut y = y0 - a.scroll; let sw = if c.right < px(620) { 0 } else { px(SIDE) };
@@ -521,10 +550,13 @@ unsafe fn layout() {
     }
     let q = prev_rect(); MoveWindow(a.text, q.left + px(8), q.top + px(30), (q.right - q.left - px(12)).max(0), (q.bottom - q.top - px(30)).max(0), 1);
     if !a.preview { ShowWindow(a.text, SW_HIDE); }
+    crumbs();
     RedrawWindow(a.h, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
 }
 fn hits_push(a: &mut App, r: RECT, act: Act) { a.hits.push(Hit { r, act }); }
 fn field_rects(x: i32, r: i32, fw: i32) -> (RECT, RECT) { (rc(r - px(6) - fw, px(7), r - px(6), px(37)), rc(x + px(4), px(7), r - px(12) - fw, px(37))) }
+/// The filter box and the address bar in a window this wide.
+unsafe fn top_fields(w: i32) -> (RECT, RECT) { let (x, r) = (px(8) + px(34) * 4, w - px(8) - px(34) * 5); field_rects(x, r, ((r - x) / 3).min(px(280)).max(px(80))) }
 unsafe fn prev_rect() -> RECT { let a = app(); let mut c: RECT = zeroed(); GetClientRect(a.h, &mut c); let w = if a.preview { (c.right / 4).max(px(200)) } else { 0 }; rc(c.right - w, px(46), c.right, c.bottom - px(26)) }
 
 unsafe fn fill(dc: HDC, r: &RECT, c: u32) { SetDCBrushColor(dc, c); FillRect(dc, r, GetStockObject(DC_BRUSH) as _); }
@@ -534,11 +566,14 @@ unsafe fn bar4(dc: HDC, r: &RECT, c: u32) { SetDCBrushColor(dc, c); SetDCPenColo
 unsafe fn text(dc: HDC, f: HFONT, t: &[u16], r: &mut RECT, c: u32, fl: u32) { if t.is_empty() { return; } SelectObject(dc, f); SetTextColor(dc, c); SetBkMode(dc, TRANSPARENT as i32); DrawTextW(dc, t.as_ptr(), t.len() as i32, r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS | fl); }
 unsafe fn paint(dc: HDC) {
     let a = app(); let k = colors(); let mut c: RECT = zeroed(); GetClientRect(a.h, &mut c); fill(dc, &c, k.panel);
-    let (x, r) = (px(8) + px(34) * 4, c.right - px(8) - px(34) * 5); let (f, ad) = field_rects(x, r, ((r - x) / 3).min(px(280)).max(px(80))); round(dc, &f, k.field, k.line); round(dc, &ad, k.field, k.line);
+    let (f, ad) = top_fields(c.right); round(dc, &f, k.field, k.line); round(dc, &ad, k.field, k.line);
     let pane = &a.panes[a.act];
     for h in &a.hits {
         let hot = h.act == a.hover && h.act != Act::None; let mut r = h.r;
         match h.act {
+            Act::Cmd(cmd::ADDR) => {}
+            Act::Crumb(i) => if let Some((n, t)) = a.crumbs.get(i) { let drop = a.dropto.as_ref().is_some_and(|d| !t.is_empty() && eqi(d, t)); if hot || drop { round(dc, &r, if drop { k.sel } else { k.hot }, if drop { k.accent } else { k.hot }); } text(dc, a.font, n, &mut r, if i + 1 == a.crumbs.len() { k.text } else { k.dim }, DT_CENTER); },
+            Act::Fork(_) => { if hot { round(dc, &r, k.hot, k.hot); } r.bottom -= px(2); text(dc, a.font, &[0x203A], &mut r, k.dim, DT_CENTER); }
             Act::Cmd(id) => {
                 let on = match id { cmd::BACK => !pane.tabs[pane.cur].back.is_empty(), cmd::FORWARD => !pane.tabs[pane.cur].fwd.is_empty(), cmd::UP => !pane.path().is_empty(), _ => true };
                 if hot && on { round(dc, &r, k.hot, k.hot); }
@@ -773,7 +808,7 @@ unsafe fn target(pt: POINT) -> Option<W> {
         out = Some(a.panes[p].path().clone()); if row >= 0 { if let Some(f) = full(p, row as usize) { if a.panes[p].l.at(row as usize).unwrap().attr & DIR != 0 { out = Some(f); hl = (p, row as i32); } } }
     }
     let mut c = pt; ScreenToClient(a.h, &mut c);
-    if out.is_none() { out = match hit(c.x, c.y) { Act::Side(i) => Some(a.side[i].path.clone()), Act::Tab(p, i) => Some(a.panes[p].tabs[i].path.clone()), _ => None }; }
+    if out.is_none() { out = match hit(c.x, c.y) { Act::Side(i) => Some(a.side[i].path.clone()), Act::Tab(p, i) => Some(a.panes[p].tabs[i].path.clone()), Act::Crumb(i) => a.crumbs.get(i).map(|c| c.1.clone()), _ => None }; }
     if hl != a.hilite { if a.hilite.1 >= 0 { state(a.panes[a.hilite.0].list, a.hilite.1, 0, LVIS_DROPHILITED); } if hl.1 >= 0 { state(a.panes[hl.0].list, hl.1, LVIS_DROPHILITED, LVIS_DROPHILITED); } a.hilite = hl; }
     out.filter(|t| !t.is_empty())
 }
@@ -789,7 +824,7 @@ unsafe fn drag_move() {
     }
     let t = target(pt).filter(|t| !a.drag.iter().any(|f| eqi(f, t))); SetCursor(LoadCursorW(null_mut(), if t.is_some() { IDC_HAND } else { IDC_NO }));
     if let Some(t) = &t { let c = drag_copies(t, &a.drag[0]); note(&cat(&[&u(&format!("{} {} item(s) to ", if c { "Copy" } else { "Move" }, a.drag.len())), t])); }
-    if t != a.dropto { a.dropto = t; let r = rc(0, 0, px(SIDE), 9999); InvalidateRect(a.h, &r, 0); }
+    if t != a.dropto { a.dropto = t; InvalidateRect(a.h, null(), 0); }
 }
 fn hit(x: i32, y: i32) -> Act { app().hits.iter().rev().find(|h| inside(&h.r, x, y)).map_or(Act::None, |h| h.act) }
 
@@ -840,23 +875,28 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_GETMINMAXINFO => { let i = &mut *(l as *mut MINMAXINFO); i.ptMinTrackSize = POINT { x: px(430), y: px(260) }; }
         WM_CTLCOLOREDIT => return edit_color(w as _),
         WM_CTLCOLORSTATIC => { SetTextColor(w as _, colors().text); SetBkColor(w as _, colors().panel); return a.bgbr as isize; }
+        WM_COMMAND if l == a.addr as isize && w >> 16 == EN_KILLFOCUS as usize => typing(false),
         WM_COMMAND if l == a.find as isize && w >> 16 == EN_CHANGE as usize && GetFocus() == a.find => { SetTimer(h, T_FILTER, 80, None); }
         WM_TIMER => { KillTimer(h, w); match w { T_RELOAD | 2 => { let p = w - T_RELOAD; if a.panes[p].dirty { if GetCapture().is_null() && send(a.panes[p].list, LVM_GETEDITCONTROL, 0, 0) == 0 { reload(p, true) } else { SetTimer(h, w, 500, None); } } } T_SEL => { status(); prev_soon(); } T_FILTER => { let p = a.act; let was = a.panes[p].search; a.panes[p].filter = get_text(a.find); a.panes[p].search = false; if was { reload(p, false) } else { arrange(p) } } T_PREV => preview(), T_PICS => if !a.fetching { fetch_pics(); }, _ => {} } }
         WM_PICS => got_pics(*Box::from_raw(l as *mut Pics)),
         WM_COPYDATA => { let c = &*(l as *const COPYDATASTRUCT); if (c.dwData == crate::goto::GO || c.dwData == crate::goto::GO + 1) && c.cbData > 0 && c.cbData < 65536 { let t = core::slice::from_raw_parts(c.lpData as *const u16, c.cbData as usize / 2).to_vec(); let p = a.act; if c.dwData == crate::goto::GO { navigate(p, t); } else { new_tab(p, t, true); } SetFocus(a.panes[p].list); return 1; } }
         WM_CONTEXTMENU => { let p = if w == a.panes[0].list as usize { 0 } else if w == a.panes[1].list as usize { 1 } else { return DefWindowProcW(h, m, w, l) }; context(p, l); }
+        // A tab that is held changes places with the one the mouse is over.
+        WM_MOUSEMOVE if a.pull.is_some() => { let p = a.pull.unwrap(); if w & 1 == 0 { a.pull = None; ReleaseCapture(); } else if let Act::Tab(q, j) | Act::Close(q, j) = hit(x, y) { let g = &mut a.panes[p]; if q == p && j != g.cur { let t = g.tabs.remove(g.cur); g.tabs.insert(j, t); g.cur = j; a.hover = Act::Tab(p, j); layout(); } } }
+        WM_LBUTTONUP if a.pull.is_some() => { a.pull = None; ReleaseCapture(); }
         WM_MOUSEMOVE => { if !a.drag.is_empty() { drag_move(); } else { let n = hit(x, y); if n != a.hover { a.hover = n; InvalidateRect(h, null(), 0); } if !a.track { a.track = true; let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 }; TrackMouseEvent(&mut t); } } }
         WM_MOUSELEAVE => { a.track = false; a.hover = Act::None; InvalidateRect(h, null(), 0); }
-        WM_CAPTURECHANGED => { if !a.drag.is_empty() { a.drag.clear(); drag_end(); status(); } }
+        WM_CAPTURECHANGED => { a.pull = None; if !a.drag.is_empty() { a.drag.clear(); drag_end(); status(); } }
         WM_LBUTTONUP if !a.drag.is_empty() => { let f = core::mem::take(&mut a.drag); let mut pt = zeroed(); GetCursorPos(&mut pt); let t = target(pt); ReleaseCapture(); drag_end(); status(); if let Some(t) = t { if !f.iter().any(|q| eqi(q, &t)) { let c = drag_copies(&t, &f[0]); transfer(c, t, f); } } }
         WM_LBUTTONDOWN => match hit(x, y) {
-            Act::Cmd(id) => command(id), Act::Tab(p, i) => { a.panes[p].cur = i; a.panes[p].keep = None; activate(p); show(p); } Act::Close(p, i) => close_tab(p, i), Act::Side(i) => { let t = a.side[i].path.clone(); navigate(a.act, t); SetFocus(a.panes[a.act].list); }
+            Act::Cmd(id) => command(id), Act::Tab(p, i) => { a.panes[p].cur = i; a.panes[p].keep = None; activate(p); show(p); if a.panes[p].tabs.len() > 1 { SetCapture(h); a.pull = Some(p); } } Act::Close(p, i) => close_tab(p, i), Act::Side(i) => { let t = a.side[i].path.clone(); navigate(a.act, t); SetFocus(a.panes[a.act].list); }
+            Act::Crumb(i) => if i + 1 == a.crumbs.len() { command(cmd::ADDR); } else { let t = a.crumbs[i].1.clone(); navigate(a.act, t); SetFocus(a.panes[a.act].list); }, Act::Fork(i) => fork(i),
             Act::Bin => { helper::run(h, "open", &[u("shell:RecycleBinFolder")]); } Act::None => {}
         },
-        WM_MBUTTONUP => match hit(x, y) { Act::Tab(p, i) | Act::Close(p, i) => close_tab(p, i), Act::Side(i) => { let t = a.side[i].path.clone(); new_tab(a.act, t, false) } _ => {} },
+        WM_MBUTTONUP => match hit(x, y) { Act::Tab(p, i) | Act::Close(p, i) => close_tab(p, i), Act::Side(i) => { let t = a.side[i].path.clone(); new_tab(a.act, t, false) } Act::Crumb(i) => { let t = a.crumbs[i].1.clone(); new_tab(a.act, t, false) } _ => {} },
         WM_RBUTTONUP => match hit(x, y) {
             Act::Side(i) => { let (t, pin) = (a.side[i].path.clone(), a.side[i].pin); let mut pt = zeroed(); GetCursorPos(&mut pt); if pin { let q = CreatePopupMenu(); add(q, 1, "Unpin"); if TrackPopupMenuEx(q, TPM_RETURNCMD, pt.x, pt.y, h, null()) == 1 { a.pins.retain(|z| *z != t); sidebar(); save(); } DestroyMenu(q); } else if t.len() == 3 { helper::run(h, "menu", &[u(&format!("{}", pt.x)), u(&format!("{}", pt.y)), u(if a.dark { "1" } else { "0" }), t]); } }
-            Act::Bin => command(cmd::EMPTYBIN), _ => {}
+            Act::Tab(p, i) | Act::Close(p, i) => tab_menu(p, i), Act::Bin => command(cmd::EMPTYBIN), _ => {}
         },
         WM_MOUSEWHEEL => { let mut pt = POINT { x, y }; ScreenToClient(h, &mut pt); if let Act::Tab(p, _) | Act::Close(p, _) = hit(pt.x, pt.y) { activate(p); command(if (w >> 16) as i16 > 0 { cmd::PREVTAB } else { cmd::NEXTTAB }); } else if pt.x < px(SIDE) { let rows: i32 = a.side.iter().map(|s| if s.used >= 0 { 38 } else { 30 }).sum::<i32>() + 60; let max = (px(rows) - (bar().top - px(46))).max(0); a.scroll = (a.scroll - (w >> 16) as i16 as i32 / 2).clamp(0, max); layout(); } }
         WM_DROPFILES => { let f = dropped(w as _); let mut pt = zeroed(); DragQueryPoint(w as _, &mut pt); DragFinish(w as _); ClientToScreen(h, &mut pt); let t = target(pt); drag_end(); if let Some(t) = t { let mv = GetAsyncKeyState(16) < 0; transfer(!mv, t, f); } }
@@ -881,13 +921,13 @@ pub unsafe fn run(open: Option<W>, find: Option<W>) {
     APP = Box::into_raw(Box::new(App { h: null_mut(), addr: null_mut(), find: null_mut(), text: null_mut(), panes: [pane(), pane()], act: 0, dual: o(0) != 0, preview: o(1) != 0, hidden: o(2) != 0, view: o(3).clamp(0, 2) as u8, dark: false, theme: o(4).clamp(0, 3) as u8,
         font: null_mut(), bold: null_mut(), glyph: null_mut(), dpi: 96, side: vec![], pins: vec![], scroll: 0, hits: vec![], hover: Act::None, status: vec![], note: vec![], undo: vec![], redo: vec![], closed: vec![], exts: BTreeMap::new(), types: vec![], drag: vec![], dropto: None, hilite: (0, -1),
         bmp: null_mut(), pgen: 0, pfile: vec![], fieldbr: null_mut(), bgbr: null_mut(), track: false, tags: load_tags(), ole: false, single: open.is_some(), photos: o(5) == 0, big: 0, blank: 0, pics: BTreeMap::new(), want: vec![], turn: 0, fetching: false, visited: vec![],
-        k: theme::DARK, small: 0, tall: 0, base: (o(3).clamp(0, 2) as u8, o(6).clamp(0, 3) as u8, o(7) != 0), folders: ini::load("views.ini").into_iter().map(|(k, v)| (v, read_look(&k))).collect(), made: vec![] }));
+        k: theme::DARK, small: 0, tall: 0, base: (o(3).clamp(0, 2) as u8, o(6).clamp(0, 3) as u8, o(7) != 0), folders: ini::load("views.ini").into_iter().map(|(k, v)| (v, read_look(&k))).collect(), made: vec![], crumbs: vec![], typing: false, pull: None }));
     let a = app(); let w = ints("window"); let ok = w.len() == 5 && w[2] - w[0] > 300 && !MonitorFromRect(&rc(w[0], w[1], w[2], w[3]), MONITOR_DEFAULTTONULL).is_null();
     let (x, y, cx, cy) = if ok { (w[0], w[1], w[2] - w[0], w[3] - w[1]) } else { (CW_USEDEFAULT, 0, 1100, 680) };
     let h = CreateWindowExW(WS_EX_ACCEPTFILES, cls.as_ptr(), uz("Feather").as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, x, y, cx, cy, null_mut(), null_mut(), hi, null()); if h.is_null() { return; }
     a.dpi = GetDpiForWindow(h) as i32;
     let mk = |c: &str, s: u32| CreateWindowExW(0, uz(c).as_ptr(), null(), WS_CHILD | s, 0, 0, 10, 10, h, null_mut(), hi, null());
-    a.addr = mk("EDIT", WS_VISIBLE | ES_AUTOHSCROLL as u32); a.find = mk("EDIT", WS_VISIBLE | ES_AUTOHSCROLL as u32); a.text = mk("EDIT", WS_VSCROLL | (ES_MULTILINE | ES_READONLY) as u32); send(a.text, EM_SETLIMITTEXT, 1 << 20, 0);
+    a.addr = mk("EDIT", ES_AUTOHSCROLL as u32); a.find = mk("EDIT", WS_VISIBLE | ES_AUTOHSCROLL as u32); a.text = mk("EDIT", WS_VSCROLL | (ES_MULTILINE | ES_READONLY) as u32); send(a.text, EM_SETLIMITTEXT, 1 << 20, 0);
     send(a.find, EM_SETCUEBANNER, 1, uz("Filter, Enter searches subfolders").as_ptr() as isize);
     for p in 0..2 {
         let l = mk("SysListView32", LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS | LVS_EDITLABELS | LVS_AUTOARRANGE); a.panes[p].list = l;

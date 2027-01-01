@@ -133,7 +133,7 @@ impl View for Quick {
             1 | 2 => { let k = if id == 1 { media::WIFI } else { media::BLUETOOTH }; match self.on(k) { Some(on) => { for r in &mut self.radios { if r.0 == k { r.1 = !on; } } give(WM_RADIOS, move || media::radios(Some((k, !on)))); } None if id == 1 => { self.page = 1; sheet::resize(); } None => self.go("ms-settings:bluetooth", "devicepairingwizard.exe") } }
             3 => { toggle_mute(); self.vol = volume(); } 4 | 14 => self.plan(), 11 => { self.page = 1; self.pos = 0.0; self.to = 0.0; give(WM_NETS, || wifi(None)); sheet::resize(); } 12 => self.go("ms-settings:bluetooth", "devicepairingwizard.exe"), 13 => self.go("ms-settings:sound", "mmsys.cpl"),
             20 => { self.page = 0; sheet::resize(); } 21 => self.go("ms-settings:network-wifi", "ncpa.cpl"),
-            38 => { self.awake = !self.awake; set_flag("awake", self.awake); } 39 => { self.hide = !self.hide; set_flag("hide", self.hide); }
+            38 => { self.awake = !self.awake; set_flag("awake", self.awake); } 39 => { self.hide = !self.hide; set_flag("autohide", self.hide); }
             40 => { shell::me("--seek"); sheet::close(); } 50 => self.mic = microphone(true),
             30 => { self.quiet = !self.quiet; set_flag("quiet", self.quiet); } 31 => { set_flag("quiet", true); let w = FindWindowW(uz("FeatherBar").as_ptr(), null()); PostMessageW(w, crate::bar::WM_ALARM, 25 * 60, 1); sheet::close(); } 32 => { self.dark = !self.dark; dark(self.dark); crate::glass::reload(); }
             33 | 34 => { ShowWindow(sheet::window(), SW_HIDE); shell::me(if id == 33 { "--shot" } else { "--colour" }); sheet::close(); } 35 => { self.night = !self.night; night(self.night); set_flag("night", self.night); } 36 | 37 => { let t = TILES[id as usize - 30]; self.go(t.2, t.3); }
@@ -152,6 +152,6 @@ impl View for Quick {
 pub unsafe fn run(x: i32, y: i32, w: i32) {
     sheet::run("FeatherPanel", x, y, w, false, || {
         let light = lcd(None); give(WM_NETS, || wifi(None)); give(WM_RADIOS, || media::radios(None)); give(WM_LEVELS, || crate::tools::batteries()); if light.is_none() { give(WM_LIGHT, || outside(None)); }
-        Box::new(Quick { vol: volume(), nets: None, radios: vec![], light, built_in: light.is_some(), page: 0, quiet: flag("quiet"), night: flag("night"), dark: crate::theme::system_dark(), awake: flag("awake"), hide: flag("hide"), mic: microphone(false), full: vec![], pos: 0.0, to: 0.0 })
+        Box::new(Quick { vol: volume(), nets: None, radios: vec![], light, built_in: light.is_some(), page: 0, quiet: flag("quiet"), night: flag("night"), dark: crate::theme::system_dark(), awake: flag("awake"), hide: crate::bar::hides(), mic: microphone(false), full: vec![], pos: 0.0, to: 0.0 })
     });
 }

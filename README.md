@@ -40,7 +40,8 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
     feather.exe --wm-stop    stop it, and bring back any hidden windows
 
 ## File manager
-- Tabs, dual pane, sidebar with pins and drive usage, saved session
+- Tabs, dual pane, sidebar with pins and drive usage, saved session. Drag a tab to move it; right-click it to copy it or close the others
+- The path in parts: click one to go there, the arrow behind it for the folders in it, or drop files on it. Click the rest of the box (or Ctrl+L) to type
 - Themes: as Windows, dark, light, or coloured after your wallpaper (`...` menu)
 - Details, list and large-icon views; natural sort; folders refresh themselves
 - Each folder remembers its view and sorting (`%APPDATA%\Feather\views.ini`). `...` menu > Use this view for all folders sets one for all and forgets the rest
@@ -83,11 +84,13 @@ The taskbar is a row of floating islands: processor, memory, status and clock, a
 wallpaper. Right-click the pill for options: which islands and monitors, one icon per program or per window, taskbar at the top, start with Windows, stop Explorer, go back.
 Left click on an app switches or minimizes, middle click closes, right click pins, and dragging puts pins in another order. A pinned app and its open windows share one icon.
 Turn the mouse wheel over an app to change the volume of that app only. Win+Ctrl+T keeps the current window above all others, or lets it go.
+Right-click an app for what it offers itself, such as "New window", as on the Windows taskbar; the file manager lists the folders you used last.
+"Move to the other monitor" is there too. The clock can show seconds (right-click the pill); that draws it once a second, so it is off at first.
 The wheel over the desktop button goes to the next virtual desktop.
 The taskbar can hide until the mouse is at the edge of the screen; nothing runs while it waits.
 
 - **Pill**: click for the home panel with timer, to-do list, a shelf for files (drop them on the bar), notifications, calendar and your own events, and the playing song
-- **Start** (Win key): all apps as tiles in their folders, or as a list; search for apps, settings, files and commands; type a sum, or `5 km in miles`, to get the result
+- **Start** (Win key): all apps as tiles in their folders, or as a list; search for apps, settings, files and commands; type a sum, or `5 km in miles`, to get the result; `timer 10` or `timer 1h 30` starts a timer. The power button can also shut the PC down later
 - **Quick settings** (Win+A): Wi-Fi, Bluetooth, sound, power plan, brightness, volume, quiet mode, focus timer, dark mode, screenshot, colour picker, microphone mute, auto-hide, and "Stay awake", which keeps the PC and screen on until you turn it off or Feather restarts
 - **Clipboard** (Win+V): what you copied, with search, previews, and entries to keep
 - **Alt+Tab**: live pictures of the open windows; 1 to 9 goes straight to one
@@ -150,7 +153,7 @@ The look of the taskbar and panels follows [Smooth](https://github.com/fursonek/
 [WinRust](https://github.com/HuhDept/WinRust) and [RustyFiles](https://github.com/gelenmedya/rustyfiles), and later from
 [Arke](https://github.com/Koimsurai/Arke), [Atlas](https://github.com/neondeex/atlas-filemanager), [Cajonera](https://github.com/javicordero/cajonera), [Strata](https://github.com/lgse/strata),
 [GlassShell](https://github.com/leqsiii/GlassShell) [OpenTaskbar](https://github.com/alztrk/opentaskbar), [ToysRust](https://github.com/iagoesteevezz/toysRust),
-[BatteryHub](https://github.com/ferloom/Wireless-Device-Battery-Monitor), [Favnyr](https://github.com/GlitchAwakened/Favnyr), [Solis](https://github.com/canraenn9/solis) and [Wisp](https://github.com/SumirSeth/wisp). No code was taken from any of them.
+[BatteryHub](https://github.com/ferloom/Wireless-Device-Battery-Monitor), [Favnyr](https://github.com/GlitchAwakened/Favnyr), [Solis](https://github.com/canraenn9/solis) [Wisp](https://github.com/SumirSeth/wisp) and [Rust Explorer](https://github.com/Kertik-Creative/rust-explorer). No code was taken from any of them.
 
 ## Third-party code
 microsoft/windows-rs (`windows-sys`, `windows-link`), `miniz_oxide` and `adler2`; see THIRD-PARTY-LICENSES.txt.

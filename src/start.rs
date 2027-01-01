@@ -79,7 +79,7 @@ pub unsafe fn index() {
 /// `group`: the Start menu folder it is in, as an index into `St::groups`.
 struct App { name: W, id: W, icon: usize, group: Option<usize> }
 #[derive(Clone, PartialEq)]
-enum Act { App(usize), File(W), Setting(usize), Run, Find, Sum, Group(usize) }
+enum Act { App(usize), File(W), Setting(usize), Run, Find, Sum, Group(usize), Timer(u32) }
 /// `at`: which page of the menu is open (a folder), `list`: names below each other instead of tiles.
 struct St { raw: Vec<u8>, apps: Vec<App>, groups: Vec<W>, files: Vec<W>, items: Vec<(Act, W, W)>, f: Field, sel: usize, at: Option<usize>, list: bool, busy: bool, pos: f32, to: f32, me: W }
 const WM_INDEXED: u32 = WM_APP + 1;
@@ -134,6 +134,7 @@ impl St {
             else { v = s.apps.iter().enumerate().filter(|a| a.1.group.is_none()).map(|(i, a)| (Act::App(i), a.name.clone(), vec![])).chain(s.groups.iter().enumerate().map(|(i, g)| (Act::Group(i), g.clone(), vec![]))).collect(); v.sort_by(|a, b| fs::natcmp(&a.1, &b.1)); }
         } else {
             let mut hits: Vec<(i64, (Act, W, W))> = vec![]; if let Some(r) = sum(&q).or_else(|| convert(&q)) { v.push((Act::Sum, r, u("Enter copies the result"))); }
+            if let Some(n) = timer(&q) { v.push((Act::Timer(n), if n == 0 { u("Stop the timer") } else { u(&format!("Start a timer for {}", spell(n))) }, u(if n == 0 { "" } else { "It runs in the pill" }))); }
             for (i, a) in s.apps.iter().enumerate() { let mut n = score(&q, &a.name); if n > 0 { if a.name.len() > 9 && is(&a.name[..9], "uninstall") { n -= 90; } hits.push((n, (Act::App(i), a.name.clone(), a.group.map_or(vec![], |g| s.groups[g].clone())))); } }
             for (i, a) in SETTINGS.iter().enumerate() { let n = score(&q, &u(a.0)); if n >= 200 { hits.push((n - 60, (Act::Setting(i), u(a.0), u("Settings")))); } }
             hits.sort_by_key(|x| -x.0); v.extend(hits.into_iter().take(12).map(|h| h.1)); let mut files: Vec<(i64, &W)> = s.files.iter().filter_map(|f| { let n = score(&q, base(f)); if n > 0 { Some((n * 1000 - f.len() as i64, f)) } else { None } }).collect(); files.sort_by_key(|x| -x.0);
@@ -158,6 +159,7 @@ impl St {
             Act::Run => { helper::run(h, "exec", &[s.f.text.clone(), vec![]]); }
             Act::Find => { let mut l = cat(&[&[34], &exe(), &u("\" --seek \""), &s.f.text.iter().copied().filter(|&c| c != 34).collect::<W>(), &[34, 0]]); shell::launch(&mut l); }
             Act::Sum => crate::ui::clip_text(h, &s.items[0].1.clone()),
+            Act::Timer(n) => { PostMessageW(FindWindowW(uz("FeatherBar").as_ptr(), null()), crate::bar::WM_ALARM, n as usize, 0); }
             Act::Group(g) => { s.open(Some(g)); return; }
         }
         sheet::close();
@@ -183,6 +185,16 @@ fn sum(q: &[u16]) -> Option<W> {
 fn plain(v: f64) -> W {
     let neg = v < 0.0; let a = if neg { -v } else { v }; let mut i = a as u64; let mut f = ((a - i as f64) * 1e8 + 0.5) as u64; if f >= 100_000_000 { i += 1; f = 0; } let mut t = format!("{}{}", if neg && (i > 0 || f > 0) { "-" } else { "" }, i); if f > 0 { let d = format!("{:08}", f); t.push('.'); t.push_str(d.trim_end_matches('0')); } u(&t)
 }
+/// Seconds meant by "timer 10", "timer 1h 30m" or "timer 45 s"; 0 for "timer stop". A bare number is minutes.
+fn timer(q: &[u16]) -> Option<u32> {
+    let t = String::from_utf16_lossy(q); let mut t = t.strip_prefix("timer")?; if !t.starts_with([' ', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']) { return None; } t = t.trim(); if let Some(r) = t.strip_prefix("for ") { t = r.trim(); } if t == "stop" || t == "off" { return Some(0); } let mut all = 0u64;
+    while !t.is_empty() {
+        let e = t.find(|c: char| !c.is_ascii_digit()).unwrap_or(t.len()); let n: u64 = t[..e].parse().ok()?; t = t[e..].trim_start(); let e = t.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(t.len());
+        all += n.min(100_000) * match &t[..e] { "" | "m" | "min" | "mins" | "minute" | "minutes" => 60, "h" | "hr" | "hrs" | "hour" | "hours" => 3600, "s" | "sec" | "secs" | "second" | "seconds" => 1, _ => return None }; t = t[e..].trim_start();
+    }
+    if all == 0 || all > 86400 { None } else { Some(all as u32) }
+}
+fn spell(n: u32) -> String { let mut v: Vec<String> = vec![]; for (k, one) in [(n / 3600, "hour"), (n / 60 % 60, "minute"), (n % 60, "second")] { if k > 0 { v.push(format!("{} {}{}", k, one, if k == 1 { "" } else { "s" })); } } v.join(" ") }
 /// Turns "10 km in miles" or "72 f to c" into the result.
 fn convert(q: &[u16]) -> Option<W> {
     // What is measured, the names of the unit, and how much of the first unit of its kind it is.
@@ -201,7 +213,7 @@ fn convert(q: &[u16]) -> Option<W> {
 impl View for St {
     fn size(&mut self) -> (i32, i32) { (W0, 602) }
     fn draw(&mut self, g: &mut Ui) {
-        let k = pal(); let p = sheet::rounded; g.field(&self.f, "Search apps, settings and files, or type 12*3 or 5 km in miles", 0xE721, &g.r(18, 18, W0 - 64, 58)); g.button(16, if self.list { 0xE80A } else { 0xE8FD }, &g.r(W0 - 58, 18, W0 - 18, 58), 1);
+        let k = pal(); let p = sheet::rounded; g.field(&self.f, "Search, or type 12*3, 5 km in miles or timer 10", 0xE721, &g.r(18, 18, W0 - 64, 58)); g.button(16, if self.list { 0xE80A } else { 0xE8FD }, &g.r(W0 - 58, 18, W0 - 18, 58), 1);
         let mut top = TOP; if let (Some(i), true) = (self.at, self.f.text.is_empty()) { g.button(14, 0xE72B, &g.r(18, TOP - 4, 54, TOP + 32), 2); g.text(HEAD, &self.groups[i].clone(), &g.r(62, TOP - 4, W0 - 30, TOP + 32), k.text); top += 44; }
         let v = g.r(0, top, W0, TOP + VIEW); g.clip(Some(v)); let off = p(self.pos as i32); if self.apps.is_empty() && self.f.text.is_empty() { g.text(BODY, &u("Finding your apps..."), &g.r(30, top, W0, top + 40), k.dim); }
         for i in 0..self.items.len() {
@@ -214,7 +226,7 @@ impl View for St {
                 g.mid(SMALL, &t, &rc(r.left + p(7), r.bottom - p(32), r.right - p(7), r.bottom - p(8)), k.text);
             } else {
                 let c = rc(r.left, r.top + p(1), r.right, r.bottom - p(1)); g.row(&c, 12, id, sel); let z = rc(r.left + p(10), r.top + p(8), r.left + p(38), r.bottom - p(8));
-                match a { Act::App(n) => unsafe { let s = self.icon(n); g.c.pic(&s, PX, PX, &z, 0, 256); }, ref o => g.sym(18, match o { Act::Group(_) => 0xE8B7, Act::File(_) => 0xE8A5, Act::Setting(_) => 0xE713, Act::Find => 0xE721, Act::Sum => 0xE8EF, _ => 0xE768 }, &z, k.accent) }
+                match a { Act::App(n) => unsafe { let s = self.icon(n); g.c.pic(&s, PX, PX, &z, 0, 256); }, ref o => g.sym(18, match o { Act::Group(_) => 0xE8B7, Act::File(_) => 0xE8A5, Act::Setting(_) => 0xE713, Act::Find => 0xE721, Act::Sum => 0xE8EF, Act::Timer(_) => 0xE916, _ => 0xE768 }, &z, k.accent) }
                 let e = if sub.is_empty() { r.right - p(14) } else { r.left + (r.right - r.left) * 6 / 10 }; g.text(if a == Act::Sum { HEAD } else { BODY }, &t, &rc(r.left + p(50), r.top, e, r.bottom), k.text); g.right(SMALL, &sub, &rc(e + p(8), r.top, r.right - p(14), r.bottom), k.dim);
             }
         }
@@ -239,14 +251,22 @@ impl View for St {
 }
 unsafe fn setting(i: usize) { let (_, page, old) = SETTINGS[i]; let t = if shell::active() { old } else { page }; let h = sheet::window(); match t.split_once('|') { Some((e, a)) => { helper::run(h, "exec", &[u(e), u(a)]); } None => { helper::run(h, "open", &[u(t)]); } } }
 /// Sign out, restart or shut down, asking open programs to close first as Windows does.
-unsafe fn leave(flags: u32) {
+unsafe fn allow() {
     let mut t = null_mut(); OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut t); let mut p: TOKEN_PRIVILEGES = zeroed(); p.PrivilegeCount = 1; p.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-    LookupPrivilegeValueW(null(), uz("SeShutdownPrivilege").as_ptr(), &mut p.Privileges[0].Luid); AdjustTokenPrivileges(t, 0, &p, 0, null_mut(), null_mut()); CloseHandle(t); ExitWindowsEx(flags, 0x8000_0000);
+    LookupPrivilegeValueW(null(), uz("SeShutdownPrivilege").as_ptr(), &mut p.Privileges[0].Luid); AdjustTokenPrivileges(t, 0, &p, 0, null_mut(), null_mut()); CloseHandle(t);
+}
+unsafe fn leave(flags: u32) { allow(); ExitWindowsEx(flags, 0x8000_0000); }
+/// Has Windows shut down in so many minutes, or not any more (0). Windows itself counts, so nothing of Feather has to run until then.
+unsafe fn later(min: u32) {
+    if cfg!(feature = "hidden-desktop-tests") { return; } allow(); let say = |t: &str, i: u32| { MessageBoxW(null_mut(), uz(t).as_ptr(), uz("Feather").as_ptr(), i | MB_SETFOREGROUND); };
+    if min == 0 { if AbortSystemShutdownW(null()) != 0 { say("The PC stays on. The planned shutdown is cancelled.", MB_ICONINFORMATION); } else { say("No shutdown was planned.", MB_ICONINFORMATION); } return; }
+    if InitiateSystemShutdownExW(null(), null(), min * 60, 0, 0, 0x8000_0000) != 0 { say(&format!("The PC shuts down in {}.\n\nTo cancel: Start > power button > Shut down later > Cancel.", spell(min * 60)), MB_ICONINFORMATION); } else { say("Windows did not accept this. A shutdown may be planned already.", MB_ICONWARNING); }
 }
 pub unsafe fn power() {
-    let m = CreatePopupMenu(); for (i, t) in ["Lock", "Sleep", "Sign out", "", "Restart", "Shut down"].iter().enumerate() { add(m, i as u32 + 1, t); }
+    let m = CreatePopupMenu(); let deep = windows_sys::Win32::System::Power::IsPwrHibernateAllowed(); for (i, t) in [(1, "Lock"), (2, "Sleep"), (7, "Hibernate"), (3, "Sign out"), (4, ""), (5, "Restart"), (6, "Shut down")] { if i != 7 || deep { add(m, i, t); } }
+    let sub = CreatePopupMenu(); for (i, t) in [(30, "In 30 minutes"), (60, "In 1 hour"), (120, "In 2 hours"), (180, "In 3 hours"), (8, ""), (9, "Cancel")] { add(sub, i, t); } AppendMenuW(m, MF_POPUP, sub as usize, uz("Shut down later").as_ptr());
     let mut p = zeroed(); GetCursorPos(&mut p); let id = TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_BOTTOMALIGN, p.x, p.y, sheet::window(), null()); DestroyMenu(m);
-    if id > 0 { ShowWindow(sheet::window(), SW_HIDE); } match id { 1 => { LockWorkStation(); } 2 => { SetSuspendState(false, false, false); } 3 => leave(EWX_LOGOFF), 5 => leave(EWX_REBOOT | EWX_RESTARTAPPS), 6 => leave(EWX_POWEROFF | EWX_HYBRID_SHUTDOWN), _ => return } sheet::close();
+    if id > 0 { ShowWindow(sheet::window(), SW_HIDE); } match id { 1 => { LockWorkStation(); } 2 | 7 => { SetSuspendState(id == 7, false, false); } 9 => later(0), 30..=180 => later(id as u32), 3 => leave(EWX_LOGOFF), 5 => leave(EWX_REBOOT | EWX_RESTARTAPPS), 6 => leave(EWX_POWEROFF | EWX_HYBRID_SHUTDOWN), _ => return } sheet::close();
 }
 use windows_sys::Win32::System::Shutdown::LockWorkStation;
 impl St { unsafe fn menu(&mut self, a: Act) {
