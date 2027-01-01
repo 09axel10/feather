@@ -18,7 +18,13 @@ struct Bar { h: HWND, mon: HMONITOR, dpi: i32, area: RECT, strip: i32, at: RECT,
 struct Note { glyph: u16, text: W, level: Option<i32> }
 /// Which islands are left out, and other choices, as they are called in bar.ini.
 const ISLANDS: [(&str, &str); 4] = [("cpu", "Processor"), ("mem", "Memory"), ("disk", "Free disk space"), ("desktop", "Show desktop button")];
-struct St { main: HWND, bars: Vec<Bar>, tasks: Vec<Task>, pins: Vec<Pin>, dark: bool, active: HWND, peek: bool, hook: u32, created: u32, shell: bool, tray: HWND, mins: Vec<HWND>, mons: Vec<W>, every: bool, titles: bool, show_pins: bool, group: bool, off: Vec<W>, tabs: bool, clip: bool, music: bool, quiet: bool, top: bool, hide: bool, secs: bool, roomy: bool, net: bool, flow: (u64, u64, u64, u32, u32), awake: bool, moved: bool, fights: u32, loud: (W, i32), carry: bool, low: Vec<W>, note: Option<Note>, song: W, playing: bool, player: u32, alarm: u64, focus: bool, pill: f32, cpu: Vec<u8>, times: (u64, u64), mem: (u32, u64), disk: (u32, u64), online: bool, battery: Option<(u32, bool)>, small: Vec<(usize, Vec<u32>)> }
+/// How the bar looks, from bar.ini. Sizes are percent or units of 1/96 inch. `align`: 0 middle, 1 left, 2 right. `says`: what the pill shows when nothing else is going on.
+struct Look { align: u8, full: bool, scale: i32, icon: i32, pad: i32, gap: i32, round: i32, alpha: u32, hours: u8, date: u8, says: u8, word: W, tips: bool, delay: u32, linger: u32, grow: bool, mark: u8, keys: bool, order: Vec<W> }
+/// The islands in their usual order, and what the settings call them.
+pub const ROW: [(&str, &str); 8] = [("cpu", "Processor"), ("mem", "Memory"), ("quick", "Status and clock"), ("pill", "Home pill"), ("apps", "Apps"), ("tray", "Tray icons"), ("disk", "Free disk space"), ("net", "Network speed")];
+const LOOK: Look = Look { align: 0, full: false, scale: 100, icon: 100, pad: 0, gap: 4, round: 100, alpha: 256, hours: 0, date: 0, says: 0, word: vec![], tips: true, delay: 450, linger: 400, grow: true, mark: 0, keys: true, order: vec![] };
+pub fn order(v: &[(String, W)]) -> Vec<W> { let mut o: Vec<W> = v.iter().filter(|x| x.0 == "row" && ROW.iter().any(|r| is(&x.1, r.0))).map(|x| x.1.clone()).collect(); for r in ROW { if !o.iter().any(|x| is(x, r.0)) { o.push(u(r.0)); } } o }
+struct St { look: Look, main: HWND, bars: Vec<Bar>, tasks: Vec<Task>, pins: Vec<Pin>, dark: bool, active: HWND, peek: bool, hook: u32, created: u32, shell: bool, tray: HWND, mins: Vec<HWND>, mons: Vec<W>, every: bool, titles: bool, show_pins: bool, group: bool, off: Vec<W>, tabs: bool, clip: bool, music: bool, quiet: bool, top: bool, hide: bool, secs: bool, roomy: bool, net: bool, flow: (u64, u64, u64, u32, u32), awake: bool, moved: bool, fights: u32, loud: (W, i32), carry: bool, low: Vec<W>, note: Option<Note>, song: W, playing: bool, player: u32, alarm: u64, focus: bool, pill: f32, cpu: Vec<u8>, times: (u64, u64), mem: (u32, u64), disk: (u32, u64), online: bool, battery: Option<(u32, bool)>, small: Vec<(usize, Vec<u32>)> }
 static mut ST: *mut St = null_mut();
 fn st() -> &'static mut St { unsafe { &mut *ST } }
 pub fn rc(l: i32, t: i32, r: i32, b: i32) -> RECT { RECT { left: l, top: t, right: r, bottom: b } }
@@ -48,6 +54,7 @@ const WM_WIN: u32 = WM_APP + 22;
 const WM_PINS: u32 = WM_APP + 23;
 /// From the panels: the settings changed. / Say something short in the pill.
 pub const WM_OPTIONS: u32 = WM_APP + 28;
+const WM_SET: u32 = WM_APP + 47;
 pub const WM_SAY: u32 = WM_APP + 29;
 const WM_CLIPS: u32 = WM_APP + 25;
 const WM_QUICK: u32 = WM_APP + 26;
@@ -138,13 +145,17 @@ pub fn put(keys: &[&str], new: Vec<(&str, W)>) { let old = ini::load("bar.ini");
 fn store(p: Vec<W>, h: Vec<W>) { let mut kv: Vec<(&str, W)> = p.into_iter().map(|v| ("pin", v)).collect(); kv.extend(h.into_iter().map(|v| ("hide", v))); let old = ini::load("bar.ini"); if !old.iter().any(|o| o.0 == "autohide") { if let Some(o) = old.iter().rev().find(|o| o.0 == "hide" && old_hide(&o.1)) { kv.push(("autohide", o.1.clone())); } } put(&["pin", "hide"], kv); }
 /// Which monitors get a bar (none listed = all), and whether each bar lists the windows of all monitors.
 /// Also whether windows show their titles, whether pinned apps are shown, and whether a program's windows share one button.
-fn options() { let s = st(); s.mons.clear(); s.every = false; s.titles = false; s.show_pins = true; s.group = true; s.off.clear(); s.tabs = true; s.clip = true; s.music = true; s.quiet = false; s.top = false; s.hide = false; s.secs = false; s.roomy = false; s.net = false; let mut told = false; let was = s.awake; s.awake = false; for (k, v) in ini::load("bar.ini") { if k == "monitor" { s.mons.push(v); } else if k == "every" { s.every = is(&v, "1"); } else if k == "titles" { s.titles = is(&v, "1"); } else if k == "pins" { s.show_pins = !is(&v, "0"); } else if k == "group" { s.group = !is(&v, "0"); } else if k == "off" { s.off.push(v); } else if k == "tabs" { s.tabs = !is(&v, "0"); } else if k == "clipboard" { s.clip = !is(&v, "0"); } else if k == "top" { s.top = is(&v, "1"); } else if k == "roomy" { s.roomy = is(&v, "1"); } else if k == "autohide" { s.hide = is(&v, "1"); told = true; } else if k == "hide" && !told && old_hide(&v) { s.hide = is(&v, "1"); } else if k == "seconds" { s.secs = is(&v, "1"); } else if k == "net" { s.net = is(&v, "1"); } else if k == "awake" { s.awake = is(&v, "1"); } else if k == "music" { s.music = !is(&v, "0"); } else if k == "quiet" { s.quiet = is(&v, "1"); } }
+fn options() {
+    let s = st(); let v = ini::load("bar.ini"); let n = |k: &str, d: i64, lo: i64, hi: i64| v.iter().rev().find(|x| x.0 == k && !x.1.is_empty()).map_or(d, |x| num(&x.1)).clamp(lo, hi);
+    s.look = Look { align: n("align", 0, 0, 2) as u8, full: n("full", 0, 0, 1) == 1, scale: n("scale", 100, 70, 160) as i32, icon: n("icon", 100, 60, 125) as i32, pad: n("pad", 0, 0, 24) as i32, gap: n("gap", 4, 0, 30) as i32, round: n("round", 100, 0, 100) as i32, alpha: (n("solid", 100, 20, 100) * 256 / 100) as u32, hours: n("hours", 0, 0, 2) as u8, date: n("date", 0, 0, 4) as u8, says: n("says", 0, 0, 3) as u8, word: v.iter().rev().find(|x| x.0 == "word").map_or(vec![], |x| x.1.clone()),
+        tips: n("tips", 1, 0, 1) == 1, delay: n("tipwait", 450, 50, 2000) as u32, linger: n("linger", 400, 100, 5000) as u32, grow: n("grow", 1, 0, 1) == 1, mark: n("mark", 0, 0, 3) as u8, keys: n("winkeys", 1, 0, 1) == 1, order: order(&v) };
+    let s = st(); s.mons.clear(); s.every = false; s.titles = false; s.show_pins = true; s.group = true; s.off.clear(); s.tabs = true; s.clip = true; s.music = true; s.quiet = false; s.top = false; s.hide = false; s.secs = false; s.roomy = false; s.net = false; let mut told = false; let was = s.awake; s.awake = false; for (k, v) in ini::load("bar.ini") { if k == "monitor" { s.mons.push(v); } else if k == "every" { s.every = is(&v, "1"); } else if k == "titles" { s.titles = is(&v, "1"); } else if k == "pins" { s.show_pins = !is(&v, "0"); } else if k == "group" { s.group = !is(&v, "0"); } else if k == "off" { s.off.push(v); } else if k == "tabs" { s.tabs = !is(&v, "0"); } else if k == "clipboard" { s.clip = !is(&v, "0"); } else if k == "top" { s.top = is(&v, "1"); } else if k == "roomy" { s.roomy = is(&v, "1"); } else if k == "autohide" { s.hide = is(&v, "1"); told = true; } else if k == "hide" && !told && old_hide(&v) { s.hide = is(&v, "1"); } else if k == "seconds" { s.secs = is(&v, "1"); } else if k == "net" { s.net = is(&v, "1"); } else if k == "awake" { s.awake = is(&v, "1"); } else if k == "music" { s.music = !is(&v, "0"); } else if k == "quiet" { s.quiet = is(&v, "1"); } }
     if s.awake != was { unsafe { use windows_sys::Win32::System::Power::*; SetThreadExecutionState(ES_CONTINUOUS | if s.awake { ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED } else { 0 }); } }
 }
 /// The strip at the edge that brings a hidden bar back: as good as invisible, and nothing has to keep looking where the mouse is.
 unsafe extern "system" fn edge_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if m == WM_MOUSEACTIVATE { return MA_NOACTIVATE as isize; }
-    if m == WM_MOUSEMOVE && !ST.is_null() { if let Some(b) = st().bars.iter_mut().find(|b| b.edge == h && !b.near) { b.near = true; SetTimer(st().main, T_HIDE, 400, None); refresh(); } }
+    if m == WM_MOUSEMOVE && !ST.is_null() { if let Some(b) = st().bars.iter_mut().find(|b| b.edge == h && !b.near) { b.near = true; SetTimer(st().main, T_HIDE, st().look.linger, None); refresh(); } }
     DefWindowProcW(h, m, w, l)
 }
 unsafe fn edge_window(b: &mut Bar) {
@@ -156,7 +167,7 @@ unsafe fn leave() {
     let s = st(); let mut p: POINT = zeroed(); GetCursorPos(&mut p); if cfg!(feature = "hidden-desktop-tests") { let v = GetPropW(s.main, uz("mouse").as_ptr()) as isize; p = POINT { x: v as i16 as i32, y: (v >> 16) as i16 as i32 }; }
     let open = ["FeatherStart", "FeatherPanel", "FeatherClips", "FeatherList", "#32768"].iter().any(|c| { let w = FindWindowW(uz(c).as_ptr(), null()); !w.is_null() && IsWindowVisible(w) != 0 }); let mut left = false; let mut gone = false;
     for b in &mut s.bars { if !b.near { continue; } let mut r = frame(b); if s.top { r.bottom += 12; } else { r.top -= 12; } if open || p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom { left = true; } else { b.near = false; gone = true; } }
-    if gone { tip::hide(); refresh(); } if left { SetTimer(s.main, T_HIDE, 400, None); }
+    if gone { tip::hide(); refresh(); } if left { SetTimer(s.main, T_HIDE, s.look.linger, None); }
 }
 /// Gives windows the room that the hidden Windows taskbar still claims. Windows takes it back now and then, so this is asked for again, but not for ever.
 unsafe fn work() {
@@ -221,17 +232,23 @@ unsafe fn pill_says() -> (u16, W, Option<i32>) {
     use windows_sys::Win32::System::SystemInformation::*; let s = st(); if let Some(n) = &s.note { return (n.glyph, n.text.clone(), n.level); }
     if s.alarm > 0 { let t = (s.alarm.saturating_sub(GetTickCount64()) + 999) / 1000; return (0xE916, u(&if t >= 3600 { format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60) } else { format!("{}:{:02}", t / 60, t % 60) }), None); }
     if s.music && !s.song.is_empty() { return (0xE8D6, s.song.clone(), None); }
-    (0, u(greeting()), None)
+    (0, match s.look.says { 1 => { let mut d = [0u16; 80]; GetDateFormatEx(null(), DATE_LONGDATE, null(), null(), d.as_mut_ptr(), 80, null()); cut(&d).to_vec() } 2 => s.look.word.clone(), 3 => vec![], _ => u(greeting()) }, None)
 }
 pub unsafe fn greeting() -> &'static str { let mut t = zeroed(); windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t); match t.wHour { 5..=11 => "Good morning", 12..=17 => "Good afternoon", 18..=22 => "Good evening", _ => "Good night" } }
 /// The time as Windows writes it, with seconds if the clock shows them.
-unsafe fn clock_text() -> W { time(if st().secs { 0 } else { TIME_NOSECONDS }) }
+unsafe fn clock_text() -> W {
+    let s = st(); if s.look.hours == 0 { return time(if s.secs { 0 } else { TIME_NOSECONDS }); } let mut t = [0u16; 40];
+    GetTimeFormatEx(null(), 0, null(), uz(match (s.look.hours, s.secs) { (1, false) => "HH:mm", (1, true) => "HH:mm:ss", (_, false) => "h:mm tt", _ => "h:mm:ss tt" }).as_ptr(), t.as_mut_ptr(), 40); cut(&t).to_vec()
+}
 pub unsafe fn time_text() -> W { time(TIME_NOSECONDS) }
 unsafe fn time(how: u32) -> W { let mut t = [0u16; 40]; GetTimeFormatEx(null(), how, null(), null(), t.as_mut_ptr(), 40); cut(&t).to_vec() }
-unsafe fn day_text() -> W { let mut d = [0u16; 40]; GetDateFormatEx(null(), 0, null(), uz("ddd d").as_ptr(), d.as_mut_ptr(), 40, null()); cut(&d).to_vec() }
+unsafe fn day_text() -> W {
+    let mut d = [0u16; 80]; let f = match st().look.date { 1 => "ddd d MMM", 2 => "", 3 => "dddd, d MMMM", 4 => return vec![], _ => "ddd d" }; let f = if f.is_empty() { None } else { Some(uz(f)) };
+    GetDateFormatEx(null(), if f.is_some() { 0 } else { DATE_SHORTDATE }, null(), f.as_ref().map_or(null(), |f| f.as_ptr()), d.as_mut_ptr(), 80, null()); cut(&d).to_vec()
+}
 /// Shows something in the pill for a moment.
 pub unsafe fn note(glyph: u16, text: &str, level: Option<i32>, ms: u32) { st().note = Some(Note { glyph, text: u(text), level }); SetTimer(st().main, T_NOTE, ms, None); SetTimer(st().main, T_MOVE, 15, None); }
-unsafe fn pill_width(dpi: i32) -> i32 { let p = |v: i32| v * dpi / 96; let (g, t, l) = pill_says(); (width(font(p(14), 600), &t).min(p(260)) + if g != 0 { p(28) } else { 0 } + if l.is_some() { p(104) } else { 0 } + p(40)).max(p(84)) }
+unsafe fn pill_width(dpi: i32) -> i32 { let p = |v: i32| v * dpi / 96; let (g, t, l) = pill_says(); if t.is_empty() && g == 0 { return 0; } (width(font(p(14), 600), &t).min(p(260)) + if g != 0 { p(28) } else { 0 } + if l.is_some() { p(104) } else { 0 } + p(40)).max(p(84)) }
 
 /// Works out where everything is, then draws it. All islands stand in one row in the middle.
 unsafe fn layout() { arrange(None); }
@@ -247,28 +264,31 @@ unsafe fn arrange(parts: Option<&[Act]>) {
             let pin = if s.group && s.show_pins { s.pins.iter().position(|p| same(p, k)) } else { None };
             match t.iter_mut().find(|g| s.group && g.1 == pin && (pin.is_some() || eqi(g.0, &k.app))) { Some(g) => g.2.push(k.h), None => t.push((&k.app, pin, vec![k.h])) }
         }
-        b.groups = t.into_iter().map(|g| (g.1, g.2)).collect(); let n = if s.show_pins { s.pins.len() } else { 0 }; let mut apps: Vec<(Act, bool)> = vec![];
+        b.groups = t.into_iter().map(|g| (g.1, g.2)).collect(); let n = if s.show_pins { s.pins.len() } else { 0 }; let bw = p(16 + 26 * s.look.icon / 100 + s.look.pad); let mut names = vec![]; let mut apps: Vec<(Act, bool)> = vec![];
         // Pinned apps keep their place; an open one takes the button of its windows.
         for i in 0..n { apps.push(b.groups.iter().find(|g| g.0 == Some(i)).map_or((Act::Pin(i), false), |g| (Act::Task(g.1[0]), true))); } let split = n;
         for g in b.groups.iter().filter(|g| g.0.is_none()) { apps.push((Act::Task(g.1[0]), true)); }
         // Each island: its height, and its parts as (width, what it is).
         let mut isles: Vec<(i32, Vec<(i32, Act)>)> = vec![];
-        if on("cpu") { isles.push((38, vec![(p(140), Act::Cpu)])); }
-        if on("mem") { isles.push((38, vec![(p(52) + width(f, &u("100%")) + width(f2, &u(&size_text(s.mem.1))), Act::Mem)])); }
-        let mut q = vec![]; if !s.shell { q.push((p(34), Act::Tray)); } q.push((p(if s.battery.is_some() { 118 } else { 70 }), Act::Quick)); q.push((width(f2, &day_text()) + width(font(p(14), 600), &clock_text()) + p(36), Act::Clock)); isles.push((38, q));
-        let pill = (s.pill * dpi as f32 / 96.0) as i32; let mut v = vec![(pill, Act::Pill)]; if s.music && !s.song.is_empty() { v.extend([(p(30), Act::Back), (p(30), Act::Play), (p(30), Act::Next), (p(8), Act::None)]); } isles.push((if s.roomy { 46 } else { 38 }, v)); let row = isles.len(); isles.push((38, vec![]));
-        if s.shell && nth == 0 && !s.small.is_empty() { let mut v = vec![(p(6), Act::None)]; v.extend(s.small.iter().map(|i| (p(28), Act::Icon(i.0)))); v.push((p(6), Act::None)); isles.push((38, v)); }
-        if on("disk") { isles.push((38, vec![(p(48) + width(f, &u(&size_text(s.disk.1))) + width(f2, &u("free")), Act::Disk)])); }
-        if s.net { isles.push((38, vec![(p(56) + 2 * width(f2, &u("888 KB")), Act::Net)])); }
+        if on("cpu") { names.push("cpu"); isles.push((38, vec![(p(140), Act::Cpu)])); }
+        if on("mem") { names.push("mem"); isles.push((38, vec![(p(52) + width(f, &u("100%")) + width(f2, &u(&size_text(s.mem.1))), Act::Mem)])); }
+        let mut q = vec![]; if !s.shell { q.push((p(34), Act::Tray)); } if on("status") { q.push((p(if s.battery.is_some() { 118 } else { 70 }), Act::Quick)); } if on("clock") { let d = day_text(); q.push((width(f2, &d) + width(font(p(14), 600), &clock_text()) + p(if d.is_empty() { 28 } else { 36 }), Act::Clock)); } if !q.is_empty() { names.push("quick"); isles.push((38, q)); }
+        let pill = (s.pill * dpi as f32 / 96.0) as i32; let mut v = vec![(pill, Act::Pill)]; if !on("pill") || pill < p(30) { v.clear(); } if s.music && !s.song.is_empty() { v.extend([(p(30), Act::Back), (p(30), Act::Play), (p(30), Act::Next), (p(8), Act::None)]); } if !v.is_empty() { names.push("pill"); isles.push((if s.roomy { 46 } else { 38 }, v)); } names.push("apps"); isles.push((38, vec![]));
+        if s.shell && nth == 0 && !s.small.is_empty() && on("tray") { names.push("tray"); let mut v = vec![(p(6), Act::None)]; v.extend(s.small.iter().map(|i| (p(28), Act::Icon(i.0)))); v.push((p(6), Act::None)); isles.push((38, v)); }
+        if on("disk") { names.push("disk"); isles.push((38, vec![(p(48) + width(f, &u(&size_text(s.disk.1))) + width(f2, &u("free")), Act::Disk)])); }
+        if s.net { names.push("net"); isles.push((38, vec![(p(56) + 2 * width(f2, &u("888 KB")), Act::Net)])); }
+        let mut z: Vec<_> = names.into_iter().zip(isles).collect(); z.sort_by_key(|x| s.look.order.iter().position(|o| is(o, x.0)).unwrap_or(9)); let row = z.iter().position(|x| x.0 == "apps").unwrap_or(0); let pilly = z.iter().position(|x| x.0 == "pill"); let mut isles: Vec<(i32, Vec<(i32, Act)>)> = z.into_iter().map(|x| x.1).collect();
         let alone = if on("desktop") { p(40) } else { 0 };
-        let was = (b.at, core::mem::take(&mut b.isles)); let q = b.area; let (gap, half) = if s.roomy { (p(10), p(23)) } else { (p(4), p(19)) }; let rest: i32 = isles.iter().map(|i| i.1.iter().map(|x| x.0).sum::<i32>() + gap).sum::<i32>() + p(44 + 14 + 9 + 24) + alone; let mut room = q.right - q.left - rest;
+        let was = (b.at, core::mem::take(&mut b.isles)); let q = b.area; let (gap, half) = if s.roomy { (p(s.look.gap + 6), p(23)) } else { (p(s.look.gap), p(19)) }; let rest: i32 = isles.iter().map(|i| i.1.iter().map(|x| x.0).sum::<i32>() + gap).sum::<i32>() + p(44 + 14 + 9 + 24) + alone; let mut room = q.right - q.left - rest;
         // On a narrow screen the apps come first, then the buttons of the player.
-        if room < p(42) * apps.len() as i32 && isles[row - 1].1.len() > 1 { isles[row - 1].1.truncate(1); room += p(98); } let each = |open: bool| if open && s.titles { p(168) } else { p(42) };
-        let want: i32 = apps.iter().map(|a| each(a.1)).sum(); let max = if want > room && s.titles { ((room / (apps.len() as i32).max(1)).max(p(42)), true) } else { (p(168), false) }; let mut v = vec![(p(44), Act::Start)]; let mut left = room;
+        if let Some(i) = pilly { if room < bw * apps.len() as i32 && isles[i].1.len() > 3 && isles[i].1[0].1 == Act::Pill { isles[i].1.truncate(1); room += p(98); } } let each = |open: bool| if open && s.titles { p(168) } else { bw };
+        let want: i32 = apps.iter().map(|a| each(a.1)).sum(); let max = if want > room && s.titles { ((room / (apps.len() as i32).max(1)).max(bw), true) } else { (p(168), false) }; let mut v = vec![]; if on("start") { v.push((p(44), Act::Start)); } let mut left = room;
         for (k, &(a, open)) in apps.iter().enumerate() { let w = each(open).min(max.0); if w > left { break; } left -= w; if k == split && k > 0 { v.push((p(9), Act::None)); } v.push((w, a)); } v.push((p(6), Act::None)); isles[row].1 = v;
-        let all: i32 = isles.iter().map(|i| i.1.iter().map(|x| x.0).sum::<i32>() + gap).sum::<i32>() - gap; let m = p(26); let (x0, cy) = ((q.left + q.right - all) / 2, if s.top { q.top + b.strip / 2 } else { q.bottom - b.strip / 2 }); let top = if s.top { q.top } else { cy - half - m };
-        b.at = rc(x0 - m, top, if alone > 0 { q.right } else { x0 + all + m }, if s.top { cy + half + m } else { q.bottom }); let mut x = m; b.isles.clear(); b.hits.clear(); let mid = cy - top;
-        for (h, parts) in isles { let (y, l) = (mid - p(h) / 2, x); for (w, a) in parts { if a != Act::None { b.hits.push((rc(x, y, x + w, y + p(h)), a)); } x += w; } b.isles.push(rc(l, y, x, y + p(h))); x += gap; }
+        let all: i32 = isles.iter().map(|i| i.1.iter().map(|x| x.0).sum::<i32>() + gap).sum::<i32>() - gap; let m = p(26); let edge = if s.look.full || s.look.gap == 0 { 0 } else { p(8) }; let end = q.right - edge - if alone > 0 { alone + p(8) + gap } else { 0 };
+        let (x0, cy) = (match s.look.align { 1 => q.left + edge, 2 => (end - all).max(q.left), _ => (q.left + q.right - all) / 2 }, if s.top { q.top + b.strip / 2 } else { q.bottom - b.strip / 2 }); let top = if s.top { q.top } else { cy - half - m };
+        let full = s.look.full; let l = if full { q.left } else { (x0 - m).max(q.left) }; b.at = rc(l, top, if alone > 0 || full { q.right } else { (x0 + all + m).min(q.right) }, if s.top { cy + half + m } else { q.bottom }); let mut x = x0 - l; b.isles.clear(); b.hits.clear(); let mid = cy - top; let wide = |v: &[(i32, Vec<(i32, Act)>)]| v.iter().map(|i| i.1.iter().map(|x| x.0).sum::<i32>() + gap).sum::<i32>(); let (before, mine) = (wide(&isles[..row]), wide(&isles[row..row + 1])); let after = end - l - wide(&isles[row + 1..]);
+        for (i, (h, parts)) in isles.into_iter().enumerate() { if full { if i == 0 { x = 0; } if i == row { x = match s.look.align { 1 => before, 2 => after - mine, _ => (q.right - q.left - mine) / 2 }.clamp(before, (after - mine).max(before)); } if i == row + 1 { x = after; } }
+            let (y, l) = (mid - p(h) / 2, x); for (w, a) in parts { if a != Act::None { b.hits.push((rc(x, y, x + w, y + p(h)), a)); } x += w; } b.isles.push(rc(l, y, x, y + p(h))); x += gap; }
         // Alone in the corner of the screen, as far from the edge as from the bottom.
         if alone > 0 { let e = b.at.right - b.at.left - p(8); let r = rc(e - alone, mid - p(19), e, mid + p(19)); b.hits.push((r, Act::Desktop)); b.isles.push(r); }
         let same = |a: &RECT, b: &RECT| a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom; match parts { Some(v) if same(&was.0, &b.at) && was.1.len() == b.isles.len() && was.1.iter().zip(&b.isles).all(|(x, y)| same(x, y)) => redraw(b, v), _ => draw(b) }
@@ -293,23 +313,24 @@ pub unsafe fn fill(dc: HDC, r: RECT, c: u32) { SetDCBrushColor(dc, c); FillRect(
 /// `bg` is the colour already behind it, `draw` puts the picture at 0,0 in its own size.
 unsafe fn paint(b: &Bar, c: &mut Canvas) {
     let s = st(); let k = pal(); let p = |v: i32| v * b.dpi / 96; let (f, f2, big, sym) = (font(p(13), 600), font(p(13), 400), font(p(14), 600), font(p(15), 0)); let blue = k.accent;
-    for r in &b.isles { c.glass(r, (r.bottom - r.top) / 2, p(24)); }
+    let round = |r: &RECT| (r.bottom - r.top) / 2 * s.look.round / 100;
+    if s.look.full { let h = c.h; let mid = b.isles.first().map_or(h / 2, |r| (r.top + r.bottom) / 2); let e = b.strip / 2 + 1; c.glass_at(&rc(-2, if s.top { -2 } else { mid - e }, b.at.right - b.at.left + 2, if s.top { mid + e } else { h + 2 }), 0, 0, s.look.alpha); } else { for r in &b.isles { c.glass_at(r, round(r), if s.look.gap == 0 { 0 } else { p(24) }, s.look.alpha); } }
     for &(r, a) in &b.hits {
         let up = b.lift.iter().find(|l| l.0 == a).map_or(0.0, |l| l.1); let my = (r.top + r.bottom) / 2; let g: &[HWND] = if let Act::Task(h) = a { mates(b, h) } else { &[] }; let on = g.contains(&s.active); let app = matches!(a, Act::Pin(_) | Act::Task(_) | Act::Start | Act::Icon(_) | Act::Tray);
-        let hot = (up * k.hot as f32) as u32; if on || hot > 0 { let q = if app { rc(r.left + p(2), r.top + p(4), r.right - p(2), r.bottom - p(4)) } else { glass::inset(&r, p(3)) }; let rad = if app { p(10) } else { (q.bottom - q.top) / 2 }; c.fill(&q, rad, k.ink, hot.max(if on { k.card } else { 0 })); }
+        let hot = (up * k.hot as f32) as u32; if on || hot > 0 { let q = if app { rc(r.left + p(2), r.top + p(4), r.right - p(2), r.bottom - p(4)) } else { glass::inset(&r, p(3)) }; let rad = if app { p(10) * s.look.round / 100 } else { round(&q) }; c.fill(&q, rad, k.ink, hot.max(if on { k.card } else { 0 })); }
         // Icons grow under the pointer and give way when pressed.
-        let pic = |c: &mut Canvas, v: &[u32], n: i32, x: i32, z: i32| { let z = (z as f32 * (1.0 + up * 0.14 - if a == b.down { 0.18 } else { 0.0 })) as i32; let y = my - z / 2 - (up * p(2) as f32) as i32; c.pic(v, n, n, &rc(x - z / 2, y, x - z / 2 + z, y + z), 0, 256); };
+        let pic = |c: &mut Canvas, v: &[u32], n: i32, x: i32, z: i32| { let z = (z as f32 * (1.0 + if s.look.grow { up * 0.14 } else { 0.0 } - if a == b.down { 0.18 } else { 0.0 })) as i32; let y = my - z / 2 - (up * p(2) as f32) as i32; c.pic(v, n, n, &rc(x - z / 2, y, x - z / 2 + z, y + z), 0, 256); };
         let ring = |c: &mut Canvas, part: u32, col: u32| { let x = r.left + p(20); c.arc(x, my, p(11), p(3), 256, k.ink, 40); c.arc(x, my, p(11), p(3), part as i32 * 256 / 100, col, 256); };
         match a {
             Act::Start => { let (x, z, g) = ((r.left + r.right) / 2 + p(1), p(7) + (up * p(1) as f32) as i32, p(1)); for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] { let (l, t) = (x - z - g + i * (z + 2 * g), my - z - g + j * (z + 2 * g)); c.fill(&rc(l, t, l + z, t + z), z / 2 - p(1) + 1, if i == 1 && j == 0 { k.text } else { blue }, 256); } }
-            Act::Pin(i) => { let q = &s.pins[i].icon; pic(c, &q.px, q.w, (r.left + r.right) / 2, p(26)) }
+            Act::Pin(i) => { let q = &s.pins[i].icon; pic(c, &q.px, q.w, (r.left + r.right) / 2, p(26 * s.look.icon / 100)) }
             Act::Task(h) => if let Some(t) = s.tasks.iter().find(|t| t.h == if on { s.active } else { h }) {
-                let flash = s.tasks.iter().any(|t| t.flash && g.contains(&t.h)); let wide = s.titles && r.right - r.left > p(60); let m = if wide { r.left + p(22) } else { (r.left + r.right) / 2 }; let z = if wide { p(22) } else { p(26) }; if flash { c.fill(&rc(r.left + p(2), r.top + p(4), r.right - p(2), r.bottom - p(4)), p(10), 0xf5b93a, 90); }
+                let flash = s.tasks.iter().any(|t| t.flash && g.contains(&t.h)); let wide = s.titles && r.right - r.left > p(60); let m = if wide { r.left + p(22) } else { (r.left + r.right) / 2 }; let z = if wide { p(22) } else { p(26 * s.look.icon / 100) }; if flash { c.fill(&rc(r.left + p(2), r.top + p(4), r.right - p(2), r.bottom - p(4)), p(10), 0xf5b93a, 90); }
                 match pin_of(a).map(|i| &s.pins[i].icon).filter(|i| !i.px.is_empty()) { Some(i) => pic(c, &i.px, i.w, m, z), None => pic(c, &t.icon, icon_size(), m, z) }
                 if wide { let title = if g.len() > 1 { cat(&[&u(&format!("({}) ", g.len())), &t.title]) } else { t.title.clone() }; c.line(f2, &title, &rc(r.left + p(40), r.top, r.right - p(8), r.bottom), k.text); }
                 // A bar below the one in front, a dot below the others, and a second dot for several windows.
-                let w = if on { p(16) } else { p(4) }; let more = if g.len() > 1 { p(6) } else { 0 }; let x = m - (w + more) / 2; let y = r.bottom - p(4); let col = if flash { 0xf5b93a } else if on { blue } else { k.ink }; let s = if on || flash { 256 } else { 130 };
-                c.fill(&rc(x, y, x + w, y + p(3)), p(2), col, s); if more > 0 { c.fill(&rc(x + w + p(2), y, x + w + more, y + p(3)), p(2), col, s); }
+                let mk = s.look.mark; let w = if on && mk != 1 || mk == 2 { p(16) } else { p(4) }; let more = if g.len() > 1 && mk != 2 { p(6) } else { 0 }; let x = m - (w + more) / 2; let y = r.bottom - p(4); let col = if flash { 0xf5b93a } else if on { blue } else { k.ink }; let s = if on || flash { 256 } else { 130 };
+                if mk != 3 || flash { c.fill(&rc(x, y, x + w, y + p(3)), p(2), col, s); } if more > 0 && mk != 3 { c.fill(&rc(x + w + p(2), y, x + w + more, y + p(3)), p(2), col, s); }
             },
             Act::Icon(i) => if let Some(t) = s.small.iter().find(|t| t.0 == i) { let n = sqrt_i(t.1.len()); pic(c, &t.1, n, (r.left + r.right) / 2, p(16)) },
             Act::Tray => c.mid(font(p(11), 0), &[0xE70E], &r, k.text),
@@ -452,7 +473,7 @@ unsafe extern "system" fn keys(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         } else if down {
             let win = ALONE || GetAsyncKeyState(VK_LWIN as i32) < 0 || GetAsyncKeyState(VK_RWIN as i32) < 0; ALONE = false; let free = [VK_CONTROL, VK_MENU, VK_SHIFT].iter().all(|&k| GetAsyncKeyState(k as i32) >= 0);
             // Win + V, A, N and F open Feather's own panels. The unused key keeps Start closed when Win is let go.
-            if win && free { let m = match v { 86 if st().clip => WM_CLIPS, 65 => WM_QUICK, 78 => WM_HOME, 70 => WM_SEEK, VK_TAB if st().shell => switch::WM_VIEW, 90 if st().shell => WM_SNAP, _ => 0 }; if m != 0 { PostMessageW(st().main, m, 0, 0); let mut i: [INPUT; 2] = zeroed(); for (q, f) in i.iter_mut().zip([0, KEYEVENTF_KEYUP]) { q.r#type = INPUT_KEYBOARD; q.Anonymous.ki.wVk = 0xE8; q.Anonymous.ki.dwFlags = f; } SendInput(2, i.as_ptr(), size_of::<INPUT>() as i32); return 1; } }
+            if win && free { let m = match v { 86 if st().clip => WM_CLIPS, 65 => WM_QUICK, 78 => WM_HOME, 70 => WM_SEEK, 73 if st().look.keys => WM_SET, VK_TAB if st().shell => switch::WM_VIEW, 90 if st().shell => WM_SNAP, _ => 0 }; if m != 0 { PostMessageW(st().main, m, 0, 0); let mut i: [INPUT; 2] = zeroed(); for (q, f) in i.iter_mut().zip([0, KEYEVENTF_KEYUP]) { q.r#type = INPUT_KEYBOARD; q.Anonymous.ki.wVk = 0xE8; q.Anonymous.ki.dwFlags = f; } SendInput(2, i.as_ptr(), size_of::<INPUT>() as i32); return 1; } }
         }
     }
     CallNextHookEx(null_mut(), n, w, l)
@@ -462,7 +483,7 @@ unsafe fn click(a: Act) {
     match a {
         Act::Start => start_menu(), Act::Quick => show_panel("quick"), Act::Clock | Act::Pill => show_panel("home"),
         // Shown as done at once; the player's own answer follows.
-        Act::Back | Act::Play | Act::Next => { let w = match a { Act::Back => crate::media::BACK, Act::Next => crate::media::NEXT, _ => { s.playing = !s.playing; crate::media::TOGGLE } }; PostThreadMessageW(s.player, WM_APP, w, 0); layout(); } Act::Cpu | Act::Mem => { shell::me("--tasks"); } Act::Net => { helper::run(s.main, "open", &[u("ms-settings:network")]); } Act::Disk => { shell::me("--space"); } Act::Desktop => if s.shell { show_desktop() } else { win(68) }, Act::Tray => peek(true), Act::Icon(_) => {}
+        Act::Back | Act::Play | Act::Next => { let w = match a { Act::Back => crate::media::BACK, Act::Next => crate::media::NEXT, _ => { s.playing = !s.playing; crate::media::TOGGLE } }; PostThreadMessageW(s.player, WM_APP, w, 0); layout(); } Act::Cpu | Act::Mem => { shell::me("--tasks"); } Act::Net => { shell::me("--settings network"); } Act::Disk => { shell::me("--space"); } Act::Desktop => if s.shell { show_desktop() } else { win(68) }, Act::Tray => peek(true), Act::Icon(_) => {}
         Act::Pin(i) => launch(i),
         Act::Task(h) => { if h == s.active && IsIconic(h) == 0 { ShowWindowAsync(h, SW_MINIMIZE); } else { activate(h); } }
         Act::None => {}
@@ -492,7 +513,7 @@ unsafe fn menu(a: Act) {
         Act::Task(h) if group(h).len() > 1 => { add(m, 1, "Minimize all"); add(m, 3, &format!("Close all {} windows", group(h).len())); }
         Act::Task(_) => { add(m, 1, "Minimize"); add(m, 2, "Maximize"); add(m, 18, "Keep on top\tWin+Ctrl+T"); if let Act::Task(h) = a { if GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 { CheckMenuItem(m, 18, MF_CHECKED); } } add(m, 23, if s.shell { "Place on the screen...\tWin+Z" } else { "Place on the screen..." }); if mons.len() > 1 { add(m, 20, "Move to the other monitor"); } add(m, 3, "Close window"); }
         Act::Pin(i) => { add(m, 4, &format!("Open {}", String::from_utf16_lossy(&s.pins[i].name))); add(m, 11, "Run as administrator"); add(m, 12, "Unpin from taskbar"); }
-        _ => { add(m, 5, "Task Manager"); add(m, 10, "Run..."); if !s.shell { add(m, 6, "Windows taskbar settings"); } 
+        _ => { add(m, 24, "Settings...\tWin+I"); add(m, 5, "Task Manager"); add(m, 10, "Run..."); if !s.shell { add(m, 6, "Windows taskbar settings"); } 
             let sub = CreatePopupMenu(); add(sub, 97, "All monitors"); if s.mons.is_empty() { CheckMenuItem(sub, 97, MF_CHECKED); } add(sub, 98, "Only this monitor"); add(sub, 0, "");
             for (k, &h) in mons.iter().enumerate() { let i = monitor(h); let q = i.monitorInfo.rcMonitor; let id = 100 + k as u32; add(sub, id, &format!("Monitor {}: {} x {}{}", k + 1, q.right - q.left, q.bottom - q.top, if i.monitorInfo.dwFlags & 1 != 0 { " (main)" } else { "" })); if s.bars.iter().any(|b| b.mon == h) { CheckMenuItem(sub, id, MF_CHECKED); } }
             add(sub, 0, ""); add(sub, 99, "Every taskbar lists all windows"); if s.every { CheckMenuItem(sub, 99, MF_CHECKED); } AppendMenuW(m, MF_POPUP, sub as usize, uz("Show taskbar on").as_ptr());
@@ -510,7 +531,7 @@ unsafe fn menu(a: Act) {
         (2, Act::Task(h)) => { ShowWindowAsync(h, SW_MAXIMIZE); }
         (3, Act::Task(h)) => for h in group(h) { PostMessageW(h, WM_CLOSE, 0, 0); },
         (4, _) => click(a),
-        (5, _) => { shell::me("--tasks"); }
+        (5, _) => { shell::me("--tasks"); } (24, _) => { shell::me(if a == Act::None { "--settings look" } else { "--settings" }); }
         (i, _) if (141..150).contains(&i) => desk_to(i as usize - 140, null_mut()),
         (i, Act::Task(h)) if (151..160).contains(&i) || i == 162 => { let n = if i == 162 { desks::count() + 1 } else { i as usize - 150 }; for h in group(h) { desk_give(h, n); } }
         (160, _) => desk_new(null_mut()), (161, _) => desk_close(),
@@ -548,7 +569,7 @@ unsafe fn menu(a: Act) {
 unsafe fn appbar(h: HWND) -> APPBARDATA { let mut d: APPBARDATA = zeroed(); d.cbSize = size_of::<APPBARDATA>() as u32; d.hWnd = h; d }
 unsafe fn unscreens() { for b in core::mem::take(&mut st().bars) { if b.reserved { let mut d = appbar(b.h); SHAppBarMessage(ABM_REMOVE, &mut d); } DestroyWindow(b.h); if !b.edge.is_null() { DestroyWindow(b.edge); } } if st().moved { st().moved = false; give_back(); } glass::drop_fonts(); }
 unsafe fn screen(m: HMONITOR) {
-    let mut i: MONITORINFO = zeroed(); i.cbSize = size_of::<MONITORINFO>() as u32; GetMonitorInfoW(m, &mut i); let (mut dx, mut dy) = (96, 96); GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy); let dpi = dx as i32; let q = i.rcMonitor;
+    let mut i: MONITORINFO = zeroed(); i.cbSize = size_of::<MONITORINFO>() as u32; GetMonitorInfoW(m, &mut i); let (mut dx, mut dy) = (96, 96); GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy); let dpi = dx as i32 * st().look.scale / 100; let q = i.rcMonitor;
     // The hidden Windows taskbar normally keeps its strip of screen reserved; only what the islands need beyond that is added.
     let gap = q.bottom - i.rcWork.bottom; let alone = st().shell; let (top, hide) = (st().top, st().hide); let gap = if alone || top || hide || gap < 20 * dpi / 96 { 0 } else { gap }; let hgt = gap.max(if st().roomy { 62 } else { 40 } * dpi / 96); let own = !hide && (alone || gap < hgt);
     let h = { let h = glass::window("FeatherBarView", view, false); windows_sys::Win32::UI::Shell::DragAcceptFiles(h, 1); h }; if h.is_null() { return; }
@@ -573,7 +594,7 @@ unsafe extern "system" fn view(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     let (x, y) = (l as i16 as i32, (l >> 16) as i16 as i32); let hit = |b: &Bar| b.hits.iter().find(|(r, _)| x >= r.left && x < r.right && y >= r.top && y < r.bottom).map_or(Act::None, |q| q.1);
     match m {
         WM_MOUSEACTIVATE => return MA_NOACTIVATE as isize,
-        WM_MOUSEMOVE => { let n = hit(b); if w & 1 != 0 && carry(b, n, x) { return 0; } if n != b.hover { dropped(); b.hover = n; if n != b.down { b.down = Act::None; } SetTimer(st().main, T_MOVE, 10, None); tip::hide(); SetTimer(st().main, T_TIP, 450, None); } if let Act::Icon(i) = n { shell::mouse(i, m); } if !b.track && !(cfg!(feature = "hidden-desktop-tests") && w & 1 != 0) { b.track = true; let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 }; TrackMouseEvent(&mut t); } }
+        WM_MOUSEMOVE => { let n = hit(b); if w & 1 != 0 && carry(b, n, x) { return 0; } if n != b.hover { dropped(); b.hover = n; if n != b.down { b.down = Act::None; } SetTimer(st().main, T_MOVE, 10, None); tip::hide(); if st().look.tips { SetTimer(st().main, T_TIP, st().look.delay, None); } } if let Act::Icon(i) = n { shell::mouse(i, m); } if !b.track && !(cfg!(feature = "hidden-desktop-tests") && w & 1 != 0) { b.track = true; let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 }; TrackMouseEvent(&mut t); } }
         WM_MOUSELEAVE => { dropped(); b.track = false; b.hover = Act::None; b.down = Act::None; SetTimer(st().main, T_MOVE, 10, None); tip::hide(); }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_LBUTTONDBLCLK if matches!(hit(b), Act::Icon(_)) => if let Act::Icon(i) = hit(b) { close_popups(); shell::mouse(i, m); },
         WM_DROPFILES => { let v = crate::ui::dropped(w as _); windows_sys::Win32::UI::Shell::DragFinish(w as _); let n = v.len(); home::stash(v); note(0xE8A5, &if n == 1 { String::from("1 file on the shelf") } else { format!("{} files on the shelf", n) }, None, 2500); }
@@ -598,11 +619,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_ALARM => { s.focus = l != 0; if l != 0 { options(); } s.alarm = if w == 0 { 0 } else { windows_sys::Win32::System::SystemInformation::GetTickCount64() + w as u64 * 1000 }; SetTimer(h, T_ALARM, 10, None); }
         WM_COPYDATA => { let c = &*(l as *const windows_sys::Win32::System::DataExchange::COPYDATASTRUCT); if c.dwData == 0xFEA1 && s.music && c.cbData < 4000 { let t = if c.cbData < 4 { &[][..] } else { core::slice::from_raw_parts(c.lpData as *const u16, c.cbData as usize / 2) }; s.player = w as u32; s.playing = t.first() == Some(&1); s.song = t.get(1..).map_or(vec![], |t| t.to_vec()); layout(); SetTimer(h, T_MOVE, 10, None); return 1; } if c.dwData == crate::tools::LEVELS && c.cbData > 2 && c.cbData < 1000 { let t = core::slice::from_raw_parts(c.lpData as *const u16, c.cbData as usize / 2); let (l, n) = (t[0], t[1..].to_vec()); if l >= 30 { s.low.retain(|x| *x != n); } else if l <= 15 && !s.low.contains(&n) { note(0xE851, &format!("{}: {}% left", String::from_utf16_lossy(&n), l), None, 10_000); s.low.push(n); } return 1; } }
         WM_CLIPBOARDUPDATE => if s.clip { SetTimer(h, T_CLIP, 200, None); },
-        WM_OPTIONS => { let was = s.hide; options(); meters(); if s.hide != was { SetTimer(h, T_SCREENS, 10, None); } layout(); }
+        WM_OPTIONS => { let now = || { let s = st(); (s.hide, s.top, s.roomy, s.look.scale, s.mons.clone()) }; let (was, song, clip, secs) = (now(), s.music, s.clip, s.secs); options(); meters(); if s.net { traffic(); } if s.music && !song { shell::me("--song"); } if !s.clip && clip { clips::forget(); } if s.secs && !secs { second(); } glass::reload(); if now() != was { s.fights = 0; SetTimer(h, T_SCREENS, 10, None); } s.pill = pill_width(96) as f32; layout(); }
         WM_SAY if w == 3 => { if l < 0 { note(0xE74F, "No sound from this app", None, 1500); } else { note(0xE767, &format!("App {}%", l), Some(l as i32), 1500); } }
         WM_SAY if w == 4 || w == 6 => note(0xE8D2, if w == 4 { "Text copied" } else { "No text found there" }, None, 2800),
         WM_SAY => note(if w == 1 { 0xE722 } else { 0xEF3C }, if w == 1 { "Screenshot copied" } else { "Colour copied" }, None, 2500),
-        WM_CLIPS => show_clips(), WM_QUICK => show_panel("quick"), WM_HOME => show_panel("home"), WM_SEEK => { shell::me("--seek"); } WM_SNAP => snaps(GetForegroundWindow()), switch::WM_VIEW => { close_popups(); tip::hide(); switch::view(); } switch::WM_STEP => switch::step(w as i32, l as i32), switch::WM_KEY => switch::key(w as u16), switch::WM_END => switch::end(true),
+        WM_CLIPS => show_clips(), WM_QUICK => show_panel("quick"), WM_HOME => show_panel("home"), WM_SEEK => { shell::me("--seek"); } WM_SET => { shell::me("--settings"); } WM_SNAP => snaps(GetForegroundWindow()), switch::WM_VIEW => { close_popups(); tip::hide(); switch::view(); } switch::WM_STEP => switch::step(w as i32, l as i32), switch::WM_KEY => switch::key(w as u16), switch::WM_END => switch::end(true),
         // Programs may have to ask whether to save: their windows must be there for that.
         WM_QUERYENDSESSION => { desks::rescue(); return 1; }
         WM_CLOSE | WM_ENDSESSION => { desks::rescue(); windows_bars(true); if m == WM_CLOSE { close_popups(); if s.shell { DestroyWindow(s.tray); } unscreens(); DestroyWindow(h); } }
@@ -634,7 +655,7 @@ pub unsafe fn run(alone: bool) {
     { let (n, p) = ("FeatherBar", proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT); let c = uz(n); let mut wc: WNDCLASSW = zeroed(); wc.style = CS_DBLCLKS; wc.lpfnWndProc = Some(p); wc.hInstance = GetModuleHandleW(null()); wc.lpszClassName = c.as_ptr(); wc.hCursor = cur; RegisterClassW(&wc); }
     desks::rescue(); no_typing(); shell::me(&format!("--guard {}", GetCurrentProcessId())); let alone = alone && (shell::take_over() || FindWindowW(uz("Shell_TrayWnd").as_ptr(), null()).is_null());
     let dark = theme::system_dark(); if dark { theme::dark_menus(); }
-    ST = Box::into_raw(Box::new(St { main: null_mut(), bars: vec![], tasks: vec![], pins: vec![], dark, active: null_mut(), peek: false, hook: RegisterWindowMessageW(uz("SHELLHOOK").as_ptr()), created: RegisterWindowMessageW(uz("TaskbarCreated").as_ptr()), shell: alone, tray: null_mut(), mins: vec![], mons: vec![], every: false, titles: false, show_pins: true, group: true, off: vec![], tabs: true, clip: true, music: true, quiet: false, top: false, hide: false, secs: false, roomy: false, net: false, flow: (0, 0, 0, 0, 0), awake: false, moved: false, fights: 0, loud: (vec![], 0), carry: false, low: vec![], note: None, song: vec![], playing: false, player: 0, alarm: 0, focus: false, pill: 0.0, cpu: vec![], times: (0, 0), mem: (0, 0), disk: (0, 0), online: true, battery: None, small: vec![] })); put(&["awake"], vec![]); options();
+    ST = Box::into_raw(Box::new(St { look: LOOK, main: null_mut(), bars: vec![], tasks: vec![], pins: vec![], dark, active: null_mut(), peek: false, hook: RegisterWindowMessageW(uz("SHELLHOOK").as_ptr()), created: RegisterWindowMessageW(uz("TaskbarCreated").as_ptr()), shell: alone, tray: null_mut(), mins: vec![], mons: vec![], every: false, titles: false, show_pins: true, group: true, off: vec![], tabs: true, clip: true, music: true, quiet: false, top: false, hide: false, secs: false, roomy: false, net: false, flow: (0, 0, 0, 0, 0), awake: false, moved: false, fights: 0, loud: (vec![], 0), carry: false, low: vec![], note: None, song: vec![], playing: false, player: 0, alarm: 0, focus: false, pill: 0.0, cpu: vec![], times: (0, 0), mem: (0, 0), disk: (0, 0), online: true, battery: None, small: vec![] })); put(&["awake"], vec![]); options();
     let h = CreateWindowExW(WS_EX_TOOLWINDOW, cls.as_ptr(), cls.as_ptr(), WS_POPUP, 0, 0, 0, 0, null_mut(), null_mut(), null_mut(), null()); if h.is_null() { return; }
     st().main = h; RegisterHotKey(h, 91, MOD_WIN | MOD_CONTROL | MOD_NOREPEAT, 84); SetTimer(h, T_WORK, 1500, None); measure(); load_pins(); screens();
     // Never hide the real taskbar unless ours is there to take its place.

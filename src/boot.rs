@@ -36,7 +36,7 @@ unsafe fn mark(f: Src, key: &[u16], on: bool) -> bool {
     RegSetKeyValueW(f.root(), uz(&f.mark()).as_ptr(), z(key).as_ptr(), REG_BINARY, b.as_ptr() as _, 12) == 0
 }
 /// The program in a command line.
-fn program(c: &[u16]) -> W {
+pub fn program(c: &[u16]) -> W {
     if c.first() == Some(&34) { return c[1..].iter().copied().take_while(|&x| x != 34).collect(); } let l = low(c); let e = u(".exe");
     match (0..l.len().saturating_sub(3)).find(|&i| l[i..i + 4] == e[..] && l.get(i + 4).is_none_or(|&x| x == 32)) { Some(i) => c[..i + 4].to_vec(), None => c.iter().copied().take_while(|&x| x != 32).collect() }
 }

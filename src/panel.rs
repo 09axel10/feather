@@ -6,9 +6,9 @@ use windows_sys::core::GUID;
 /// Runs `f` on the default speaker's volume control.
 unsafe fn speaker<R>(f: impl FnOnce(P) -> R) -> Option<R> { device(0, f) }
 /// Whether the microphone is muted. `turn`: switches that first.
-unsafe fn microphone(turn: bool) -> Option<bool> { device(1, |v| { let mut m = 0i32; let get = vt::<unsafe extern "system" fn(P, *mut i32) -> i32>(v, 15); get(v, &mut m); if turn && !cfg!(feature = "hidden-desktop-tests") { vt::<unsafe extern "system" fn(P, i32, *const GUID) -> i32>(v, 14)(v, (m == 0) as i32, null()); get(v, &mut m); } m != 0 }) }
+pub unsafe fn microphone(turn: bool) -> Option<bool> { device(1, |v| { let mut m = 0i32; let get = vt::<unsafe extern "system" fn(P, *mut i32) -> i32>(v, 15); get(v, &mut m); if turn && !cfg!(feature = "hidden-desktop-tests") { vt::<unsafe extern "system" fn(P, i32, *const GUID) -> i32>(v, 14)(v, (m == 0) as i32, null()); get(v, &mut m); } m != 0 }) }
 /// The usual device for playing (0) or recording (1).
-unsafe fn device<R>(way: i32, f: impl FnOnce(P) -> R) -> Option<R> {
+pub unsafe fn device<R>(way: i32, f: impl FnOnce(P) -> R) -> Option<R> {
     const CLS: GUID = guid(0xBCDE0395, 0xE52F, 0x467C, [0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E]); const IID: GUID = guid(0xA95664D2, 0x9614, 0x4F35, [0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6]); const VOL: GUID = guid(0x5CDF2C82, 0x841E, 0x4546, [0x97, 0x22, 0x0C, 0xF7, 0x40, 0x78, 0x22, 0x9A]);
     let (mut e, mut d, mut v): (P, P, P) = (null_mut(), null_mut(), null_mut()); if CoCreateInstance(&CLS, null_mut(), CLSCTX_ALL, &IID, &mut e) < 0 { return None; }
     vt::<unsafe extern "system" fn(P, i32, i32, *mut P) -> i32>(e, 4)(e, way, 1, &mut d); if !d.is_null() { vt::<unsafe extern "system" fn(P, *const GUID, u32, *const c_void, *mut P) -> i32>(d, 3)(d, &VOL, CLSCTX_ALL, null(), &mut v); }
@@ -42,7 +42,7 @@ pub unsafe fn set_volume(p: i32) { speaker(|v| { vt::<unsafe extern "system" fn(
 pub unsafe fn toggle_mute() { if let Some((_, m)) = volume() { speaker(|v| vt::<unsafe extern "system" fn(P, i32, *const GUID) -> i32>(v, 14)(v, !m as i32, null())); } }
 
 /// Wi-Fi networks in range: name, profile name, signal, connected. Loaded on demand like everything else here.
-unsafe fn wifi(join_to: Option<&[u16]>) -> Vec<(W, W, u32, bool)> {
+pub unsafe fn wifi(join_to: Option<&[u16]>) -> Vec<(W, W, u32, bool)> {
     let m = LoadLibraryExW(uz("wlanapi.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32); let mut out: Vec<(W, W, u32, bool)> = vec![]; if m.is_null() { return out; }
     macro_rules! f { ($n:literal, $t:ty) => { match GetProcAddress(m, concat!($n, "\0").as_ptr()) { Some(p) => core::mem::transmute::<_, $t>(p), None => return out } }; }
     let open = f!("WlanOpenHandle", unsafe extern "system" fn(u32, *const c_void, *mut u32, *mut HANDLE) -> u32); let ifs = f!("WlanEnumInterfaces", unsafe extern "system" fn(HANDLE, *const c_void, *mut *mut WLAN_INTERFACE_INFO_LIST) -> u32); let nets = f!("WlanGetAvailableNetworkList", unsafe extern "system" fn(HANDLE, *const GUID, u32, *const c_void, *mut *mut WLAN_AVAILABLE_NETWORK_LIST) -> u32);
@@ -62,14 +62,21 @@ unsafe fn wifi(join_to: Option<&[u16]>) -> Vec<(W, W, u32, bool)> {
     close(h, null()); out.sort_by_key(|x| (!x.3, u32::MAX - x.2)); out
 }
 
+/// Whether a network in range wants a password, and the kind of lock it has.
+pub unsafe fn wifi_lock(ssid: &[u16]) -> (bool, i32) {
+    let m = LoadLibraryExW(uz("wlanapi.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32); let mut out = (true, 0); macro_rules! f { ($n:literal, $t:ty) => { match GetProcAddress(m, concat!($n, "\0").as_ptr()) { Some(p) => core::mem::transmute::<_, $t>(p), None => return out } }; }
+    let open = f!("WlanOpenHandle", unsafe extern "system" fn(u32, *const c_void, *mut u32, *mut HANDLE) -> u32); let ifs = f!("WlanEnumInterfaces", unsafe extern "system" fn(HANDLE, *const c_void, *mut *mut WLAN_INTERFACE_INFO_LIST) -> u32); let nets = f!("WlanGetAvailableNetworkList", unsafe extern "system" fn(HANDLE, *const GUID, u32, *const c_void, *mut *mut WLAN_AVAILABLE_NETWORK_LIST) -> u32); let free = f!("WlanFreeMemory", unsafe extern "system" fn(*const c_void)); let close = f!("WlanCloseHandle", unsafe extern "system" fn(HANDLE, *const c_void) -> u32);
+    let (mut v, mut h, mut l) = (0, null_mut(), null_mut()); if open(2, null(), &mut v, &mut h) != 0 { return out; } if ifs(h, null(), &mut l) == 0 && !l.is_null() { for i in 0..(*l).dwNumberOfItems as usize { let id = (*(*l).InterfaceInfo.as_ptr().add(i)).InterfaceGuid; let mut a = null_mut(); if nets(h, &id, 0, null(), &mut a) != 0 || a.is_null() { continue; } for k in 0..(*a).dwNumberOfItems as usize { let w = &*(*a).Network.as_ptr().add(k); let s = &w.dot11Ssid; if utf8(&s.ucSSID[..(s.uSSIDLength as usize).min(32)]) == ssid { out = (w.bSecurityEnabled != 0, w.dot11DefaultAuthAlgorithm); } } free(a as _); } free(l as _); } close(h, null()); out
+}
+
 /// Brightness of a built-in screen, 0-100. `set`: changes it first.
-unsafe fn lcd(set: Option<i32>) -> Option<i32> {
+pub unsafe fn lcd(set: Option<i32>) -> Option<i32> {
     let h = CreateFileW(uz("\\\\.\\LCD").as_ptr(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, null(), OPEN_EXISTING, 0, null_mut()); if h == INVALID_HANDLE_VALUE { return None; } let mut n = 0;
     if let Some(v) = set { let b = [3u8, v as u8, v as u8]; DeviceIoControl(h, 0x23049C, b.as_ptr() as _, 3, null_mut(), 0, &mut n, null_mut()); }
     let mut b = [0u8; 3]; let ok = DeviceIoControl(h, 0x230498, null(), 0, b.as_mut_ptr() as _, 3, &mut n, null_mut()) != 0 && n == 3; CloseHandle(h); if ok { Some(if b[0] & 1 != 0 { b[1] } else { b[2] } as i32) } else { None }
 }
 /// The same for separate screens, over the monitor cable. Slow: up to a tenth of a second for each.
-unsafe fn outside(set: Option<i32>) -> Option<i32> {
+pub unsafe fn outside(set: Option<i32>) -> Option<i32> {
     let m = LoadLibraryExW(uz("dxva2.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32); if m.is_null() { return None; } macro_rules! f { ($n:literal, $t:ty) => { core::mem::transmute::<_, $t>(GetProcAddress(m, concat!($n, "\0").as_ptr())?) }; }
     let count = f!("GetNumberOfPhysicalMonitorsFromHMONITOR", unsafe extern "system" fn(HMONITOR, *mut u32) -> i32); let list = f!("GetPhysicalMonitorsFromHMONITOR", unsafe extern "system" fn(HMONITOR, u32, *mut PHYSICAL_MONITOR) -> i32); let get = f!("GetMonitorBrightness", unsafe extern "system" fn(HANDLE, *mut u32, *mut u32, *mut u32) -> i32); let put = f!("SetMonitorBrightness", unsafe extern "system" fn(HANDLE, u32) -> i32); let free = f!("DestroyPhysicalMonitors", unsafe extern "system" fn(u32, *const PHYSICAL_MONITOR) -> i32);
     unsafe extern "system" fn each(h: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> i32 { (*(l as *mut Vec<HMONITOR>)).push(h); 1 } let mut v: Vec<HMONITOR> = vec![]; EnumDisplayMonitors(null_mut(), null(), Some(each), &mut v as *mut _ as isize); let mut out = None;
@@ -81,11 +88,11 @@ pub unsafe fn night(on: bool) {
     unsafe extern "system" fn each(h: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> i32 { let mut m: MONITORINFOEXW = zeroed(); m.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32; GetMonitorInfoW(h, &mut m as *mut _ as _); let dc = CreateDCW(null(), m.szDevice.as_ptr(), null(), null()); if !dc.is_null() { windows_sys::Win32::UI::ColorSystem::SetDeviceGammaRamp(dc, l as _); DeleteDC(dc); } 1 }
     EnumDisplayMonitors(null_mut(), null(), Some(each), t.as_ptr() as isize);
 }
-const THEME: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+pub const THEME: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 unsafe fn dark(on: bool) { for n in ["AppsUseLightTheme", "SystemUsesLightTheme"] { let v = !on as u32; RegSetKeyValueW(HKEY_CURRENT_USER, uz(THEME).as_ptr(), uz(n).as_ptr(), REG_DWORD, &v as *const _ as _, 4); } let t = uz("ImmersiveColorSet"); SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, t.as_ptr() as isize, SMTO_ABORTIFHUNG, 200, null_mut()); }
 /// A switch kept in the bar's settings; the bar reads them again.
 pub unsafe fn flag(k: &str) -> bool { ini::load("bar.ini").iter().any(|o| o.0 == k && is(&o.1, "1")) }
-unsafe fn set_flag(k: &str, on: bool) { crate::bar::put(&[k], vec![(k, u(if on { "1" } else { "0" }))]); let w = FindWindowW(uz("FeatherBar").as_ptr(), null()); if !w.is_null() { PostMessageW(w, crate::bar::WM_OPTIONS, 0, 0); } }
+pub unsafe fn set_flag(k: &str, on: bool) { crate::bar::put(&[k], vec![(k, u(if on { "1" } else { "0" }))]); let w = FindWindowW(uz("FeatherBar").as_ptr(), null()); if !w.is_null() { PostMessageW(w, crate::bar::WM_OPTIONS, 0, 0); } }
 pub unsafe fn power_state() -> Option<(u32, bool)> { let mut s: SYSTEM_POWER_STATUS = zeroed(); GetSystemPowerStatus(&mut s); if s.BatteryFlag & 128 != 0 || s.BatteryLifePercent > 100 { None } else { Some((s.BatteryLifePercent as u32, s.ACLineStatus == 1)) } }
 
 struct Quick { vol: Option<(i32, bool)>, nets: Option<Vec<(W, W, u32, bool)>>, radios: Vec<(i32, bool)>, light: Option<i32>, built_in: bool, page: u8, quiet: bool, night: bool, dark: bool, awake: bool, hide: bool, mic: Option<bool>, full: Vec<(W, u32)>, pos: f32, to: f32 }
@@ -98,13 +105,14 @@ const TILES: [(u16, &str, &str, &str); 12] = [(0xE7ED, "Quiet", "", ""), (0xE916
 unsafe fn give<T: 'static>(m: u32, get: impl FnOnce() -> T + Send + 'static) { let h = sheet::window() as usize; spawn(move || { let p = Box::into_raw(Box::new(get())); if PostMessageW(h as HWND, m, 0, p as isize) == 0 { drop(Box::from_raw(p)); } }); }
 impl Quick {
     fn on(&self, k: i32) -> Option<bool> { self.radios.iter().find(|r| r.0 == k).map(|r| r.1) }
+    unsafe fn ours(&self, page: &str) { shell::me(&format!("--settings {}", page)); sheet::close(); }
     unsafe fn go(&self, page: &str, old: &str) { helper::run(sheet::window(), "open", &[u(if shell::active() { old } else { page })]); sheet::close(); }
     unsafe fn plan(&self) {
         // Changing the power plan takes two calls to a library loaded for it.
         let m = LoadLibraryExW(uz("powrprof.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32); let (Some(all), Some(name), Some(now), Some(set)) = (GetProcAddress(m, b"PowerEnumerate\0".as_ptr()), GetProcAddress(m, b"PowerReadFriendlyName\0".as_ptr()), GetProcAddress(m, b"PowerGetActiveScheme\0".as_ptr()), GetProcAddress(m, b"PowerSetActiveScheme\0".as_ptr())) else { return };
         let all: unsafe extern "system" fn(P, *const GUID, *const GUID, u32, u32, *mut GUID, *mut u32) -> u32 = core::mem::transmute(all); let name: unsafe extern "system" fn(P, *const GUID, *const GUID, *const GUID, *mut u8, *mut u32) -> u32 = core::mem::transmute(name); let now: unsafe extern "system" fn(P, *mut *mut GUID) -> u32 = core::mem::transmute(now); let set: unsafe extern "system" fn(P, *const GUID) -> u32 = core::mem::transmute(set);
         let mut cur: *mut GUID = null_mut(); now(null_mut(), &mut cur); let menu = CreatePopupMenu(); let mut v = vec![]; loop { let mut g: GUID = zeroed(); let mut n = 16; if all(null_mut(), null(), null(), 16, v.len() as u32, &mut g, &mut n) != 0 || v.len() > 20 { break; } let mut b = [0u16; 200]; let mut n = 400; name(null_mut(), &g, null(), null(), b.as_mut_ptr() as _, &mut n); v.push(g); let i = v.len() as u32; add(menu, i, &String::from_utf16_lossy(cut(&b))); if !cur.is_null() && (*cur).data1 == g.data1 && (*cur).data4 == g.data4 { CheckMenuItem(menu, i, MF_CHECKED); } }
-        add(menu, 0, ""); add(menu, 100, "Power settings..."); let mut p = zeroed(); GetCursorPos(&mut p); let r = TrackPopupMenuEx(menu, TPM_RETURNCMD, p.x, p.y, sheet::window(), null()); DestroyMenu(menu); if r == 100 { self.go("ms-settings:powersleep", "powercfg.cpl"); } else if r > 0 { set(null_mut(), &v[r as usize - 1]); }
+        add(menu, 0, ""); add(menu, 100, "Power settings..."); let mut p = zeroed(); GetCursorPos(&mut p); let r = TrackPopupMenuEx(menu, TPM_RETURNCMD, p.x, p.y, sheet::window(), null()); DestroyMenu(menu); if r == 100 { self.ours("power"); } else if r > 0 { set(null_mut(), &v[r as usize - 1]); }
     }
 }
 impl View for Quick {
@@ -130,14 +138,14 @@ impl View for Quick {
     fn click(&mut self, id: u32, right: bool) { unsafe {
         if right { return; }
         match id {
-            1 | 2 => { let k = if id == 1 { media::WIFI } else { media::BLUETOOTH }; match self.on(k) { Some(on) => { for r in &mut self.radios { if r.0 == k { r.1 = !on; } } give(WM_RADIOS, move || media::radios(Some((k, !on)))); } None if id == 1 => { self.page = 1; sheet::resize(); } None => self.go("ms-settings:bluetooth", "devicepairingwizard.exe") } }
-            3 => { toggle_mute(); self.vol = volume(); } 4 | 14 => self.plan(), 11 => { self.page = 1; self.pos = 0.0; self.to = 0.0; give(WM_NETS, || wifi(None)); sheet::resize(); } 12 => self.go("ms-settings:bluetooth", "devicepairingwizard.exe"), 13 => self.go("ms-settings:sound", "mmsys.cpl"),
-            20 => { self.page = 0; sheet::resize(); } 21 => self.go("ms-settings:network-wifi", "ncpa.cpl"),
+            1 | 2 => { let k = if id == 1 { media::WIFI } else { media::BLUETOOTH }; match self.on(k) { Some(on) => { for r in &mut self.radios { if r.0 == k { r.1 = !on; } } give(WM_RADIOS, move || media::radios(Some((k, !on)))); } None if id == 1 => { self.page = 1; sheet::resize(); } None => self.ours("bluetooth") } }
+            3 => { toggle_mute(); self.vol = volume(); } 4 | 14 => self.plan(), 11 => { self.page = 1; self.pos = 0.0; self.to = 0.0; give(WM_NETS, || wifi(None)); sheet::resize(); } 12 => self.ours("bluetooth"), 13 => self.ours("sound"),
+            20 => { self.page = 0; sheet::resize(); } 21 => self.ours("network"),
             38 => { self.awake = !self.awake; set_flag("awake", self.awake); } 39 => { self.hide = !self.hide; set_flag("autohide", self.hide); }
             40 => { shell::me("--seek"); sheet::close(); } 50 => self.mic = microphone(true),
             30 => { self.quiet = !self.quiet; set_flag("quiet", self.quiet); } 31 => { set_flag("quiet", true); let w = FindWindowW(uz("FeatherBar").as_ptr(), null()); PostMessageW(w, crate::bar::WM_ALARM, 25 * 60, 1); sheet::close(); } 32 => { self.dark = !self.dark; dark(self.dark); crate::glass::reload(); }
             33 | 34 => { ShowWindow(sheet::window(), SW_HIDE); shell::me(if id == 33 { "--shot" } else { "--colour" }); sheet::close(); } 35 => { self.night = !self.night; night(self.night); set_flag("night", self.night); } 36 | 37 => { let t = TILES[id as usize - 30]; self.go(t.2, t.3); }
-            41 => { LockWorkStation(); sheet::close(); } 42 => self.go("ms-settings:", "control.exe"), 43 => start::power(),
+            41 => { LockWorkStation(); sheet::close(); } 42 => self.ours(""), 43 => start::power(),
             100.. => { let Some(n) = self.nets.as_ref().and_then(|n| n.get(id as usize - 100)) else { return }; if n.1.is_empty() { if !shell::active() { self.go("ms-availablenetworks:", ""); } else { helper::message("Feather can only join networks this PC already knows. For a new one, right-click the bar, choose \"Back to Windows\" and enter its password there once."); } } else { let q = n.1.clone(); wifi(Some(&q)); sheet::timer(2, 2500); } }
             _ => {}
         }

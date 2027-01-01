@@ -76,9 +76,10 @@ unsafe fn load(p: &[u16]) -> bool {
 }
 unsafe fn warn(t: &str) { MessageBoxW(ed().h, uz(t).as_ptr(), uz("Feather").as_ptr(), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND); }
 /// Windows' own window for picking a file. Its library is loaded only now.
-unsafe fn ask_file(save: bool) -> Option<W> {
+unsafe fn ask_file(save: bool) -> Option<W> { let n = if !save { vec![] } else if ed().path.is_empty() { u("New text.txt") } else { ed().path.clone() }; pick_file(ed().h, save, &n, "All files\0*.*\0Text\0*.txt;*.md;*.log;*.ini\0\0") }
+pub unsafe fn pick_file(owner: HWND, save: bool, n: &[u16], kinds: &str) -> Option<W> {
     let t = env("FEATHER_ASKED"); if TEST && !t.is_empty() { return Some(t); } let m = LoadLibraryExW(uz("comdlg32.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32); let f = GetProcAddress(m, if save { b"GetSaveFileNameW\0".as_ptr() } else { b"GetOpenFileNameW\0".as_ptr() })?;
-    let mut b = vec![0u16; 2048]; if save { let n = if ed().path.is_empty() { u("New text.txt") } else { ed().path.clone() }; b[..n.len().min(2000)].copy_from_slice(&n[..n.len().min(2000)]); } let kinds: W = u("All files\0*.*\0Text\0*.txt;*.md;*.log;*.ini\0\0"); let mut o: OPENFILENAMEW = zeroed(); o.lStructSize = size_of::<OPENFILENAMEW>() as u32; o.hwndOwner = ed().h; o.lpstrFilter = kinds.as_ptr(); o.lpstrFile = b.as_mut_ptr(); o.nMaxFile = 2048; let txt = uz("txt"); o.lpstrDefExt = txt.as_ptr();
+    let mut b = vec![0u16; 2048]; b[..n.len().min(2000)].copy_from_slice(&n[..n.len().min(2000)]); let kinds: W = u(kinds); let mut o: OPENFILENAMEW = zeroed(); o.lStructSize = size_of::<OPENFILENAMEW>() as u32; o.hwndOwner = owner; o.lpstrFilter = kinds.as_ptr(); o.lpstrFile = b.as_mut_ptr(); o.nMaxFile = 2048; let txt = uz("txt"); o.lpstrDefExt = txt.as_ptr();
     o.Flags = OFN_EXPLORER | OFN_HIDEREADONLY | OFN_NOCHANGEDIR | if save { OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST } else { OFN_FILEMUSTEXIST }; if core::mem::transmute::<_, unsafe extern "system" fn(*mut OPENFILENAMEW) -> i32>(f)(&mut o) != 0 { Some(cut(&b).to_vec()) } else { None }
 }
 /// False if nothing was saved.

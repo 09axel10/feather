@@ -15,19 +15,25 @@ const TW: usize = 64;
 const TH: usize = 36;
 static mut BACK: Vec<u32> = vec![];
 static mut PAL: Option<Pal> = None;
+/// How much of the plain colour lies over the wallpaper, of 256.
+static mut TINT: u32 = 200;
+/// The hue (0-359) the user chose instead of the wallpaper's: a number, or "win" for the one Windows uses.
+fn chosen() -> Option<u32> { let v = crate::ini::load("bar.ini"); let a = &v.iter().rev().find(|x| x.0 == "accent")?.1; if is(a, "win") { let c = unsafe { crate::settings::dword("Software\\Microsoft\\Windows\\DWM", "AccentColor") }?; return Some(hue((c & 255) << 16 | c & 0xff00 | c >> 16 & 255).0); } if a.is_empty() || is(a, "wall") { None } else { Some(num(a).clamp(0, 359) as u32) } }
 fn file() -> W { join(&join(&env("APPDATA"), &u("Feather")), &u("glass.bin")) }
 /// Reads the picture and colours again, after the wallpaper or theme has changed.
 pub unsafe fn reload() {
-    let b = fs::read(&file(), 1 << 16).unwrap_or_default(); let mut v: Vec<u32> = b.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect(); let hue = if v.len() == TW * TH + 1 { v.pop().unwrap_or(220) } else { v.clear(); 220 };
+    let b = fs::read(&file(), 1 << 16).unwrap_or_default(); let mut v: Vec<u32> = b.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect(); let hue = if v.len() == TW * TH + 1 { v.pop().unwrap_or(220) } else { v.clear(); 220 }; let hue = chosen().unwrap_or(hue);
     if v.is_empty() { let c = GetSysColor(COLOR_DESKTOP); v = vec![(c & 255) << 16 | c & 0xff00 | c >> 16 & 255; TW * TH]; }
-    BACK = v; let dark = theme::system_dark();
+    BACK = v; let o = crate::ini::load("bar.ini"); let get = |k: &str| o.iter().rev().find(|x| x.0 == k).map(|x| num(&x.1)); let dark = match get("dark") { Some(1) => true, Some(2) => false, _ => theme::system_dark() }; TINT = get("tint").map_or(if dark { 200 } else { 188 }, |t| (t.clamp(0, 100) * 256 / 100) as u32);
     PAL = Some(if dark { Pal { dark, tint: 0x11131b, ink: 0xffffff, text: 0xf4f5fa, dim: 0xa9abb8, accent: hsv(hue, 0.50, 0.97), on: 0x10131f, card: 20, hot: 38, rim: 34 } } else { Pal { dark, tint: 0xf6f7fb, ink: 0x10131f, text: 0x171a24, dim: 0x5d6170, accent: hsv(hue, 0.72, 0.86), on: 0xffffff, card: 15, hot: 28, rim: 26 } });
 }
 pub fn pal() -> Pal { unsafe { if PAL.is_none() { reload(); } PAL.unwrap_or_else(|| ExitProcess(104)) } }
 use windows_sys::Win32::System::Threading::ExitProcess;
 fn hsv(h: u32, s: f32, v: f32) -> u32 { let h = (h % 360) as f32 / 60.0; let i = h as i32; let f = h - i as f32; let (p, q, t) = (v * (1.0 - s), v * (1.0 - s * f), v * (1.0 - s * (1.0 - f))); let (r, g, b) = match i { 0 => (v, t, p), 1 => (q, v, p), 2 => (p, v, t), 3 => (p, q, v), 4 => (t, p, v), _ => (v, p, q) }; let c = |x: f32| (x * 255.0 + 0.5) as u32; c(r) << 16 | c(g) << 8 | c(b) }
+/// The accent a hue gives.
+pub fn shade(h: u32, dark: bool) -> u32 { if dark { hsv(h, 0.50, 0.97) } else { hsv(h, 0.72, 0.86) } }
 /// The accent taken from the wallpaper, if the taskbar has made one.
-pub fn accent(dark: bool) -> Option<u32> { let b = fs::read(&file(), 1 << 16)?; if b.len() != (TW * TH + 1) * 4 { return None; } let n = b.len() - 4; let h = u32::from_le_bytes([b[n], b[n + 1], b[n + 2], b[n + 3]]); Some(if dark { hsv(h, 0.50, 0.97) } else { hsv(h, 0.72, 0.70) }) }
+pub fn accent(dark: bool) -> Option<u32> { let h = match chosen() { Some(h) => h, None => { let b = fs::read(&file(), 1 << 16)?; if b.len() != (TW * TH + 1) * 4 { return None; } let n = b.len() - 4; u32::from_le_bytes([b[n], b[n + 1], b[n + 2], b[n + 3]]) } }; Some(if dark { hsv(h, 0.50, 0.97) } else { hsv(h, 0.72, 0.70) }) }
 /// Hue (0-359), and how much a colour counts when the accent is chosen.
 fn hue(c: u32) -> (u32, u32) { let (r, g, b) = ((c >> 16 & 255) as i32, (c >> 8 & 255) as i32, (c & 255) as i32); let (hi, lo) = (r.max(g).max(b), r.min(g).min(b)); let d = hi - lo; if d < 12 { return (0, 0); } let h = if hi == r { 60 * (g - b) / d } else if hi == g { 120 + 60 * (b - r) / d } else { 240 + 60 * (r - g) / d }; (((h + 360) % 360) as u32, (d * d / hi.max(1)) as u32) }
 
@@ -116,10 +122,13 @@ impl Canvas {
     /// The wallpaper behind a point of the screen, blurred.
     #[inline(always)] unsafe fn behind(back: &[u32], fx: i32, fy: i32) -> u32 { let (x, y) = ((fx >> 8).clamp(0, TW as i32 - 2) as usize, (fy >> 8).clamp(0, TH as i32 - 2) as usize); let (tx, ty) = ((fx - (x as i32 * 256)).clamp(0, 256) as u32, (fy - (y as i32 * 256)).clamp(0, 256) as u32); let i = y * TW + x; let g = |i: usize| *back.get_unchecked(i); mix(mix(g(i), g(i + 1), tx), mix(g(i + TW), g(i + TW + 1), tx), ty) }
     /// Glass with its shadow and rim.
-    pub unsafe fn glass(&mut self, r: &RECT, rad: i32, blur: i32) {
+    pub unsafe fn glass(&mut self, r: &RECT, rad: i32, blur: i32) { self.glass_at(r, rad, blur, 256); }
+
+    /// `strong`: of 256; less lets the windows behind show through.
+    pub unsafe fn glass_at(&mut self, r: &RECT, rad: i32, blur: i32, strong: u32) {
         let k = pal(); if blur > 0 { self.shadow(r, rad, blur, if k.dark { 110 } else { 60 }); } let (mw, mh) = ((self.mon.right - self.mon.left).max(1), (self.mon.bottom - self.mon.top).max(1)); let (ox, oy) = (self.at.0 - self.mon.left, self.at.1 - self.mon.top); let back: &[u32] = &*(&raw const BACK);
         let (sx, sy) = (((TW as i32 - 1) << 16) / mw, ((TH as i32 - 1) << 16) / mh);
-        self.shape(r, rad as f32, |d, x, y, a| over(d, mix(Self::behind(back, (x + ox) * sx >> 8, (y + oy) * sy >> 8), k.tint, if k.dark { 200 } else { 188 }), a)); self.ring(r, rad, 1.0, k.ink, k.rim);
+        self.shape(r, rad as f32, |d, x, y, a| over(d, mix(Self::behind(back, (x + ox) * sx >> 8, (y + oy) * sy >> 8), k.tint, TINT), a * strong >> 8)); self.ring(r, rad, 1.0, k.ink, k.rim);
     }
     /// Part of a circle, clockwise from the top: `part` of 256.
     pub unsafe fn arc(&mut self, cx: i32, cy: i32, rad: i32, w: i32, part: i32, c: u32, a: u32) {

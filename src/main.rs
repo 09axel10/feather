@@ -3,7 +3,7 @@
 #![no_main]
 #![allow(static_mut_refs, non_snake_case, clippy::missing_safety_doc)]
 extern crate alloc;
-mod arc; mod bar; mod beam; mod boot; mod clips; mod cmd; mod copy; mod desk; mod desks; mod edit; mod emoji; mod fs; mod glass; mod goto; mod helper; mod home; mod icons; mod ini; mod jump; mod links; mod media; mod ocr; mod panel; mod rt; mod seek; mod setup; mod sheet; mod shell; mod shellreg; mod shot; mod snap; mod space; mod start;
+mod arc; mod bar; mod beam; mod boot; mod clips; mod cmd; mod copy; mod desk; mod desks; mod edit; mod settings; mod winset; mod emoji; mod fs; mod glass; mod goto; mod helper; mod home; mod icons; mod ini; mod jump; mod links; mod media; mod ocr; mod panel; mod rt; mod seek; mod setup; mod sheet; mod shell; mod shellreg; mod shot; mod snap; mod space; mod start;
 mod extra; mod switch; mod tasks; mod theme; mod tip; mod tools; mod ui; mod view; mod wm; mod zip;
 use rt::*;
 use windows_sys::Win32::System::Threading::ExitProcess;
@@ -41,6 +41,7 @@ fn place(a: &[W], i: usize) -> (i32, i32, i32) { let n = |i: usize, d: i32| a.ge
         Some(a) if is(a, "--shot") => shot::run(0, args.get(1).map_or(0, |n| num(n) as u32)),
         Some(a) if is(a, "--colour") => shot::run(1, 0),
         Some(a) if is(a, "--edit") => edit::run(args.get(1).map_or(&[][..], |v| v)),
+        Some(a) if is(a, "--settings") => settings::run(args.get(1).map_or(&[][..], |v| v)),
         Some(a) if is(a, "--words") => shot::run(2, 0),
         #[cfg(feature = "hidden-desktop-tests")] Some(a) if is(a, "--zipedit") => { let a = &args[1..]; use zip::{edit, Edit}; let e = match &*String::from_utf16_lossy(&a[2]) { "add" => Edit::Add(&a[3..]), "delete" => Edit::Delete(&a[3..]), "rename" => Edit::Rename(&a[3], &a[4]), _ => Edit::Folder(&a[3]) }; let r = edit(&a[0], &a[1], e, &mut |_| env("FEATHER_NO").is_empty()); ExitProcess(match r { Ok(true) => 0, Ok(false) => 2, Err(e) => { fs::write(&join(&env("APPDATA"), &u("ziperr.txt")), e.as_bytes()); 3 } }); }
         Some(a) if is(a, "--tasks") => tasks::run(),

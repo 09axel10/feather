@@ -89,13 +89,14 @@ const WM_FILES: u32 = WM_APP + 2;
 /// Things that can be typed: name, symbol, and what `--power` or `--...` does. Those that end what is open ask first.
 const DO: [(&str, u16, &str); 16] = [("Lock the PC", 0xE72E, "--power 1"), ("Sleep", 0xE708, "--power 2"), ("Hibernate", 0xE708, "--power 7"), ("Sign out", 0xF3B1, "--power 103"), ("Restart the PC", 0xE777, "--power 105"), ("Shut down the PC", 0xE7E8, "--power 106"), ("Cancel the planned shutdown", 0xE7E8, "--power 9"),
     ("Empty Recycle Bin", 0xE74D, "--power 200"), ("Take a screenshot", 0xE722, "--shot"), ("Take a screenshot in 5 seconds", 0xE916, "--shot 5"), ("Copy text from the screen", 0xE8D2, "--words"), ("Pick a colour", 0xEF3C, "--colour"), ("Text editor", 0xE70F, "--edit"), ("Startup apps", 0xE7B5, "--boot"), ("Emoji and signs", 0xE76E, "--emoji"), ("Choose screens", 0xE7F4, "--screens")];
-const SETTINGS: [(&str, &str, &str); 25] = [
-    ("Settings", "ms-settings:", "control.exe"), ("Display and resolution", "ms-settings:display", "desk.cpl"), ("Sound", "ms-settings:sound", "mmsys.cpl"), ("Network and internet", "ms-settings:network-status", "ncpa.cpl"),
-    ("Wi-Fi", "ms-settings:network-wifi", "ncpa.cpl"), ("Bluetooth and devices", "ms-settings:bluetooth", "devicepairingwizard.exe"), ("Printers", "ms-settings:printers", "control.exe|printers"), ("Mouse", "ms-settings:mousetouchpad", "main.cpl"),
-    ("Keyboard", "ms-settings:keyboard", "control.exe|keyboard"), ("Personalization, wallpaper", "ms-settings:personalization-background", "desk.cpl"), ("Installed apps, uninstall", "ms-settings:appsfeatures", "appwiz.cpl"), ("Default apps", "ms-settings:defaultapps", "control.exe|/name Microsoft.DefaultPrograms"),
-    ("Power and sleep", "ms-settings:powersleep", "powercfg.cpl"), ("Storage", "ms-settings:storagesense", "cleanmgr.exe"), ("Windows Update", "ms-settings:windowsupdate", "ms-settings:windowsupdate"),
-    ("Date and time", "ms-settings:dateandtime", "timedate.cpl"), ("Language and region", "ms-settings:regionlanguage", "intl.cpl"), ("Accounts, sign-in", "ms-settings:yourinfo", "netplwiz.exe"), ("Accessibility", "ms-settings:easeofaccess", "control.exe|/name Microsoft.EaseOfAccessCenter"),
-    ("About this PC, system", "ms-settings:about", "sysdm.cpl"), ("Device Manager", "devmgmt.msc", "devmgmt.msc"), ("Task Manager", "taskmgr.exe", "taskmgr.exe"), ("Control Panel", "control.exe", "control.exe"), ("Firewall", "firewall.cpl", "firewall.cpl"), ("Disk Management", "diskmgmt.msc", "diskmgmt.msc"),
+const SETTINGS: [(&str, &str, &str); 28] = [
+    ("Taskbar look, size and colours", "settings:look", "settings:look"), ("Taskbar parts, clock", "settings:parts", "settings:parts"), ("Privacy and security", "settings:privacy", "settings:privacy"),
+    ("Settings", "settings:", "settings:"), ("Display and resolution", "settings:display", "settings:display"), ("Sound", "settings:sound", "settings:sound"), ("Network and internet", "settings:network", "settings:network"),
+    ("Wi-Fi", "settings:network", "settings:network"), ("Bluetooth and devices", "settings:bluetooth", "settings:bluetooth"), ("Printers", "ms-settings:printers", "control.exe|printers"), ("Mouse", "settings:input", "settings:input"),
+    ("Keyboard", "settings:input", "settings:input"), ("Personalization, wallpaper", "settings:personal", "settings:personal"), ("Installed apps, uninstall", "settings:apps", "settings:apps"), ("Default apps", "ms-settings:defaultapps", "control.exe|/name Microsoft.DefaultPrograms"),
+    ("Power and sleep", "settings:power", "settings:power"), ("Storage", "settings:storage", "settings:storage"), ("Windows Update", "ms-settings:windowsupdate", "ms-settings:windowsupdate"),
+    ("Date and time", "settings:time", "settings:time"), ("Language and region", "settings:time", "settings:time"), ("Accounts, sign-in", "settings:about", "settings:about"), ("Accessibility", "settings:access", "settings:access"),
+    ("About this PC, system", "settings:about", "settings:about"), ("Device Manager", "devmgmt.msc", "devmgmt.msc"), ("Task Manager", "taskmgr.exe", "taskmgr.exe"), ("Control Panel", "control.exe", "control.exe"), ("Firewall", "firewall.cpl", "firewall.cpl"), ("Disk Management", "diskmgmt.msc", "diskmgmt.msc"),
 ];
 const PLACES: [(&str, u16); 4] = [("Documents", 0xE8A5), ("Downloads", 0xE896), ("Pictures", 0xE8B9), ("", 0xE713)];
 
@@ -268,7 +269,7 @@ impl View for St {
     fn tick(&mut self) -> bool { sheet::ease(&mut self.pos, self.to) }
     fn msg(&mut self, m: u32, _: usize, l: isize) { unsafe { match m { WM_INDEXED => if self.load() { self.build(); }, WM_FILES => { self.files = *Box::from_raw(l as *mut Vec<W>); self.busy = false; if !self.f.text.is_empty() { let i = self.sel; self.build(); self.sel = i.min(self.items.len().saturating_sub(1)); } } _ => {} } } }
 }
-unsafe fn setting(i: usize) { let (_, page, old) = SETTINGS[i]; let t = if shell::active() { old } else { page }; let h = sheet::window(); match t.split_once('|') { Some((e, a)) => { helper::run(h, "exec", &[u(e), u(a)]); } None => { helper::run(h, "open", &[u(t)]); } } }
+unsafe fn setting(i: usize) { let (_, page, old) = SETTINGS[i]; let t = if shell::active() { old } else { page }; let h = sheet::window(); if let Some(p) = t.strip_prefix("settings:") { shell::me(&format!("--settings {}", p)); return; } match t.split_once('|') { Some((e, a)) => { helper::run(h, "exec", &[u(e), u(a)]); } None => { helper::run(h, "open", &[u(t)]); } } }
 /// Sign out, restart or shut down, asking open programs to close first as Windows does.
 unsafe fn allow() {
     let mut t = null_mut(); OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut t); let mut p: TOKEN_PRIVILEGES = zeroed(); p.PrivilegeCount = 1; p.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;

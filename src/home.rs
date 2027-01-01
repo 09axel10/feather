@@ -68,7 +68,7 @@ impl View for Home {
     fn click(&mut self, id: u32, right: bool) { unsafe {
         let bar = FindWindowW(uz("FeatherBar").as_ptr(), null()); let secs = |s: usize| { PostMessageW(bar, bar::WM_ALARM, s, 0); };
         match id {
-            1 => { crate::helper::run(sheet::window(), "open", &[u(if shell::active() { "control.exe" } else { "ms-settings:" })]); sheet::close(); }
+            1 => { shell::me("--settings"); sheet::close(); }
             2..=4 => { let w = [media::BACK, media::TOGGLE, media::NEXT][id as usize - 2]; if id == 3 { let at = self.at(); if let Some(s) = &mut self.song { s.at = at; s.playing = !s.playing; } self.got = GetTickCount64(); } spawn(move || media::press(w)); self.ticks = if id == 3 { 0 } else { 100 }; }
             10 => secs(0), 11 => secs(300), 12 => secs(900), 13 => secs(1500), 20..=22 => { self.tab = id as usize - 20; self.pos = 0.0; self.to = 0.0; if self.tab > 0 { self.focus(true); } else { self.focus(false); } }
             25 => { self.items[self.tab].clear(); store(FILES[self.tab], &[]); } 26 => { let v: Vec<W> = self.items[1].iter().map(|f| f.1.clone()).collect(); ui::clip_put(sheet::window(), &v, false); sheet::close(); } 30 => self.focus(false), 31 => self.focus(true),
