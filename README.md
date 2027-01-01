@@ -42,6 +42,8 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
 ## File manager
 - Tabs, dual pane, sidebar with pins and drive usage, saved session, light/dark theme
 - Details, list and large-icon views; natural sort; folders refresh themselves
+- Large icons show what is in pictures, videos, music covers and PDFs, as far as Windows can. They are made by a process that ends again
+- Go to or run (Ctrl+P): type a few letters of a folder you have been in, or of any command. `hopo` finds `Holiday Photos`
 - Filter as you type; Enter searches subfolders on several threads; `*` `?` wildcards; `text:word` looks inside files
 - Copy, cut, paste and drag and drop that work with Explorer and other programs; undo/redo for moves and renames
 - Rename in place, or several files at once by pattern (`Trip ###`, `old => new`)
@@ -60,6 +62,8 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
 
 Files opened from an archive are read-only copies in `%TEMP%\Feather opened`. Those older than a day are removed the next time you open one.
 
+Ctrl+P remembers the last 200 folders you visited in `%APPDATA%\Feather\folders.ini`, on this PC only. Type `forget` in the box to clear the list.
+
 All shortcuts: `...` menu > Keyboard shortcuts.
 
 ## Window manager
@@ -69,7 +73,7 @@ Settings: `%APPDATA%\Feather\wm.ini`.
 
 ## Taskbar and Start menu
 The taskbar is a row of floating islands: processor, memory, status and clock, a pill, your apps, free disk space, desktop. Its colours come from your
-wallpaper. Right-click the pill for options: which islands and monitors, one icon per program or per window, start with Windows, stop Explorer, go back.
+wallpaper. Right-click the pill for options: which islands and monitors, one icon per program or per window, taskbar at the top, start with Windows, stop Explorer, go back.
 Left click on an app switches or minimizes, middle click closes, right click pins. A pinned app and its open windows share one icon.
 
 - **Pill**: click for the home panel with timer, to-do list, a shelf for files (drop them on the bar), notifications, calendar and your own events, and the playing song
@@ -84,6 +88,7 @@ The clipboard list is stored as ordinary, unencrypted files in `%APPDATA%\Feathe
 Copies that a program marks as private, as password managers do, are not stored.
 
 With `--bar`, Explorer keeps running and `^` swaps in its taskbar for the tray icons.
+With the taskbar at the top and Explorer still running, Windows keeps the strip of its own hidden taskbar at the bottom free.
 With `--shell`, Explorer is asked to exit and Feather shows the tray, notifications of tray programs, desktop, volume, Wi-Fi and
 calendar itself. A guard process starts Explorer again when Feather exits, crashes or hangs. Windows' shell setting is never
 changed, so a restart gives normal Windows (then Feather, if "Start with Windows" is on).
@@ -95,7 +100,7 @@ The same item puts Explorer back, as does `feather.exe --default-off` (`--defaul
 ## Not included
 Without Explorer (`--shell`): the Windows Settings app, app notifications, Task View and some Store apps may not work; classic control
 panels open instead. Joining a new Wi-Fi network needs Windows; saved ones work. Desktop icons are sorted, not placed by hand.
-Weather and other things that need the network. Creating RAR files, changing files inside an archive, encrypted 7z/rar, FTP, phone (MTP) browsing, thumbnails in the file list.
+Weather and other things that need the network. Creating RAR files, changing files inside an archive, encrypted 7z/rar, FTP, phone (MTP) browsing.
 A move that replaced or merged existing files is not undoable for those files.
 
 ## Memory
@@ -107,6 +112,8 @@ Measured after 0.2.0, on one Windows 11 PC, at rest. Your numbers will depend on
 | Desktop | 1.6 MB | 1.2 MB |
 | Guard | 0.9 MB | 0.5 MB |
 | File manager window | 6.6 MB | 3.8 MB |
+| The same, after scrolling through 300 pictures as large icons | 10.2 MB | 7.0 MB |
+| Go to or run, while open | 1.8 MB | 1.3 MB |
 | Start menu, while open | 3.5 MB | 3.0 MB |
 | Quick settings, while open | 4.1 MB | 3.5 MB |
 | Home panel, clipboard, task manager, while open | 1.8 to 2.3 MB | 1.3 to 1.7 MB |

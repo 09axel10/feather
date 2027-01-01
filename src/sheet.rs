@@ -19,8 +19,8 @@ pub trait View {
     fn tick(&mut self) -> bool { false }
     fn msg(&mut self, _m: u32, _w: usize, _l: isize) {}
 }
-struct Sheet { h: HWND, dpi: i32, mon: RECT, body: RECT, hits: Vec<(RECT, u32)>, hot: u32, down: u32, track: bool, keep: bool, dirty: bool }
-static mut S: Sheet = Sheet { h: null_mut(), dpi: 96, mon: RECT { left: 0, top: 0, right: 0, bottom: 0 }, body: RECT { left: 0, top: 0, right: 0, bottom: 0 }, hits: vec![], hot: 0, down: 0, track: false, keep: false, dirty: false };
+struct Sheet { h: HWND, dpi: i32, mon: RECT, body: RECT, hits: Vec<(RECT, u32)>, hot: u32, down: u32, track: bool, keep: bool, dirty: bool, below: bool }
+static mut S: Sheet = Sheet { h: null_mut(), dpi: 96, mon: RECT { left: 0, top: 0, right: 0, bottom: 0 }, body: RECT { left: 0, top: 0, right: 0, bottom: 0 }, hits: vec![], hot: 0, down: 0, track: false, keep: false, dirty: false, below: false };
 static mut V: Option<Box<dyn View>> = None;
 const EDGE: i32 = 26;
 fn px(v: i32) -> i32 { unsafe { v * S.dpi / 96 } }
@@ -102,8 +102,8 @@ unsafe fn frame() -> (Canvas, RECT) {
     (g.c, r)
 }
 unsafe fn draw() { let (c, _) = frame(); c.show(S.h, 255); }
-/// After the panel's own size has changed: grows or shrinks upwards from the same bottom edge.
-pub fn resize() { unsafe { if let Some(v) = (*(&raw mut V)).as_mut() { let (w, h) = v.size(); let c = (S.body.left + S.body.right) / 2; let b = S.body.bottom; S.body = rc(c - px(w) / 2, b - px(h), c - px(w) / 2 + px(w), b); } again(); } }
+/// After the panel's own size has changed: grows or shrinks away from the edge that is next to the bar.
+pub fn resize() { unsafe { if let Some(v) = (*(&raw mut V)).as_mut() { let (w, h) = v.size(); let c = (S.body.left + S.body.right) / 2; let t = if S.below { S.body.top } else { S.body.bottom - px(h) }; S.body = rc(c - px(w) / 2, t, c - px(w) / 2 + px(w), t + px(h)); } again(); } }
 fn part(x: i32, y: i32) -> u32 { unsafe { S.hits.iter().rev().find(|h| inside(&h.0, x, y)).map_or(0, |h| h.1) } }
 unsafe fn slide(v: &mut Box<dyn View>, x: i32, end: bool) { if let Some(r) = S.hits.iter().find(|h| h.1 == S.down).map(|h| h.0) { let k = r.bottom - r.top; v.drag(S.down, ((x - r.left - k / 2) * 1000 / (r.right - r.left - k).max(1)).clamp(0, 1000), end); S.dirty = true; } }
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -126,14 +126,14 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
     if S.dirty && !S.h.is_null() { draw(); } 0
 }
-/// Shows a panel above the part of the bar at `x`, `y` that is `w` wide, or closes it if it is open. `keep`: a window that stays, in the middle of the screen.
+/// Shows a panel above the part of the bar at `x`, `y` that is `w` wide (below it in the upper half of the screen), or closes it if it is open. `keep`: a window that stays, in the middle of the screen.
 pub unsafe fn run(class: &str, x: i32, y: i32, w: i32, keep: bool, view: impl FnOnce() -> Box<dyn View>) {
     let old = FindWindowW(uz(class).as_ptr(), null()); if !old.is_null() { if keep { SetForegroundWindow(old); } else { PostMessageW(old, WM_CLOSE, 0, 0); } return; } CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32); if theme::system_dark() { theme::dark_menus(); }
     let mut at = POINT { x: x + w / 2, y: y - 1 }; if keep { GetCursorPos(&mut at); } let mon = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST); let (mut dx, mut dy) = (96, 96); GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy); let mut mi: MONITORINFO = zeroed(); mi.cbSize = size_of::<MONITORINFO>() as u32; GetMonitorInfoW(mon, &mut mi);
     S.dpi = dx as i32; S.mon = mi.rcMonitor; S.keep = keep; let h = glass::window(class, proc, true); if h.is_null() { return; } if keep { SetWindowLongW(h, GWL_EXSTYLE, (WS_EX_LAYERED | WS_EX_APPWINDOW) as i32); }
-    S.h = h; V = Some(view()); let Some(v) = (*(&raw mut V)).as_mut() else { return }; let (bw, bh) = v.size(); let (bw, bh) = (px(bw), px(bh)); let m = mi.rcMonitor;
-    let (l, b) = if keep { ((m.left + m.right - bw) / 2, (m.top + m.bottom + bh) / 2) } else { ((x + w / 2 - bw / 2).clamp(m.left + px(12), (m.right - bw - px(12)).max(m.left + px(12))), (y - px(12)).max(m.top + bh + px(8)).min(m.bottom)) }; S.body = rc(l, b - bh, l + bw, b);
-    let (c, r) = frame(); let mid = (r.left + r.right) / 2; let q = if keep { glass::inset(&r, px(24)) } else { rc(mid - bw / 4, r.bottom - px(46), mid + bw / 4, r.bottom) }; glass::grow(h, &c, &q, &r, px(26), px(24)); drop(c); if keep { SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE); } SetForegroundWindow(h); SetFocus(h);
+    S.h = h; V = Some(view()); let Some(v) = (*(&raw mut V)).as_mut() else { return }; let (bw, bh) = v.size(); let (bw, bh) = (px(bw), px(bh)); let m = mi.rcMonitor; S.below = !keep && y - m.top < m.bottom - y;
+    let (l, b) = if keep { ((m.left + m.right - bw) / 2, (m.top + m.bottom + bh) / 2) } else { ((x + w / 2 - bw / 2).clamp(m.left + px(12), (m.right - bw - px(12)).max(m.left + px(12))), if S.below { (y + px(12) + bh).min(m.bottom - px(8)) } else { (y - px(12)).max(m.top + bh + px(8)).min(m.bottom) }) }; S.body = rc(l, b - bh, l + bw, b);
+    let (c, r) = frame(); let mid = (r.left + r.right) / 2; let q = if keep { glass::inset(&r, px(24)) } else if S.below { rc(mid - bw / 4, r.top, mid + bw / 4, r.top + px(46)) } else { rc(mid - bw / 4, r.bottom - px(46), mid + bw / 4, r.bottom) }; glass::grow(h, &c, &q, &r, px(26), px(24)); drop(c); if keep { SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE); } SetForegroundWindow(h); SetFocus(h);
     let mut m: MSG = zeroed(); while GetMessageW(&mut m, null_mut(), 0, 0) > 0 { TranslateMessage(&m); DispatchMessageW(&m); }
 }
 /// Eases `at` towards `to`; true while there is still way to go.

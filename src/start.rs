@@ -14,10 +14,11 @@ pub const APPS: &str = "shell:AppsFolder\\";
 fn cache() -> W { join(&join(&env("APPDATA"), &u("Feather")), &u("apps.bin")) }
 
 /// Icon of a shell item as a premultiplied 32-bit bitmap.
-pub unsafe fn bitmap(id: *const ITEMIDLIST, px: i32) -> HBITMAP {
+/// `how`: 4 for the icon only, 8 for a picture of the contents only.
+pub unsafe fn bitmap(id: *const ITEMIDLIST, px: i32, how: i32) -> HBITMAP {
     let mut f: P = null_mut(); if SHCreateItemFromIDList(id, &IID_IMAGE, &mut f) < 0 { return null_mut(); }
     let mut b: HBITMAP = null_mut();
-    vt::<unsafe extern "system" fn(P, SIZE, i32, *mut HBITMAP) -> i32>(f, 3)(f, SIZE { cx: px, cy: px }, 4, &mut b); release(f); b
+    vt::<unsafe extern "system" fn(P, SIZE, i32, *mut HBITMAP) -> i32>(f, 3)(f, SIZE { cx: px, cy: px }, how, &mut b); release(f); b
 }
 unsafe fn info(px: i32) -> BITMAPINFO { let mut i: BITMAPINFO = zeroed(); i.bmiHeader.biSize = 40; i.bmiHeader.biWidth = px; i.bmiHeader.biHeight = -px; i.bmiHeader.biPlanes = 1; i.bmiHeader.biBitCount = 32; i }
 
@@ -59,7 +60,7 @@ pub unsafe fn index() {
         let get = |flags: u32| { let mut r: STRRET = zeroed(); let mut b = [0u16; 512]; if vt::<unsafe extern "system" fn(P, *const ITEMIDLIST, u32, *mut STRRET) -> i32>(sf, 11)(sf, k, flags, &mut r) >= 0 { StrRetToBufW(&mut r, k, b.as_mut_ptr(), 512); } cut(&b).to_vec() };
         let (name, id) = (get(0), get(0x8001));
         if !name.is_empty() && !id.is_empty() {
-            let mut px = vec![0u8; ICON]; let abs = ILCombine(root, k); let b = bitmap(abs, PX); ILFree(abs);
+            let mut px = vec![0u8; ICON]; let abs = ILCombine(root, k); let b = bitmap(abs, PX, 4); ILFree(abs);
             if !b.is_null() { let mut i = info(PX); GetDIBits(dc, b, 0, PX as u32, px.as_mut_ptr() as _, &mut i, DIB_RGB_COLORS); DeleteObject(b as _); }
             all.push((name, id, px, vec![]));
         }

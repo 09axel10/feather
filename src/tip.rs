@@ -26,6 +26,8 @@ unsafe fn window(click: bool) -> HWND {
     let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | if click { 0 } else { WS_EX_TRANSPARENT }, c.as_ptr(), null(), WS_POPUP, 0, 0, 10, 10, null_mut(), null_mut(), null_mut(), null()); let v = 2i32; DwmSetWindowAttribute(h, 33, &v as *const _ as _, 4); h
 }
 unsafe fn fonts(dpi: i32) { if T.font.is_null() || T.dpi != dpi { DeleteObject(T.font as _); DeleteObject(T.bold as _); T.dpi = dpi; let mk = |w: i32| CreateFontW(-12 * dpi / 96, 0, 0, 0, w, 0, 0, 0, DEFAULT_CHARSET as _, 0, 0, CLEARTYPE_QUALITY as _, 0, uz("Segoe UI").as_ptr()); T.font = mk(400); T.bold = mk(600); } }
+/// Where something `h` high goes: above `over`, or below it if that is at the top of the screen.
+fn beside(over: &RECT, top: i32, h: i32, gap: i32) -> i32 { if over.top - h - gap < top { over.bottom + gap } else { over.top - h - gap } }
 // ---------------------------------------------------------------- the windows of one program
 /// `rows`: too many for pictures, so titles only. `out`: how long the mouse has been elsewhere, in timer ticks.
 struct List { h: HWND, over: RECT, items: Vec<(HWND, W, isize)>, rows: bool, hot: usize, x: bool, out: u32, glyph: HFONT, dpi: i32 }
@@ -55,7 +57,7 @@ unsafe extern "system" fn list_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
         WM_LBUTTONUP | WM_MBUTTONUP => { if let Some(i) = at() { let t = L.items[i].0; if m == WM_MBUTTONUP || inside(&cross(&cell(i)), x, y) { PostMessageW(t, WM_CLOSE, 0, 0); } else { hide_list(); bar::activate(t); } } 0 }
         // Closes once the mouse has left both the list and its taskbar button. The gap between them counts as inside.
         WM_TIMER => {
-            if let Some(p) = mouse() { let mut r: RECT = zeroed(); GetWindowRect(h, &mut r); let gap = rc(L.over.left, r.top, L.over.right, L.over.bottom); let list = rc(r.left, r.top, r.right, L.over.top);
+            if let Some(p) = mouse() { let mut r: RECT = zeroed(); GetWindowRect(h, &mut r); let gap = rc(L.over.left, r.top.min(L.over.top), L.over.right, r.bottom.max(L.over.bottom)); let list = if r.top > L.over.top { rc(r.left, L.over.bottom, r.right, r.bottom) } else { rc(r.left, r.top, r.right, L.over.top) };
                 if inside(&list, p.x, p.y) || inside(&gap, p.x, p.y) { L.out = 0; if !inside(&r, p.x, p.y) && L.hot != usize::MAX { L.hot = usize::MAX; InvalidateRect(h, null(), 0); } } else { L.out += 1; if L.out >= 3 { hide_list(); } } }
             0
         }
@@ -70,7 +72,7 @@ pub unsafe fn list(over: RECT, v: Vec<(HWND, W)>, dpi: i32) {
     if L.glyph.is_null() || L.dpi != dpi { DeleteObject(L.glyph as _); L.glyph = CreateFontW(-10 * dpi / 96, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET as _, 0, 0, CLEARTYPE_QUALITY as _, 0, uz(bar::glyphs()).as_ptr()); }
     let mut m: MONITORINFO = zeroed(); m.cbSize = size_of::<MONITORINFO>() as u32; GetMonitorInfoW(MonitorFromRect(&over, MONITOR_DEFAULTTONEAREST), &mut m); let s = m.rcMonitor;
     L.dpi = dpi; L.over = over; L.hot = usize::MAX; L.x = false; L.rows = p(8) + v.len() as i32 * p(204) > s.right - s.left - p(8); L.items = v.into_iter().map(|(h, t)| (h, t, 0)).collect();
-    if L.rows { L.items.truncate((((over.top - s.top - p(24)) / p(34)).max(1)) as usize); }
+    if L.rows { L.items.truncate(((((over.top - s.top).max(s.bottom - over.bottom) - p(24)) / p(34)).max(1)) as usize); }
     let r = cell(L.items.len() - 1); let (w, h) = (r.right + p(4), r.bottom + p(4));
     if !L.rows { for i in 0..L.items.len() {
         let c = cell(i); let t = &mut L.items[i]; if DwmRegisterThumbnail(L.h, t.0, &mut t.2) < 0 { t.2 = 0; continue; } let mut z: SIZE = zeroed(); DwmQueryThumbnailSourceSize(t.2, &mut z); if z.cx <= 0 || z.cy <= 0 { continue; }
@@ -78,7 +80,7 @@ pub unsafe fn list(over: RECT, v: Vec<(HWND, W)>, dpi: i32) {
         let mut d: DWM_THUMBNAIL_PROPERTIES = zeroed(); d.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE; d.rcDestination = rc(x, y, x + tw, y + th); d.fVisible = 1; DwmUpdateThumbnailProperties(t.2, &d);
     } }
     let x = ((over.left + over.right - w) / 2).clamp(s.left + p(4), (s.right - w - p(4)).max(s.left + p(4)));
-    SetWindowPos(L.h, HWND_TOPMOST, x, over.top - h - p(8), w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW); InvalidateRect(L.h, null(), 0); SetTimer(L.h, 1, 120, None);
+    SetWindowPos(L.h, HWND_TOPMOST, x, beside(&over, s.top, h, p(8)), w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW); InvalidateRect(L.h, null(), 0); SetTimer(L.h, 1, 120, None);
 }
 pub unsafe fn hide_list() { if L.h.is_null() { return; } KillTimer(L.h, 1); ShowWindow(L.h, SW_HIDE); for t in L.items.drain(..) { if t.2 != 0 { DwmUnregisterThumbnail(t.2); } } }
 /// Drops windows that are gone from an open list. `title` gives the current title of those that are still there.
@@ -98,11 +100,11 @@ pub unsafe fn show(a: RECT, label: &[u16], win: HWND, dpi: i32) {
         }
     }
     let mut m: MONITORINFO = zeroed(); m.cbSize = size_of::<MONITORINFO>() as u32; GetMonitorInfoW(MonitorFromRect(&a, MONITOR_DEFAULTTONEAREST), &mut m); let x = ((a.left + a.right - w) / 2).clamp(m.rcMonitor.left + p(4), (m.rcMonitor.right - w - p(4)).max(m.rcMonitor.left + p(4)));
-    SetWindowPos(T.h, HWND_TOPMOST, x, a.top - h - p(8), w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW); InvalidateRect(T.h, null(), 0);
+    SetWindowPos(T.h, HWND_TOPMOST, x, beside(&a, m.rcMonitor.top, h, p(8)), w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW); InvalidateRect(T.h, null(), 0);
 }
 pub unsafe fn hide() { if T.pic != 0 { DwmUnregisterThumbnail(T.pic); T.pic = 0; } if !T.h.is_null() { ShowWindow(T.h, SW_HIDE); } }
 /// A program's notification, above the pill.
 pub unsafe fn toast(t: Toast, over: &RECT, mon: RECT, dpi: i32) {
     fonts(dpi); if T.toast.is_null() { T.toast = window(true); } T.msg = Some(t); let p = |v: i32| v * dpi / 96; let (w, h) = (p(340), p(96));
-    let x = ((over.left + over.right - w) / 2).clamp(mon.left + p(10), (mon.right - w - p(10)).max(mon.left + p(10))); SetWindowPos(T.toast, HWND_TOPMOST, x, over.top - h - p(10), w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW); InvalidateRect(T.toast, null(), 0); SetTimer(T.toast, 1, 7000, None);
+    let x = ((over.left + over.right - w) / 2).clamp(mon.left + p(10), (mon.right - w - p(10)).max(mon.left + p(10))); SetWindowPos(T.toast, HWND_TOPMOST, x, beside(over, mon.top, h, p(10)), w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW); InvalidateRect(T.toast, null(), 0); SetTimer(T.toast, 1, 7000, None);
 }

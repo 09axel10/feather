@@ -25,7 +25,7 @@ unsafe fn load() {
     let s = st(); let old = core::mem::take(&mut s.items); let mut v: Vec<(bool, W)> = vec![(true, u(BIN))];
     for d in [mine(), shared()] { let mut k = vec![]; fs::each(&d, |n, a, _, _, _| { if a & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) == 0 { k.push((a & fs::DIR != 0, join(&d, n))); } true }); v.append(&mut k); }
     v[1..].sort_by(|a, b| b.0.cmp(&a.0).then_with(|| fs::natcmp(base(&a.1), base(&b.1))));
-    let mut old = old; let new: Vec<W> = v.iter().map(|i| &i.1).filter(|p| !old.iter().any(|o| o.path == **p)).cloned().collect(); let mut got = icons::fetch(&new, px(48), false).into_iter();
+    let mut old = old; let new: Vec<W> = v.iter().map(|i| &i.1).filter(|p| !old.iter().any(|o| o.path == **p)).cloned().collect(); let mut got = icons::fetch(&new, px(48), icons::ICON).into_iter();
     for (_, p) in v {
         if let Some(i) = old.iter().position(|o| o.path == p) { let o = old.swap_remove(i); s.items.push(o); continue; }
         let bmp = got.next().map_or(null_mut(), |g| g.bitmap());

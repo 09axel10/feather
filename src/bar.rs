@@ -18,7 +18,7 @@ struct Bar { h: HWND, mon: HMONITOR, dpi: i32, area: RECT, strip: i32, at: RECT,
 struct Note { glyph: u16, text: W, level: Option<i32> }
 /// Which islands are left out, and other choices, as they are called in bar.ini.
 const ISLANDS: [(&str, &str); 4] = [("cpu", "Processor"), ("mem", "Memory"), ("disk", "Free disk space"), ("desktop", "Show desktop button")];
-struct St { main: HWND, bars: Vec<Bar>, tasks: Vec<Task>, pins: Vec<Pin>, dark: bool, active: HWND, peek: bool, hook: u32, created: u32, shell: bool, tray: HWND, mins: Vec<HWND>, mons: Vec<W>, every: bool, titles: bool, show_pins: bool, group: bool, off: Vec<W>, tabs: bool, clip: bool, music: bool, quiet: bool, note: Option<Note>, song: W, alarm: u64, focus: bool, pill: f32, cpu: Vec<u8>, times: (u64, u64), mem: (u32, u64), disk: (u32, u64), online: bool, battery: Option<(u32, bool)>, small: Vec<(usize, Vec<u32>)> }
+struct St { main: HWND, bars: Vec<Bar>, tasks: Vec<Task>, pins: Vec<Pin>, dark: bool, active: HWND, peek: bool, hook: u32, created: u32, shell: bool, tray: HWND, mins: Vec<HWND>, mons: Vec<W>, every: bool, titles: bool, show_pins: bool, group: bool, off: Vec<W>, tabs: bool, clip: bool, music: bool, quiet: bool, top: bool, note: Option<Note>, song: W, alarm: u64, focus: bool, pill: f32, cpu: Vec<u8>, times: (u64, u64), mem: (u32, u64), disk: (u32, u64), online: bool, battery: Option<(u32, bool)>, small: Vec<(usize, Vec<u32>)> }
 static mut ST: *mut St = null_mut();
 fn st() -> &'static mut St { unsafe { &mut *ST } }
 pub fn rc(l: i32, t: i32, r: i32, b: i32) -> RECT { RECT { left: l, top: t, right: r, bottom: b } }
@@ -126,7 +126,7 @@ pub fn put(keys: &[&str], new: Vec<(&str, W)>) { let old = ini::load("bar.ini");
 fn store(p: Vec<W>, h: Vec<W>) { let mut kv: Vec<(&str, W)> = p.into_iter().map(|v| ("pin", v)).collect(); kv.extend(h.into_iter().map(|v| ("hide", v))); put(&["pin", "hide"], kv); }
 /// Which monitors get a bar (none listed = all), and whether each bar lists the windows of all monitors.
 /// Also whether windows show their titles, whether pinned apps are shown, and whether a program's windows share one button.
-fn options() { let s = st(); s.mons.clear(); s.every = false; s.titles = false; s.show_pins = true; s.group = true; s.off.clear(); s.tabs = true; s.clip = true; s.music = false; s.quiet = false; for (k, v) in ini::load("bar.ini") { if k == "monitor" { s.mons.push(v); } else if k == "every" { s.every = is(&v, "1"); } else if k == "titles" { s.titles = is(&v, "1"); } else if k == "pins" { s.show_pins = !is(&v, "0"); } else if k == "group" { s.group = !is(&v, "0"); } else if k == "off" { s.off.push(v); } else if k == "tabs" { s.tabs = !is(&v, "0"); } else if k == "clipboard" { s.clip = !is(&v, "0"); } else if k == "music" { s.music = is(&v, "1"); } else if k == "quiet" { s.quiet = is(&v, "1"); } } }
+fn options() { let s = st(); s.mons.clear(); s.every = false; s.titles = false; s.show_pins = true; s.group = true; s.off.clear(); s.tabs = true; s.clip = true; s.music = false; s.quiet = false; s.top = false; for (k, v) in ini::load("bar.ini") { if k == "monitor" { s.mons.push(v); } else if k == "every" { s.every = is(&v, "1"); } else if k == "titles" { s.titles = is(&v, "1"); } else if k == "pins" { s.show_pins = !is(&v, "0"); } else if k == "group" { s.group = !is(&v, "0"); } else if k == "off" { s.off.push(v); } else if k == "tabs" { s.tabs = !is(&v, "0"); } else if k == "clipboard" { s.clip = !is(&v, "0"); } else if k == "top" { s.top = is(&v, "1"); } else if k == "music" { s.music = is(&v, "1"); } else if k == "quiet" { s.quiet = is(&v, "1"); } } }
 unsafe fn set_flag(k: &str, on: bool) { put(&[k], vec![(k, u(if on { "1" } else { "0" }))]); options(); layout(); }
 unsafe fn set_options(mons: Vec<W>, every: bool) { let mut kv: Vec<(&str, W)> = mons.into_iter().map(|m| ("monitor", m)).collect(); kv.push(("every", u(if every { "1" } else { "0" }))); put(&["monitor", "every"], kv); options(); SetTimer(st().main, T_SCREENS, 10, None); }
 unsafe fn monitor(m: HMONITOR) -> MONITORINFOEXW { let mut i: MONITORINFOEXW = zeroed(); i.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32; GetMonitorInfoW(m, &mut i as *mut _ as _); i }
@@ -138,7 +138,7 @@ unsafe fn load_pins() {
     let (own, hide) = saved(); st().pins.clear();
     let dir = join(&env("APPDATA"), &u("Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar")); let mut v = vec![];
     crate::fs::each(&dir, |n, a, _, _, _| { if a & crate::fs::DIR == 0 && is(ext(n), "lnk") { v.push(join(&dir, n)); } true }); v.sort(); v.retain(|p| !hide.iter().any(|h| eqi(h, p)));
-    let links = v.len(); v.extend(own.iter().map(|id| cat(&[&u(crate::start::APPS), id]))); let got = crate::icons::fetch(&v, icon_size(), true); let mut own = own.into_iter();
+    let links = v.len(); v.extend(own.iter().map(|id| cat(&[&u(crate::start::APPS), id]))); let got = crate::icons::fetch(&v, icon_size(), crate::icons::APP); let mut own = own.into_iter();
     for (k, (p, g)) in v.into_iter().zip(got).enumerate() { let icon = Got { px: g.px, w: g.w, h: g.h, name: vec![], id: vec![], exe: vec![] }; if k >= links { let files = own.next().is_some_and(|id| is(&id, EXPLORER)); if !icon.px.is_empty() { st().pins.push(Pin { path: p, icon, name: g.name, files, id: g.id, exe: g.exe }); } continue; } let n = base(&p); let name = n[..n.len() - 4].to_vec(); let files = { let b = crate::fs::read(&p, 1 << 16).unwrap_or_default(); let has = |t: &str| { let q: Vec<u8> = t.encode_utf16().flat_map(|c| c.to_le_bytes()).collect(); b.windows(q.len()).any(|w| w.eq_ignore_ascii_case(&q)) }; has(EXPLORER) || has("\\explorer.exe") }; st().pins.push(Pin { path: p, icon, name, files, id: g.id, exe: g.exe }); }
 }
 /// The processor's share of work since the last look, memory in use, and free space on the system drive.
@@ -197,8 +197,8 @@ unsafe fn arrange(parts: Option<&[Act]>) {
         let was = (b.at, core::mem::take(&mut b.isles)); let q = b.area; let gap = p(10); let rest: i32 = isles.iter().map(|i| i.1.iter().map(|x| x.0).sum::<i32>() + gap).sum::<i32>() + p(44 + 14 + 9 + 24) + alone; let room = q.right - q.left - rest; let each = |open: bool| if open && s.titles { p(168) } else { p(42) };
         let want: i32 = apps.iter().map(|a| each(a.1)).sum(); let max = if want > room && s.titles { ((room / (apps.len() as i32).max(1)).max(p(42)), true) } else { (p(168), false) }; let mut v = vec![(p(44), Act::Start)]; let mut left = room;
         for (k, &(a, open)) in apps.iter().enumerate() { let w = each(open).min(max.0); if w > left { break; } left -= w; if k == split && k > 0 { v.push((p(9), Act::None)); } v.push((w, a)); } v.push((p(6), Act::None)); isles[row].1 = v;
-        let all: i32 = isles.iter().map(|i| i.1.iter().map(|x| x.0).sum::<i32>() + gap).sum::<i32>() - gap; let m = p(26); let (x0, cy) = ((q.left + q.right - all) / 2, q.bottom - b.strip / 2); let top = cy - p(23) - m;
-        b.at = rc(x0 - m, top, if alone > 0 { q.right } else { x0 + all + m }, q.bottom); let mut x = m; b.isles.clear(); b.hits.clear(); let mid = cy - top;
+        let all: i32 = isles.iter().map(|i| i.1.iter().map(|x| x.0).sum::<i32>() + gap).sum::<i32>() - gap; let m = p(26); let (x0, cy) = ((q.left + q.right - all) / 2, if s.top { q.top + b.strip / 2 } else { q.bottom - b.strip / 2 }); let top = if s.top { q.top } else { cy - p(23) - m };
+        b.at = rc(x0 - m, top, if alone > 0 { q.right } else { x0 + all + m }, if s.top { cy + p(23) + m } else { q.bottom }); let mut x = m; b.isles.clear(); b.hits.clear(); let mid = cy - top;
         for (h, parts) in isles { let (y, l) = (mid - p(h) / 2, x); for (w, a) in parts { if a != Act::None { b.hits.push((rc(x, y, x + w, y + p(h)), a)); } x += w; } b.isles.push(rc(l, y, x, y + p(h))); x += gap; }
         // Alone in the corner of the screen, as far from the edge as from the bottom.
         if alone > 0 { let e = b.at.right - b.at.left - p(8); let r = rc(e - alone, mid - p(19), e, mid + p(19)); b.hits.push((r, Act::Desktop)); b.isles.push(r); }
@@ -279,11 +279,13 @@ unsafe fn under() -> Option<&'static Bar> { let mut p = zeroed(); GetCursorPos(&
 /// A part of the bar in screen coordinates.
 unsafe fn place(b: &Bar, r: &RECT) -> RECT { rc(b.at.left + r.left, b.at.top + r.top, b.at.left + r.right, b.at.top + r.bottom) }
 unsafe fn part(b: &Bar, a: Act) -> RECT { b.hits.iter().find(|h| h.1 == a).map_or(b.at, |h| place(b, &h.0)) }
-unsafe fn frame(b: &Bar) -> RECT { rc(b.area.left, b.area.bottom - b.strip, b.area.right, b.area.bottom) }
+/// The edge that faces the rest of the screen, where panels open.
+fn edge(r: &RECT) -> i32 { if st().top { r.bottom } else { r.top } }
+unsafe fn frame(b: &Bar) -> RECT { if st().top { return rc(b.area.left, b.area.top, b.area.right, b.area.top + b.strip); } rc(b.area.left, b.area.bottom - b.strip, b.area.right, b.area.bottom) }
 unsafe fn close_popups() -> bool { let mut any = false; for c in ["FeatherStart", "FeatherPanel", "FeatherClips"] { let w = FindWindowW(uz(c).as_ptr(), null()); if !w.is_null() { PostMessageW(w, WM_CLOSE, 0, 0); any = true; } } any }
-unsafe fn start_menu() { if close_popups() { return; } if let Some(b) = under() { let r = part(b, Act::Start); shell::me(&format!("--start {} {} {}", r.left, r.top, r.right - r.left)); } }
-unsafe fn show_panel(what: &str) { if close_popups() { return; } if let Some(b) = under() { let r = part(b, if what == "quick" { Act::Quick } else { Act::Pill }); shell::me(&format!("--panel {} {} {} {}", what, r.left, r.top, r.right - r.left)); } }
-unsafe fn show_clips() { if close_popups() { return; } if let Some(b) = under() { let r = part(b, Act::Pill); shell::me(&format!("--clips {} {} {}", r.left, r.top, r.right - r.left)); } }
+unsafe fn start_menu() { if close_popups() { return; } if let Some(b) = under() { let r = part(b, Act::Start); shell::me(&format!("--start {} {} {}", r.left, edge(&r), r.right - r.left)); } }
+unsafe fn show_panel(what: &str) { if close_popups() { return; } if let Some(b) = under() { let r = part(b, if what == "quick" { Act::Quick } else { Act::Pill }); shell::me(&format!("--panel {} {} {} {}", what, r.left, edge(&r), r.right - r.left)); } }
+unsafe fn show_clips() { if close_popups() { return; } if let Some(b) = under() { let r = part(b, Act::Pill); shell::me(&format!("--clips {} {} {}", r.left, edge(&r), r.right - r.left)); } }
 /// Minimizes everything, or brings back what the last press minimized.
 unsafe fn show_desktop() {
     let s = st(); let open: Vec<HWND> = s.tasks.iter().map(|t| t.h).filter(|&h| IsIconic(h) == 0).collect();
@@ -380,12 +382,12 @@ unsafe fn menu(a: Act) {
             for (k, &h) in mons.iter().enumerate() { let i = monitor(h); let q = i.monitorInfo.rcMonitor; let id = 100 + k as u32; add(sub, id, &format!("Monitor {}: {} x {}{}", k + 1, q.right - q.left, q.bottom - q.top, if i.monitorInfo.dwFlags & 1 != 0 { " (main)" } else { "" })); if s.bars.iter().any(|b| b.mon == h) { CheckMenuItem(sub, id, MF_CHECKED); } }
             add(sub, 0, ""); add(sub, 99, "Every taskbar lists all windows"); if s.every { CheckMenuItem(sub, 99, MF_CHECKED); } AppendMenuW(m, MF_POPUP, sub as usize, uz("Show taskbar on").as_ptr());
             add(m, 13, "Icons only (hide window titles)"); if !s.titles { CheckMenuItem(m, 13, MF_CHECKED); } add(m, 14, "Show pinned apps"); if s.show_pins { CheckMenuItem(m, 14, MF_CHECKED); }
-            add(m, 15, "One icon per program"); if s.group { CheckMenuItem(m, 15, MF_CHECKED); }
+            add(m, 17, "Taskbar at the top"); if s.top { CheckMenuItem(m, 17, MF_CHECKED); } add(m, 15, "One icon per program"); if s.group { CheckMenuItem(m, 15, MF_CHECKED); }
             let sub = CreatePopupMenu(); for (k, (key, name)) in ISLANDS.iter().enumerate() { add(sub, 60 + k as u32, name); if on(key) { CheckMenuItem(sub, 60 + k as u32, MF_CHECKED); } } add(sub, 0, ""); for (id, name, v) in [(70, "Music in the pill", s.music), (71, "Alt+Tab with live windows", s.tabs), (72, "Clipboard list (Win+V)", s.clip)] { add(sub, id, name); if v { CheckMenuItem(sub, id, MF_CHECKED); } } AppendMenuW(m, MF_POPUP, sub as usize, uz("Islands and functions").as_ptr());
             add(m, 7, "Start with Windows"); if shellreg::bar_autostart() { CheckMenuItem(m, 7, MF_CHECKED); } add(m, 0, ""); if s.shell { add(m, 8, "Go back to Windows (start Explorer)"); } else { add(m, 9, "Replace Windows completely (stop Explorer)"); add(m, 8, "Go back to the Windows taskbar"); } }
     }
     if let (Act::Task(_), Some(i)) = (a, pin) { add(m, 0, ""); add(m, 16, &format!("Open {} again", String::from_utf16_lossy(&s.pins[i].name))); add(m, 11, "Run as administrator"); add(m, 12, "Unpin from taskbar"); }
-    SetForegroundWindow(s.main); let id = TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_BOTTOMALIGN, p.x, p.y, s.main, null()); DestroyMenu(m); let pin = pin.filter(|&i| i < s.pins.len());
+    SetForegroundWindow(s.main); let id = TrackPopupMenuEx(m, TPM_RETURNCMD | if s.top { TPM_TOPALIGN } else { TPM_BOTTOMALIGN }, p.x, p.y, s.main, null()); DestroyMenu(m); let pin = pin.filter(|&i| i < s.pins.len());
     match (id, a) {
         (16, _) => if let Some(i) = pin { launch(i); },
         (1, Act::Task(h)) => for h in group(h) { ShowWindowAsync(h, SW_MINIMIZE); },
@@ -399,6 +401,7 @@ unsafe fn menu(a: Act) {
         (7, _) => shellreg::set_bar_autostart(!shellreg::bar_autostart(), s.shell),
         (13, _) => set_flag("titles", !s.titles),
         (15, _) => set_flag("group", !s.group),
+        (17, _) => { set_flag("top", !s.top); SetTimer(s.main, T_SCREENS, 10, None); }
         (14, _) => set_flag("pins", !s.show_pins),
         (97, _) => set_options(vec![], s.every),
         (98, _) => set_options(vec![cut(&monitor(here).szDevice).to_vec()], s.every),
@@ -420,10 +423,10 @@ unsafe fn unscreens() { for b in core::mem::take(&mut st().bars) { if b.reserved
 unsafe fn screen(m: HMONITOR) {
     let mut i: MONITORINFO = zeroed(); i.cbSize = size_of::<MONITORINFO>() as u32; GetMonitorInfoW(m, &mut i); let (mut dx, mut dy) = (96, 96); GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy); let dpi = dx as i32; let q = i.rcMonitor;
     // The hidden Windows taskbar normally keeps its strip of screen reserved; only what the islands need beyond that is added.
-    let gap = q.bottom - i.rcWork.bottom; let alone = st().shell; let gap = if alone || gap < 20 * dpi / 96 { 0 } else { gap }; let hgt = gap.max(62 * dpi / 96); let own = alone || gap < hgt;
+    let gap = q.bottom - i.rcWork.bottom; let alone = st().shell; let top = st().top; let gap = if alone || top || gap < 20 * dpi / 96 { 0 } else { gap }; let hgt = gap.max(62 * dpi / 96); let own = alone || gap < hgt;
     let h = { let h = glass::window("FeatherBarView", view, false); windows_sys::Win32::UI::Shell::DragAcceptFiles(h, 1); h }; if h.is_null() { return; }
-    if alone { shell::work_area(&rc(q.left, q.top, q.right, q.bottom - hgt)); }
-    else if own { let mut d = appbar(h); if SHAppBarMessage(ABM_NEW, &mut d) != 0 { d.uEdge = ABE_BOTTOM; d.rc = rc(q.left, q.bottom - hgt, q.right, q.bottom - gap); SHAppBarMessage(ABM_SETPOS, &mut d); } }
+    if alone { shell::work_area(&if top { rc(q.left, q.top + hgt, q.right, q.bottom) } else { rc(q.left, q.top, q.right, q.bottom - hgt) }); }
+    else if own { let mut d = appbar(h); if SHAppBarMessage(ABM_NEW, &mut d) != 0 { d.uEdge = if top { ABE_TOP } else { ABE_BOTTOM }; d.rc = if top { rc(q.left, q.top, q.right, q.top + hgt) } else { rc(q.left, q.bottom - hgt, q.right, q.bottom - gap) }; SHAppBarMessage(ABM_SETPOS, &mut d); } }
     st().bars.push(Bar { h, mon: m, dpi, area: q, strip: hgt, at: q, isles: vec![], hits: vec![], groups: vec![], hover: Act::None, down: Act::None, track: false, reserved: own && !alone, hidden: false, lift: vec![] });
 }
 /// One bar per monitor, the main one first.
@@ -498,7 +501,7 @@ pub unsafe fn run(alone: bool) {
     { let (n, p) = ("FeatherBar", proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT); let c = uz(n); let mut wc: WNDCLASSW = zeroed(); wc.style = CS_DBLCLKS; wc.lpfnWndProc = Some(p); wc.hInstance = GetModuleHandleW(null()); wc.lpszClassName = c.as_ptr(); wc.hCursor = cur; RegisterClassW(&wc); }
     no_typing(); shell::me(&format!("--guard {}", GetCurrentProcessId())); let alone = alone && (shell::take_over() || FindWindowW(uz("Shell_TrayWnd").as_ptr(), null()).is_null());
     let dark = theme::system_dark(); if dark { theme::dark_menus(); }
-    ST = Box::into_raw(Box::new(St { main: null_mut(), bars: vec![], tasks: vec![], pins: vec![], dark, active: null_mut(), peek: false, hook: RegisterWindowMessageW(uz("SHELLHOOK").as_ptr()), created: RegisterWindowMessageW(uz("TaskbarCreated").as_ptr()), shell: alone, tray: null_mut(), mins: vec![], mons: vec![], every: false, titles: false, show_pins: true, group: true, off: vec![], tabs: true, clip: true, music: false, quiet: false, note: None, song: vec![], alarm: 0, focus: false, pill: 0.0, cpu: vec![], times: (0, 0), mem: (0, 0), disk: (0, 0), online: true, battery: None, small: vec![] })); options();
+    ST = Box::into_raw(Box::new(St { main: null_mut(), bars: vec![], tasks: vec![], pins: vec![], dark, active: null_mut(), peek: false, hook: RegisterWindowMessageW(uz("SHELLHOOK").as_ptr()), created: RegisterWindowMessageW(uz("TaskbarCreated").as_ptr()), shell: alone, tray: null_mut(), mins: vec![], mons: vec![], every: false, titles: false, show_pins: true, group: true, off: vec![], tabs: true, clip: true, music: false, quiet: false, top: false, note: None, song: vec![], alarm: 0, focus: false, pill: 0.0, cpu: vec![], times: (0, 0), mem: (0, 0), disk: (0, 0), online: true, battery: None, small: vec![] })); options();
     let h = CreateWindowExW(WS_EX_TOOLWINDOW, cls.as_ptr(), cls.as_ptr(), WS_POPUP, 0, 0, 0, 0, null_mut(), null_mut(), null_mut(), null()); if h.is_null() { return; }
     st().main = h; measure(); load_pins(); screens();
     // Never hide the real taskbar unless ours is there to take its place.

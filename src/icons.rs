@@ -4,7 +4,7 @@ use crate::{bar, helper, rt::*, start};
 use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, Security::SECURITY_ATTRIBUTES, System::{Com::CoInitializeEx, Memory::*, Threading::*}, UI::{Shell::*, WindowsAndMessaging::*}};
 
 /// Shared memory: `Head`, the paths (each ended by 0), then for every path a `Slot` followed by its pixels.
-#[repr(C)] struct Head { count: u32, px: u32, app: u32, from: u32, slots: usize, step: usize }
+#[repr(C)] struct Head { count: u32, px: u32, kind: u32, from: u32, slots: usize, step: usize }
 #[repr(C)] struct Slot { done: u32, w: i32, h: i32, name: [u16; 260], id: [u16; 260], exe: [u16; 260] }
 const EMPTY: Slot = Slot { done: 0, w: 0, h: 0, name: [0; 260], id: [0; 260], exe: [0; 260] };
 /// `px`: 32-bit pixels with alpha, from the top row down; empty if there is no icon.
@@ -14,9 +14,9 @@ fn put(b: &mut [u16; 260], t: &[u16]) { let n = t.len().min(259); b[..n].copy_fr
 unsafe fn info(w: i32, h: i32) -> BITMAPINFO { let mut i: BITMAPINFO = zeroed(); i.bmiHeader.biSize = 40; i.bmiHeader.biWidth = w; i.bmiHeader.biHeight = -h; i.bmiHeader.biPlanes = 1; i.bmiHeader.biBitCount = 32; i }
 unsafe fn pixels(b: HBITMAP, w: i32, h: i32, to: *mut u32) { let dc = GetDC(null_mut()); GetDIBits(dc, b, 0, h as u32, to as _, &mut info(w, h), DIB_RGB_COLORS); ReleaseDC(null_mut(), dc); }
 
-unsafe fn fill(p: &[u16], s: &mut Slot, to: *mut u32, max: i32, app: bool) {
+unsafe fn fill(p: &[u16], s: &mut Slot, to: *mut u32, max: i32, kind: u32) {
     let size = |b: HBITMAP| { let mut m: BITMAP = zeroed(); GetObjectW(b as _, size_of::<BITMAP>() as i32, &mut m as *mut _ as _); if m.bmWidth <= max && m.bmHeight <= max { (m.bmWidth, m.bmHeight) } else { (0, 0) } };
-    if app {
+    if kind == APP {
         let (icon, name, id, exe) = bar::describe(p); put(&mut s.name, &name); put(&mut s.id, &id); put(&mut s.exe, &exe); let mut f: ICONINFO = zeroed(); if icon.is_null() || GetIconInfo(icon, &mut f) == 0 { return; }
         if !f.hbmColor.is_null() {
             let (w, h) = size(f.hbmColor); let n = (w * h) as usize; (s.w, s.h) = (w, h); pixels(f.hbmColor, w, h, to); let v = core::slice::from_raw_parts_mut(to, n);
@@ -26,22 +26,24 @@ unsafe fn fill(p: &[u16], s: &mut Slot, to: *mut u32, max: i32, app: bool) {
         }
         crate::glass::pre(core::slice::from_raw_parts_mut(to, (s.w * s.h) as usize)); DeleteObject(f.hbmMask as _); DestroyIcon(icon);
     } else {
-        let id = helper::pidl(p); if id.is_null() { return; } let b = start::bitmap(id, max); ILFree(id); if b.is_null() { return; }
-        let (w, h) = size(b); (s.w, s.h) = (w, h); pixels(b, w, h, to); crate::glass::pre(core::slice::from_raw_parts_mut(to, (w * h) as usize)); DeleteObject(b as _);
+        let id = helper::pidl(p); if id.is_null() { return; } let b = start::bitmap(id, max, if kind == PICTURE { 8 } else { 4 }); ILFree(id); if b.is_null() { return; }
+        let (w, h) = size(b); (s.w, s.h) = (w, h); pixels(b, w, h, to); let v = core::slice::from_raw_parts_mut(to, (w * h) as usize); if kind == PICTURE && v.iter().all(|c| c >> 24 == 0) { for c in v.iter_mut() { *c |= 0xff00_0000; } } crate::glass::pre(v); DeleteObject(b as _);
     }
 }
 /// `--icons <handle>`: the short-lived side.
 pub unsafe fn serve(handle: usize) {
     let v = MapViewOfFile(handle as _, FILE_MAP_WRITE, 0, 0, 0).Value as *mut u8; if v.is_null() { return; } CoInitializeEx(null(), 2); let h = &*(v as *const Head); let mut t = v.add(size_of::<Head>()) as *const u16;
-    for i in 0..h.count { let p = from_ptr(t); t = t.add(p.len() + 1); if i < h.from { continue; } let s = v.add(h.slots + i as usize * h.step); fill(&p, &mut *(s as *mut Slot), s.add(size_of::<Slot>()) as _, h.px as i32, h.app != 0); (*(s as *mut Slot)).done = 1; }
+    for i in 0..h.count { let p = from_ptr(t); t = t.add(p.len() + 1); if i < h.from { continue; } let s = v.add(h.slots + i as usize * h.step); fill(&p, &mut *(s as *mut Slot), s.add(size_of::<Slot>()) as _, h.px as i32, h.kind); (*(s as *mut Slot)).done = 1; }
 }
-/// Icons for `paths` in the same order. `app`: taskbar entries, with names and ids; otherwise only pictures `px` wide.
-pub unsafe fn fetch(paths: &[W], px: i32, app: bool) -> Vec<Got> {
+/// Kinds: icons, icons of taskbar entries with names and ids, and small pictures of what is in a file.
+pub const ICON: u32 = 0; pub const APP: u32 = 1; pub const PICTURE: u32 = 2;
+/// Pictures of `paths` in the same order, at most `px` wide.
+pub unsafe fn fetch(paths: &[W], px: i32, kind: u32) -> Vec<Got> {
     if paths.is_empty() { return vec![]; }
     let texts: usize = paths.iter().map(|p| p.len() + 1).sum(); let slots = (size_of::<Head>() + texts * 2 + 15) & !15; let step = (size_of::<Slot>() + (px * px) as usize * 4 + 15) & !15; let size = slots + step * paths.len();
     let sa = SECURITY_ATTRIBUTES { nLength: 24, lpSecurityDescriptor: null_mut(), bInheritHandle: 1 }; let m = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, size as u32, null()); if m.is_null() { return vec![]; }
     let view = MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, 0); let v = view.Value as *mut u8; if v.is_null() { CloseHandle(m); return vec![]; }
-    let head = v as *mut Head; *head = Head { count: paths.len() as u32, px: px as u32, app: app as u32, from: 0, slots, step };
+    let head = v as *mut Head; *head = Head { count: paths.len() as u32, px: px as u32, kind, from: 0, slots, step };
     let mut t = v.add(size_of::<Head>()) as *mut u16; for p in paths { memcpy(t as _, p.as_ptr() as _, p.len() * 2); t = t.add(p.len()); *t = 0; t = t.add(1); }
     let slot = |i: usize| v.add(slots + i * step) as *mut Slot;
     loop {

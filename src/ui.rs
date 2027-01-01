@@ -10,6 +10,8 @@ const T_RELOAD: usize = 1; // + pane
 const T_SEL: usize = 3;
 const T_FILTER: usize = 4;
 const T_PREV: usize = 5;
+const T_PICS: usize = 6;
+const WM_PICS: u32 = WM_APP + 6;
 
 #[derive(Clone, Default)]
 struct Tab { path: W, back: Vec<W>, fwd: Vec<W>, col: u8, desc: bool }
@@ -27,7 +29,11 @@ struct App {
     font: HFONT, bold: HFONT, glyph: HFONT, dpi: i32, side: Vec<Side>, pins: Vec<W>, scroll: i32, hits: Vec<Hit>, hover: Act, status: W, note: W,
     undo: Vec<Undo>, redo: Vec<Undo>, closed: Vec<W>, exts: BTreeMap<W, (i32, u16)>, types: Vec<W>, drag: Vec<W>, dropto: Option<W>, hilite: (usize, i32),
     bmp: HBITMAP, pgen: u32, pfile: W, fieldbr: HBRUSH, bgbr: HBRUSH, track: bool, ole: bool, single: bool, photos: bool, tags: BTreeMap<W, u8>,
+    big: HIMAGELIST, blank: HIMAGELIST, pics: BTreeMap<W, Pic>, want: Vec<(W, W, u64)>, turn: u32, fetching: bool, visited: Vec<W>,
 }
+/// A small picture of a file's contents. `seen`: in which round of painting it was last used.
+struct Pic { b: HBITMAP, w: i32, h: i32, time: u64, seen: u32 }
+impl Drop for Pic { fn drop(&mut self) { if !self.b.is_null() { unsafe { DeleteObject(self.b as _); } } } }
 static mut APP: *mut App = null_mut();
 fn app() -> &'static mut App { unsafe { &mut *APP } }
 fn px(n: i32) -> i32 { n * app().dpi / 96 }
@@ -70,6 +76,7 @@ unsafe fn show(p: usize) {
     pane.busy = true; reload(p, false); arrows(p); if p == a.act { fields(); } layout();
 }
 unsafe fn navigate(p: usize, to: W) {
+    if !to.is_empty() && arc::inside(&to).is_none() { let v = &mut app().visited; if v.last() != Some(&to) { v.push(to.clone()); if v.len() > 100 { v.remove(0); } } }
     let t = app().panes[p].tab(); if t.path != to { let old = core::mem::replace(&mut t.path, to); t.back.push(old); if t.back.len() > 50 { t.back.remove(0); } t.fwd.clear(); }
     app().panes[p].keep = None; show(p);
 }
@@ -361,6 +368,7 @@ unsafe fn command(id: u32) {
         cmd::COMPARE => compare(),
         cmd::SPACE => { let s = picked(p); let t = s.into_iter().next().filter(|f| is_dir(f)).unwrap_or_else(|| a.panes[p].path().clone()); let mut l = cat(&[&[34], &exe(), &u("\" --space \""), &t, &u(if t.last() == Some(&92) { "\\\"" } else { "\"" }), &[0]]); launch(&mut l); }
         cmd::SAME => { let s = picked(p); let t = s.into_iter().next().filter(|f| is_dir(f)).unwrap_or_else(|| a.panes[p].path().clone()); let mut l = cat(&[&[34], &exe(), &u("\" --same \""), &t, &u(if t.last() == Some(&92) { "\\\"" } else { "\"" }), &[0]]); launch(&mut l); }
+        cmd::GOTO => { crate::goto::remember(core::mem::take(&mut a.visited)); let mut r: RECT = zeroed(); GetWindowRect(h, &mut r); let mut l = cat(&[&[34], &exe(), &u(&format!("\" --go {} {} {} {}", h as usize, r.left, r.top + px(62), r.right - r.left)), &[0]]); launch(&mut l); }
         cmd::SEEK => { let mut l = cat(&[&[34], &exe(), &u("\" --seek\0")]); launch(&mut l); }
         cmd::INSIDE => if let Some(f) = picked(p).into_iter().next().filter(|f| helper::is_archive(f)) { navigate(p, f); },
         cmd::PHOTOS => { a.photos = !a.photos; note(&u(if a.photos { "Pictures open in Feather" } else { "Pictures open in the program Windows has set for them" })); }
@@ -379,15 +387,11 @@ unsafe fn compare() {
     for p in 0..2 { let q = &a.panes[p]; state(q.list, -1, 0, 2); for (r, &i) in q.l.view.iter().enumerate() { let e = &q.l.ents[i as usize]; let pick = match sides[1 - p].get(&low(q.l.name(e))) { None => true, Some(o) => if o.2 || e.attr & DIR != 0 { o.2 != (e.attr & DIR != 0) } else { e.time > o.1 + 20_000_000 || e.size != o.0 && e.time + 20_000_000 >= o.1 } }; if pick { state(q.list, r as i32, 2, 2); n[p] += 1; } } }
     note(&u(&if n == [0, 0] { String::from("Both folders hold the same files") } else { format!("Only here or newer: {} left, {} right. F7 copies the selected ones to the other side.", n[0], n[1]) }));
 }
-const KEYS: &str = "Enter\topen\t\tCtrl+Enter\topen in new tab\nBackspace / Alt+Up\tup\tAlt+Left, Right\tback, forward\nCtrl+T, W\tnew, close tab\tCtrl+Shift+T\treopen tab\nCtrl+Tab\tnext tab\t\tCtrl+N\tnew window\nCtrl+L\taddress bar\tCtrl+F\tfilter / search\nCtrl+D\tdual pane\tTab\tother pane\nF7, F8\tcopy, move to other pane\nSpace\tpreview\t\tCtrl+H\thidden files\nF2\trename (several files: pattern)\nF6\tfolder sizes\tCtrl+Shift+D\tcompare panes\nCtrl+Shift+F\tfind on all drives\nCtrl+1, 2, 3\tviews\nDel, Shift+Del\tdelete, forever\tCtrl+Z, Y\tundo, redo\nCtrl+Shift+N\tnew folder\tCtrl+Shift+C\tcopy path\nAlt+Enter\tproperties\n\nFilter box: type to filter this folder, press Enter to search subfolders.\n* and ? work. text:word looks inside files.";
+const KEYS: &str = "Enter\topen\t\tCtrl+Enter\topen in new tab\nBackspace / Alt+Up\tup\tAlt+Left, Right\tback, forward\nCtrl+T, W\tnew, close tab\tCtrl+Shift+T\treopen tab\nCtrl+Tab\tnext tab\t\tCtrl+N\tnew window\nCtrl+L\taddress bar\tCtrl+F\tfilter / search\nCtrl+D\tdual pane\tTab\tother pane\nF7, F8\tcopy, move to other pane\nSpace\tpreview\t\tCtrl+H\thidden files\nF2\trename (several files: pattern)\nF6\tfolder sizes\tCtrl+Shift+D\tcompare panes\nCtrl+Shift+F\tfind on all drives\nCtrl+P\tgo to a folder or run a command\nCtrl+1, 2, 3\tviews\nDel, Shift+Del\tdelete, forever\tCtrl+Z, Y\tundo, redo\nCtrl+Shift+N\tnew folder\tCtrl+Shift+C\tcopy path\nAlt+Enter\tproperties\n\nFilter box: type to filter this folder, press Enter to search subfolders.\n* and ? work. text:word looks inside files.";
 unsafe fn launch(l: &mut [u16]) { let mut si: STARTUPINFOW = zeroed(); si.cb = size_of::<STARTUPINFOW>() as u32; let mut pi: PROCESS_INFORMATION = zeroed(); if CreateProcessW(null(), l.as_mut_ptr(), null(), null(), 0, 0, null(), null(), &si, &mut pi) != 0 { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); } }
 unsafe fn main_menu() {
     let a = app(); let m = CreatePopupMenu(); let chk = |id: u32, on: bool| { if on { CheckMenuItem(m, id, MF_CHECKED); } };
-    for (id, t) in [(cmd::NEWTAB, "New tab\tCtrl+T"), (cmd::NEWWIN, "New window\tCtrl+N"), (cmd::NEWDIR, "New folder\tCtrl+Shift+N"), (cmd::NEWFILE, "New text file"), (0, ""),
-        (cmd::UNDO, "Undo\tCtrl+Z"), (cmd::REDO, "Redo\tCtrl+Y"), (cmd::SELALL, "Select all\tCtrl+A"), (cmd::INVERT, "Invert selection\tCtrl+I"), (0, ""),
-        (cmd::DETAILS, "Details\tCtrl+1"), (cmd::LIST, "List\tCtrl+2"), (cmd::ICONS, "Large icons\tCtrl+3"), (cmd::DUAL, "Dual pane\tCtrl+D"), (cmd::PREVIEW, "Preview\tSpace"), (cmd::HIDDEN, "Hidden files\tCtrl+H"), (cmd::THEME, "Change theme"), (0, ""),
-        (cmd::SIZES, "Calculate folder sizes\tF6"), (cmd::SEEK, "Find on all drives\tCtrl+Shift+F"), (cmd::SPACE, "What takes the space here"), (cmd::SAME, "Find duplicate files here"), (cmd::COMPARE, "Compare both panes\tCtrl+Shift+D"), (cmd::TERM, "Open in Terminal"), (cmd::PIN, "Pin / unpin folder"), (cmd::EMPTYBIN, "Empty Recycle Bin..."), (0, ""),
-        (cmd::SHOT, "Screenshot..."), (cmd::TASKS, "Task Manager"), (0, ""), (cmd::WM, "Tiling window manager"), (cmd::BAR, "Feather taskbar"), (cmd::DEFAULT, "Default file manager"), (cmd::PHOTOS, "Open pictures in Feather"), (cmd::KEYS, "Keyboard shortcuts")] { add(m, id, t); }
+    for (id, t) in cmd::ITEMS { add(m, id, t); }
     chk([cmd::DETAILS, cmd::LIST, cmd::ICONS][a.view as usize], true); chk(cmd::DUAL, a.dual); chk(cmd::PREVIEW, a.preview); chk(cmd::HIDDEN, a.hidden); chk(cmd::PHOTOS, a.photos); chk(cmd::DEFAULT, shellreg::is_default()); chk(cmd::BAR, !FindWindowW(uz("FeatherBar").as_ptr(), null()).is_null()); chk(cmd::WM, !FindWindowW(uz("FeatherWM").as_ptr(), null()).is_null());
     let mut r = zeroed(); GetClientRect(a.h, &mut r); let mut pt = POINT { x: r.right - px(8), y: px(44) }; ClientToScreen(a.h, &mut pt);
     let id = TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_RIGHTALIGN, pt.x, pt.y, a.h, null()); DestroyMenu(m); if id != 0 { command(id as u32); }
@@ -421,7 +425,7 @@ unsafe fn key(m: &MSG) -> bool {
         (VK_F5, ..) => cmd::REFRESH, (0x54, true, false, false) => cmd::NEWTAB, (0x54, true, true, false) => cmd::REOPEN, (0x57, true, false, false) => cmd::CLOSETAB, (0x4E, true, false, false) => cmd::NEWWIN,
         (VK_TAB, true, sh, false) => if sh { cmd::PREVTAB } else { cmd::NEXTTAB }, (0x4C, true, false, false) | (0x44, false, false, true) | (VK_F4, false, false, false) => cmd::ADDR,
         (0x46, true, false, false) | (VK_F3, false, false, false) => cmd::FIND, (0x4E, true, true, false) => cmd::NEWDIR, (0x44, true, false, false) => cmd::DUAL, (0x48, true, false, false) => cmd::HIDDEN,
-        (0x31, true, false, false) => cmd::DETAILS, (0x32, true, false, false) => cmd::LIST, (0x33, true, false, false) => cmd::ICONS, (0x44, true, true, false) => cmd::COMPARE, (0x46, true, true, false) => cmd::SEEK, (VK_F6, ..) => cmd::SIZES,
+        (0x31, true, false, false) => cmd::DETAILS, (0x32, true, false, false) => cmd::LIST, (0x33, true, false, false) => cmd::ICONS, (0x44, true, true, false) => cmd::COMPARE, (0x46, true, true, false) => cmd::SEEK, (0x50, true, _, false) => cmd::GOTO, (VK_F6, ..) => cmd::SIZES,
         _ if !list => return false,
         (VK_RETURN, false, false, false) => cmd::OPEN, (VK_RETURN, true, false, false) => cmd::OPENTAB, (VK_RETURN, false, false, true) => cmd::PROPS, (VK_BACK, false, false, false) => cmd::UP,
         (0x43, true, false, false) => cmd::COPY, (0x58, true, false, false) => cmd::CUT, (0x56, true, false, false) => cmd::PASTE, (0x41, true, false, false) => cmd::SELALL, (0x49, true, false, false) => cmd::INVERT,
@@ -600,6 +604,34 @@ pub fn date(t: u64) -> W {
         GetDateFormatEx(null(), DATE_SHORTDATE, &b, null(), s.as_mut_ptr(), 40, null()); GetTimeFormatEx(null(), TIME_NOSECONDS, &b, null(), q.as_mut_ptr(), 40); cat(&[cut(&s), &[32, 32], cut(&q)])
     }
 }
+const TILE: i32 = 96;
+/// Kinds of files Windows can usually show a picture of.
+fn pictured(n: &[u16]) -> bool { crate::view::shows(n) || ["mp4", "mkv", "mov", "avi", "webm", "wmv", "m4v", "pdf", "svg", "mp3", "flac", "m4a"].iter().any(|e| is(ext(n), e)) }
+/// Draws the picture or the icon of a row in the large icons view. Missing pictures are fetched a little later, by a process that ends again.
+unsafe fn tile(p: usize, row: usize, dc: HDC) {
+    let a = app(); let pane = &a.panes[p]; let Some(e) = pane.l.at(row).copied() else { return }; let mut r = rc(1, 0, 0, 0); if send(pane.list, LVM_GETITEMRECT, row, &mut r as *mut _ as isize) == 0 { return; } let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2); let faint = e.attr & FILE_ATTRIBUTE_HIDDEN != 0;
+    if e.attr & (DIR | 0x40_1000) == 0 && e.size > 0 && pictured(pane.l.name(&e)) && !pane.path().starts_with(&[92, 92]) && arc::inside(pane.path()).is_none() { if let Some(f) = full(p, row) {
+        let k = low(&f); let turn = a.turn; match a.pics.get_mut(&k).filter(|q| q.time == e.time) {
+            Some(q) => { q.seen = turn; if !q.b.is_null() { let m = CreateCompatibleDC(dc); let o = SelectObject(m, q.b as _); AlphaBlend(dc, cx - q.w / 2, cy - q.h / 2, q.w, q.h, m, 0, 0, q.w, q.h, BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: if faint { 120 } else { 255 }, AlphaFormat: 1 }); SelectObject(m, o); DeleteDC(m); return; } }
+            None => { if !a.want.iter().any(|w| w.0 == k) { a.want.push((k, f, e.time)); } if !a.fetching { SetTimer(a.h, T_PICS, 60, None); } }
+        }
+    } }
+    let (mut w, mut h) = (0, 0); ImageList_GetIconSize(a.big, &mut w, &mut h); ImageList_Draw(a.big, icon(p, row).0, dc, cx - w / 2, cy - h / 2, ILD_TRANSPARENT | if faint { ILD_BLEND50 } else { 0 });
+}
+type Pics = Vec<(W, u64, crate::icons::Got)>;
+/// Fetches what the last painting missed, in small portions so that the first ones show early.
+unsafe fn fetch_pics() {
+    let a = app(); let mut v = core::mem::take(&mut a.want); if a.view != 2 || v.is_empty() { return; } v.truncate(16); a.fetching = true; let (h, s) = (a.h as usize, px(TILE));
+    if !spawn(move || { let f: Vec<W> = v.iter().map(|x| x.1.clone()).collect(); let g = crate::icons::fetch(&f, s, crate::icons::PICTURE); let o: Pics = v.into_iter().zip(g).map(|(x, g)| (x.0, x.2, g)).collect(); let b = Box::into_raw(Box::new(o)); if PostMessageW(h as _, WM_PICS, 0, b as isize) == 0 { drop(Box::from_raw(b)); } }) { a.fetching = false; }
+}
+unsafe fn got_pics(v: Pics) {
+    let a = app(); a.fetching = false; if a.view != 2 { return; }
+    // Keeps what is on screen and a few more; each takes about 36 KB.
+    if a.pics.len() > 150 { let t = a.turn; a.pics.retain(|_, q| q.seen >= t); }
+    // What was scrolled past meanwhile is no longer wanted; painting asks again for what is on screen.
+    a.want.clear();
+    a.turn += 1; for (k, time, g) in v { a.pics.insert(k, Pic { b: g.bitmap(), w: g.w, h: g.h, time, seen: a.turn }); } for q in &a.panes { InvalidateRect(q.list, null(), 0); }
+}
 unsafe fn cell(p: usize, it: &mut LVITEMW) {
     let row = it.iItem as usize; let pane = &app().panes[p]; let Some(e) = pane.l.at(row).copied() else { return }; let drives = pane.path().is_empty();
     if it.mask & LVIF_IMAGE != 0 { it.iImage = icon(p, row).0; }
@@ -618,7 +650,7 @@ unsafe fn arrows(p: usize) {
     let pane = &mut app().panes[p]; let h = send(pane.list, LVM_GETHEADER, 0, 0) as HWND; let (c, d) = (pane.tab().col as usize, pane.tab().desc);
     for i in 0..4 { let mut x: HDITEMW = zeroed(); x.mask = HDI_FORMAT; send(h, HDM_GETITEMW, i, &mut x as *mut _ as isize); x.fmt &= !(HDF_SORTUP | HDF_SORTDOWN); if i == c { x.fmt |= if d { HDF_SORTDOWN } else { HDF_SORTUP }; } send(h, HDM_SETITEMW, i, &x as *const _ as isize); }
 }
-unsafe fn set_view(v: u8) { let a = app(); a.view = v; for q in &a.panes { send(q.list, LVM_SETVIEW, [LV_VIEW_DETAILS, LV_VIEW_LIST, LV_VIEW_ICON][v as usize] as usize, 0); if v == 1 { send(q.list, LVM_SETCOLUMNWIDTH, 0, px(260) as isize); } } layout(); }
+unsafe fn set_view(v: u8) { let a = app(); a.view = v; if v != 2 { a.pics.clear(); a.want.clear(); } for q in &a.panes { send(q.list, LVM_SETVIEW, [LV_VIEW_DETAILS, LV_VIEW_LIST, LV_VIEW_ICON][v as usize] as usize, 0); if v == 1 { send(q.list, LVM_SETCOLUMNWIDTH, 0, px(260) as isize); } } layout(); }
 unsafe extern "system" fn list_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, p: usize) -> LRESULT {
     // The header reports its painting here; its text colour can only be changed this way.
     if m == WM_NOTIFY && (*(l as *const NMHDR)).code == NM_CUSTOMDRAW { let c = &*(l as *const NMCUSTOMDRAW); if c.dwDrawStage == CDDS_PREPAINT { return CDRF_NOTIFYITEMDRAW as isize; } if c.dwDrawStage == CDDS_ITEMPREPAINT { SetTextColor(c.hdc, colors().dim); return CDRF_DODEFAULT as isize; } }
@@ -630,9 +662,10 @@ unsafe extern "system" fn list_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: us
 unsafe fn notify(l: LPARAM) -> LRESULT {
     let n = &*(l as *const NMHDR); let a = app(); let p = if n.hwndFrom == a.panes[0].list { 0 } else if n.hwndFrom == a.panes[1].list { 1 } else { return 0 };
     match n.code {
-        NM_CUSTOMDRAW if !a.tags.is_empty() => {
+        NM_CUSTOMDRAW if !a.tags.is_empty() || a.view == 2 => {
             const C: [u32; 7] = [0, 0x5b5bf2, 0x3c96f5, 0x32c3f0, 0x6cc65a, 0xf6a24a, 0xe87fb4]; let c = &mut *(l as *mut NMLVCUSTOMDRAW); if c.nmcd.dwDrawStage == CDDS_PREPAINT { return CDRF_NOTIFYITEMDRAW as isize; }
-            if c.nmcd.dwDrawStage == CDDS_ITEMPREPAINT { if let Some(&t) = full(p, c.nmcd.dwItemSpec).and_then(|f| a.tags.get(&low(&f))) { c.clrText = C[t as usize]; return CDRF_NEWFONT as isize; } }
+            if c.nmcd.dwDrawStage == CDDS_ITEMPREPAINT { let mut r = if a.view == 2 { CDRF_NOTIFYPOSTPAINT } else { 0 }; if !a.tags.is_empty() { if let Some(&t) = full(p, c.nmcd.dwItemSpec).and_then(|f| a.tags.get(&low(&f))) { c.clrText = C[t as usize]; r |= CDRF_NEWFONT; } } return r as isize; }
+            if c.nmcd.dwDrawStage == CDDS_ITEMPOSTPAINT && a.view == 2 { tile(p, c.nmcd.dwItemSpec, c.nmcd.hdc); }
         }
         LVN_GETDISPINFOW => cell(p, &mut (*(l as *mut NMLVDISPINFOW)).item),
         NM_SETFOCUS => if a.act != p { a.act = p; fields(); layout(); status(); },
@@ -699,9 +732,12 @@ unsafe fn fonts() {
     for h in [a.addr, a.find, a.text, a.panes[0].list, a.panes[1].list] { send(h, WM_SETFONT, a.font as usize, 1); }
     let mut s: SHFILEINFOW = zeroed(); let il = SHGetFileInfoW(uz("x").as_ptr(), DIR, &mut s, size_of::<SHFILEINFOW>() as u32, SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES);
     const IID: windows_sys::core::GUID = guid(0x46EB5926, 0x582E, 0x4017, [0x9F, 0xDF, 0xE8, 0x99, 0x8D, 0xAA, 0x09, 0x50]); let mut big: P = null_mut(); SHGetImageList(SHIL_EXTRALARGE as i32, &IID, &mut big);
-    for q in &a.panes { send(q.list, LVM_SETIMAGELIST, LVSIL_SMALL as usize, il as isize); send(q.list, LVM_SETIMAGELIST, LVSIL_NORMAL as usize, big as isize); }
+    // Large icons are drawn here, so that files can show what is in them; the list only needs to know how much room they take.
+    a.big = big as _; let old = a.blank; a.blank = ImageList_Create(px(TILE), px(TILE), ILC_COLOR32, 0, 1); a.pics.clear();
+    for q in &a.panes { send(q.list, LVM_SETIMAGELIST, LVSIL_SMALL as usize, il as isize); send(q.list, LVM_SETIMAGELIST, LVSIL_NORMAL as usize, a.blank as isize); } if old != 0 { ImageList_Destroy(old); }
 }
 unsafe fn save() {
+    crate::goto::remember(core::mem::take(&mut app().visited));
     let a = app(); let mut w: WINDOWPLACEMENT = zeroed(); w.length = size_of::<WINDOWPLACEMENT>() as u32; GetWindowPlacement(a.h, &mut w); let r = w.rcNormalPosition; let n = |v: &[i32]| u(&v.iter().map(|x| format!("{}", x)).collect::<Vec<_>>().join(","));
     let mut v = vec![("window", n(&[r.left, r.top, r.right, r.bottom, (w.showCmd == SW_SHOWMAXIMIZED as u32) as i32])), ("options", n(&[a.dual as i32, a.preview as i32, a.hidden as i32, a.view as i32, a.theme as i32, !a.photos as i32])), ("current", n(&[a.panes[0].cur as i32, a.panes[1].cur as i32]))];
     if a.single {
@@ -726,7 +762,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_CTLCOLOREDIT => return edit_color(w as _),
         WM_CTLCOLORSTATIC => { SetTextColor(w as _, colors().text); SetBkColor(w as _, colors().panel); return a.bgbr as isize; }
         WM_COMMAND if l == a.find as isize && w >> 16 == EN_CHANGE as usize && GetFocus() == a.find => { SetTimer(h, T_FILTER, 80, None); }
-        WM_TIMER => { KillTimer(h, w); match w { T_RELOAD | 2 => { let p = w - T_RELOAD; if a.panes[p].dirty { if GetCapture().is_null() && send(a.panes[p].list, LVM_GETEDITCONTROL, 0, 0) == 0 { reload(p, true) } else { SetTimer(h, w, 500, None); } } } T_SEL => { status(); prev_soon(); } T_FILTER => { let p = a.act; let was = a.panes[p].search; a.panes[p].filter = get_text(a.find); a.panes[p].search = false; if was { reload(p, false) } else { arrange(p) } } T_PREV => preview(), _ => {} } }
+        WM_TIMER => { KillTimer(h, w); match w { T_RELOAD | 2 => { let p = w - T_RELOAD; if a.panes[p].dirty { if GetCapture().is_null() && send(a.panes[p].list, LVM_GETEDITCONTROL, 0, 0) == 0 { reload(p, true) } else { SetTimer(h, w, 500, None); } } } T_SEL => { status(); prev_soon(); } T_FILTER => { let p = a.act; let was = a.panes[p].search; a.panes[p].filter = get_text(a.find); a.panes[p].search = false; if was { reload(p, false) } else { arrange(p) } } T_PREV => preview(), T_PICS => if !a.fetching { fetch_pics(); }, _ => {} } }
+        WM_PICS => got_pics(*Box::from_raw(l as *mut Pics)),
+        WM_COPYDATA => { let c = &*(l as *const COPYDATASTRUCT); if (c.dwData == crate::goto::GO || c.dwData == crate::goto::GO + 1) && c.cbData > 0 && c.cbData < 65536 { let t = core::slice::from_raw_parts(c.lpData as *const u16, c.cbData as usize / 2).to_vec(); let p = a.act; if c.dwData == crate::goto::GO { navigate(p, t); } else { new_tab(p, t, true); } SetFocus(a.panes[p].list); return 1; } }
         WM_CONTEXTMENU => { let p = if w == a.panes[0].list as usize { 0 } else if w == a.panes[1].list as usize { 1 } else { return DefWindowProcW(h, m, w, l) }; context(p, l); }
         WM_MOUSEMOVE => { if !a.drag.is_empty() { drag_move(); } else { let n = hit(x, y); if n != a.hover { a.hover = n; InvalidateRect(h, null(), 0); } if !a.track { a.track = true; let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 }; TrackMouseEvent(&mut t); } } }
         WM_MOUSELEAVE => { a.track = false; a.hover = Act::None; InvalidateRect(h, null(), 0); }
@@ -763,7 +801,7 @@ pub unsafe fn run(open: Option<W>, find: Option<W>) {
     let opt = ints("options"); let o = |i: usize| if i == 0 && open.is_some() { 0 } else { opt.get(i).copied().unwrap_or(0) };
     APP = Box::into_raw(Box::new(App { h: null_mut(), addr: null_mut(), find: null_mut(), text: null_mut(), panes: [pane(), pane()], act: 0, dual: o(0) != 0, preview: o(1) != 0, hidden: o(2) != 0, view: o(3).clamp(0, 2) as u8, dark: false, theme: o(4).clamp(0, 2) as u8,
         font: null_mut(), bold: null_mut(), glyph: null_mut(), dpi: 96, side: vec![], pins: vec![], scroll: 0, hits: vec![], hover: Act::None, status: vec![], note: vec![], undo: vec![], redo: vec![], closed: vec![], exts: BTreeMap::new(), types: vec![], drag: vec![], dropto: None, hilite: (0, -1),
-        bmp: null_mut(), pgen: 0, pfile: vec![], fieldbr: null_mut(), bgbr: null_mut(), track: false, tags: load_tags(), ole: false, single: open.is_some(), photos: o(5) == 0 }));
+        bmp: null_mut(), pgen: 0, pfile: vec![], fieldbr: null_mut(), bgbr: null_mut(), track: false, tags: load_tags(), ole: false, single: open.is_some(), photos: o(5) == 0, big: 0, blank: 0, pics: BTreeMap::new(), want: vec![], turn: 0, fetching: false, visited: vec![] }));
     let a = app(); let w = ints("window"); let ok = w.len() == 5 && w[2] - w[0] > 300 && !MonitorFromRect(&rc(w[0], w[1], w[2], w[3]), MONITOR_DEFAULTTONULL).is_null();
     let (x, y, cx, cy) = if ok { (w[0], w[1], w[2] - w[0], w[3] - w[1]) } else { (CW_USEDEFAULT, 0, 1100, 680) };
     let h = CreateWindowExW(WS_EX_ACCEPTFILES, cls.as_ptr(), uz("Feather").as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, x, y, cx, cy, null_mut(), null_mut(), hi, null()); if h.is_null() { return; }

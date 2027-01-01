@@ -3,7 +3,7 @@
 #![no_main]
 #![allow(static_mut_refs, non_snake_case, clippy::missing_safety_doc)]
 extern crate alloc;
-mod arc; mod bar; mod clips; mod cmd; mod copy; mod desk; mod fs; mod glass; mod helper; mod home; mod icons; mod ini; mod media; mod panel; mod rt; mod seek; mod setup; mod sheet; mod shell; mod shellreg; mod shot; mod space; mod start; mod switch; mod tasks; mod theme; mod tip; mod ui; mod view; mod wm; mod zip;
+mod arc; mod bar; mod clips; mod cmd; mod copy; mod desk; mod fs; mod glass; mod goto; mod helper; mod home; mod icons; mod ini; mod media; mod panel; mod rt; mod seek; mod setup; mod sheet; mod shell; mod shellreg; mod shot; mod space; mod start; mod switch; mod tasks; mod theme; mod tip; mod ui; mod view; mod wm; mod zip;
 use rt::*;
 use windows_sys::Win32::System::Threading::ExitProcess;
 
@@ -37,6 +37,7 @@ fn place(a: &[W], i: usize) -> (i32, i32, i32) { let n = |i: usize, d: i32| a.ge
         Some(a) if is(a, "--tasks") => tasks::run(),
         Some(a) if is(a, "--space") => space::run(args.get(1).cloned()),
         Some(a) if is(a, "--list") && args.len() > 2 => arc::serve(num(&args[1]) as usize, &args[2]),
+        Some(a) if is(a, "--go") && args.len() > 1 => { let (x, y, w) = place(&args, 2); goto::run(num(&args[1]) as usize, x, y, w) }
         Some(a) if is(a, "--seek") => seek::run(args.get(1).cloned()),
         Some(a) if is(a, "--same") => seek::same(args.get(1).cloned()),
         Some(a) if is(a, "--view") && args.len() > 1 => view::run(&args[1]),
