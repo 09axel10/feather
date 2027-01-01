@@ -27,6 +27,14 @@ pub unsafe fn enter() {
     if !ok { me("--bar"); }
 }
 
+/// Whether a window still answers. Explorer sometimes gets stuck while it closes; everything that talks to its taskbar then waits with it.
+unsafe fn answers(h: HWND) -> bool { let mut r = 0; SendMessageTimeoutW(h, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 4000, &mut r) != 0 }
+/// Ends an Explorer whose taskbar has not answered twice in a row. Exit code 1 tells Windows not to start it again.
+unsafe fn unstick() -> bool {
+    let t = find("Shell_TrayWnd"); if t.is_null() || owner(t) == GetCurrentProcessId() || answers(t) { return false; } Sleep(1500); if IsWindow(t) != 0 && answers(t) { return false; }
+    let p = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, owner(t)); if p.is_null() { return false; } let mut b = [0u16; 512]; let mut n = 512;
+    let ok = QueryFullProcessImageNameW(p, 0, b.as_mut_ptr(), &mut n) != 0 && is(base(cut(&b)), "explorer.exe") && TerminateProcess(p, 1) != 0 && WaitForSingleObject(p, 5000) == WAIT_OBJECT_0; CloseHandle(p); if ok { log("Explorer was stuck and has been ended."); } ok
+}
 /// Asks Explorer to exit the way its own "Exit Explorer" command does. False if it is busy or refuses.
 /// Sometimes it closes its taskbar and desktop but then hangs on to its memory; only then is the empty process ended.
 pub unsafe fn take_over() -> bool {
@@ -39,6 +47,7 @@ pub unsafe fn take_over() -> bool {
     PostMessageW(tray, WM_USER + 436, 0, 0); let mut ok = WaitForSingleObject(p, 8000) == WAIT_OBJECT_0;
     // Exit code 1 tells Windows not to start it again.
     if !ok && find("Shell_TrayWnd").is_null() { TerminateProcess(p, 1); ok = WaitForSingleObject(p, 3000) == WAIT_OBJECT_0; }
+    if !ok { ok = unstick(); }
     CloseHandle(p); ok && gone("Shell_TrayWnd", 1000)
 }
 
@@ -99,7 +108,7 @@ unsafe fn log(what: &str) {
 }
 /// Brings the Windows desktop and taskbar back, whatever state things are in.
 pub unsafe fn restore() {
-    crate::desks::rescue();
+    crate::desks::rescue(); if !cfg!(feature = "hidden-desktop-tests") { unstick(); }
     let d = find("FeatherDesktop"); if !d.is_null() { PostMessageW(d, WM_CLOSE, 0, 0); gone("FeatherDesktop", 3000); }
     bar::windows_bars(true); bar::give_back(); if cfg!(feature = "hidden-desktop-tests") { crate::ini::save("restored.ini", &[("ok", u("1"))]); return; }
     // `--bar-stop` and the guard both get here, and Windows often restarts Explorer by itself. A start too many opens a stray folder window.
