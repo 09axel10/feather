@@ -66,6 +66,8 @@ pub fn entry(handle: usize) {
                 return;
             }
             "pasteas" => { ok = paste_as(&a[0]); }
+            "inuse" => { crate::tools::in_use(&a); return; }
+            "shrink" => { match crate::tools::shrink(num(&a[0]) as i32, &a[1..]) { None => ok = false, Some((m, s)) => { let n = a.len() - 1; if m < n { message(&format!("{} of {} pictures made smaller.{}{}", m, n, if s > 0 { format!(" {} already small enough.", s) } else { String::new() }, if m + s < n { format!(" {} could not be read or saved.", n - m - s) } else { String::new() })); } } } }
             "purge" => ok = crate::copy::wipe(&a),
             "restore" => { ok = undelete(num64(&a[0]), &a[1..]); }
             "props" => { invoke_verb(&a, b"properties\0"); linger(); return; }
@@ -191,6 +193,7 @@ unsafe fn menu(main: HWND, background: bool, x: i32, y: i32, dark: bool, items: 
             add(hm, cmd::ZIP, "Compress to ZIP");
             let sub = CreatePopupMenu(); for (i, (t, _)) in crate::arc::WRITE.iter().enumerate() { add(sub, cmd::PACK + i as u32, t); } AppendMenuW(hm, MF_POPUP, sub as usize, uz("Compress to other format").as_ptr());
         }
+        if !root { if items.iter().all(|i| crate::view::shows(i)) { add(hm, cmd::SHRINK, "Make smaller copies..."); } add(hm, cmd::INUSE, "What is using this?"); }
         if !root { let sub = CreatePopupMenu(); for (i, t) in cmd::TAGS.iter().enumerate() { add(sub, cmd::TAG0 + i as u32, t); } AppendMenuW(hm, MF_POPUP, sub as usize, uz("Colour").as_ptr()); }
         add(hm, cmd::COPYPATH, "Copy path\tCtrl+Shift+C"); add(hm, 0, "");
     }

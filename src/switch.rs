@@ -22,7 +22,7 @@ pub unsafe fn keys(main: HWND, v: u16, down: bool, alt: bool) -> bool {
     }
     if !S.up { return false; }
     if matches!(v, VK_MENU | VK_LMENU | VK_RMENU) { if !down { S.up = false; PostMessageW(main, WM_END, 0, 0); } return false; }
-    if matches!(v, VK_ESCAPE | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_DELETE | VK_RETURN | VK_TAB | 87) { if down { PostMessageW(main, WM_KEY, v as usize, 0); } return true; } false
+    if matches!(v, VK_ESCAPE | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_DELETE | VK_RETURN | VK_TAB | 87 | 0x31..=0x39) { if down { PostMessageW(main, WM_KEY, v as usize, 0); } return true; } false
 }
 fn px(v: i32) -> i32 { unsafe { v * S.dpi / 96 } }
 unsafe fn cols() -> i32 { let n = S.cards.len() as i32; let most = ((S.mon.right - S.mon.left - px(80)) / px(320)).max(1); let mut c = n.min(most); if n > most { while c > 1 && (n + c - 2) / (c - 1) == (n + c - 1) / c { c -= 1; } } c.max(1) }
@@ -58,7 +58,7 @@ unsafe fn draw(first: bool) {
 }
 /// `by` steps on; `row`: whole rows.
 pub unsafe fn step(by: i32, row: i32) { let first = S.h.is_null(); if first && !open() { S.up = false; return; } let n = S.cards.len() as i32; if n == 0 { return; } S.sel = (S.sel as i32 + by + row * cols()).rem_euclid(n) as usize; draw(first); if first && !S.up && !cfg!(feature = "hidden-desktop-tests") { end(true); } }
-pub unsafe fn key(v: u16) { if S.h.is_null() { return; } match v { VK_LEFT => step(-1, 0), VK_RIGHT | VK_TAB => step(1, 0), VK_UP => step(0, -1), VK_DOWN => step(0, 1), VK_RETURN => { S.up = false; end(true); } VK_DELETE | 87 => shut(S.sel), _ => { S.up = false; end(false); } } }
+pub unsafe fn key(v: u16) { if S.h.is_null() { return; } match v { VK_LEFT => step(-1, 0), VK_RIGHT | VK_TAB => step(1, 0), VK_UP => step(0, -1), VK_DOWN => step(0, 1), VK_RETURN => { S.up = false; end(true); } VK_DELETE | 87 => shut(S.sel), 0x31..=0x39 => { let i = v as usize - 0x31; if i < S.cards.len() { S.sel = i; S.up = false; end(true); } } _ => { S.up = false; end(false); } } }
 unsafe fn shut(i: usize) { let Some(c) = S.cards.get(i) else { return }; PostMessageW(c.h, WM_CLOSE, 0, 0); if c.pic != 0 { DwmUnregisterThumbnail(c.pic); } S.cards.remove(i); if S.cards.is_empty() { S.up = false; end(false); return; } S.sel = S.sel.min(S.cards.len() - 1); place(); draw(false); }
 pub unsafe fn end(go: bool) {
     if S.h.is_null() { return; } let to = S.cards.get(S.sel).map_or(null_mut(), |c| c.h); for c in S.cards.drain(..) { if c.pic != 0 { DwmUnregisterThumbnail(c.pic); } } DestroyWindow(S.live); DestroyWindow(S.h); S.h = null_mut(); S.live = null_mut(); S.cards = vec![]; S.hot = usize::MAX;

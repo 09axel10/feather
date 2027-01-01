@@ -93,7 +93,9 @@ pub unsafe fn guard(pid: u32) {
 /// Adds a line to `log.txt`, which keeps the latest 16 KB. Only ever says what happened to Feather itself.
 unsafe fn log(what: &str) {
     let p = join(&env("APPDATA"), &u("Feather\\log.txt")); let mut b = crate::fs::read(&p, 1 << 16).unwrap_or_default(); if b.len() > 16_000 { let n = b.len() - 8000; let n = n + b[n..].iter().position(|&c| c == 10).map_or(0, |i| i + 1); b.drain(..n); }
-    let mut t: SYSTEMTIME = zeroed(); GetLocalTime(&mut t); b.extend_from_slice(format!("{}-{:02}-{:02} {:02}:{:02}:{:02}  {}\r\n", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, what).as_bytes()); crate::fs::write(&p, &b);
+    let mut t: SYSTEMTIME = zeroed(); GetLocalTime(&mut t); b.extend_from_slice(format!("{}-{:02}-{:02} {:02}:{:02}:{:02}  {}\r\n", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, what).as_bytes());
+    // Someone may be reading it just now.
+    for _ in 0..20 { if crate::fs::write(&p, &b) { break; } Sleep(50); }
 }
 /// Brings the Windows desktop and taskbar back, whatever state things are in.
 pub unsafe fn restore() {

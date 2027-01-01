@@ -405,6 +405,9 @@ unsafe fn command(id: u32) {
         cmd::SPACE => { let s = picked(p); let t = s.into_iter().next().filter(|f| is_dir(f)).unwrap_or_else(|| a.panes[p].path().clone()); let mut l = cat(&[&[34], &exe(), &u("\" --space \""), &t, &u(if t.last() == Some(&92) { "\\\"" } else { "\"" }), &[0]]); launch(&mut l); }
         cmd::SAME => { let s = picked(p); let t = s.into_iter().next().filter(|f| is_dir(f)).unwrap_or_else(|| a.panes[p].path().clone()); let mut l = cat(&[&[34], &exe(), &u("\" --same \""), &t, &u(if t.last() == Some(&92) { "\\\"" } else { "\"" }), &[0]]); launch(&mut l); }
         cmd::GOTO => { crate::goto::remember(core::mem::take(&mut a.visited)); let mut r: RECT = zeroed(); GetWindowRect(h, &mut r); let mut l = cat(&[&[34], &exe(), &u(&format!("\" --go {} {} {} {}", h as usize, r.left, r.top + px(62), r.right - r.left)), &[0]]); launch(&mut l); }
+        cmd::INUSE => { let s = picked(p); if !s.is_empty() { helper::run(h, "inuse", &s); } }
+        cmd::SHRINK => { let mut s = picked(p); s.retain(|f| crate::view::shows(f)); if s.is_empty() { return; } if let Some(t) = prompt("Make smaller copies", "Longest side in pixels. The originals stay as they are", &u("1600"), &[]) { let n = num(&t); if !(16..=20000).contains(&n) { note(&u("Type a number from 16 to 20000")); return; } note(&u(&format!("Making {} smaller picture(s)...", s.len()))); let mut v = vec![u(&format!("{}", n))]; v.extend(s); helper::run(h, "shrink", &v); } }
+        cmd::SETS => sets(),
         cmd::SEEK => { let mut l = cat(&[&[34], &exe(), &u("\" --seek\0")]); launch(&mut l); }
         cmd::INSIDE => if let Some(f) = picked(p).into_iter().next().filter(|f| helper::is_archive(f)) { navigate(p, f); },
         cmd::PHOTOS => { a.photos = !a.photos; note(&u(if a.photos { "Pictures open in Feather" } else { "Pictures open in the program Windows has set for them" })); }
@@ -413,6 +416,18 @@ unsafe fn command(id: u32) {
         cmd::KEYS => { MessageBoxW(h, uz(KEYS).as_ptr(), uz("Feather shortcuts").as_ptr(), MB_OK); }
         _ => {}
     }
+}
+/// Saved sets of tabs, in sets.ini: one line `name=folder` for each tab.
+unsafe fn sets() {
+    let a = app(); let p = a.act; let mut v = ini::load("sets.ini"); let mut names: Vec<String> = vec![]; for x in &v { if !names.contains(&x.0) { names.push(x.0.clone()); } } names.truncate(200);
+    let m = CreatePopupMenu(); let sub = CreatePopupMenu(); add(m, 1, "Save these tabs..."); if !names.is_empty() { add(m, 0, ""); } for (i, n) in names.iter().enumerate() { let t = n.replace('&', "&&"); add(m, 10 + i as u32, &t); add(sub, 500 + i as u32, &t); } if !names.is_empty() { add(m, 0, ""); AppendMenuW(m, MF_POPUP, sub as usize, uz("Forget").as_ptr()); }
+    let mut r = zeroed(); GetClientRect(a.h, &mut r); let mut pt = POINT { x: r.right - px(8), y: px(44) }; ClientToScreen(a.h, &mut pt); let id = TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_RIGHTALIGN, pt.x, pt.y, a.h, null()) as usize; DestroyMenu(m); if names.is_empty() { DestroyMenu(sub); }
+    if id == 1 {
+        let Some(t) = prompt("Save these tabs", "A name for this set of tabs", &title(a.panes[p].path()), &[]) else { return }; let n: String = String::from_utf16_lossy(&t).replace(['=', '\n', '\r'], " ").trim().into(); if n.is_empty() { return; }
+        v.retain(|x| x.0 != n); for t in &a.panes[p].tabs { v.push((n.clone(), t.path.clone())); } note(&u(&format!("Saved {} tab(s) as \"{}\"", a.panes[p].tabs.len(), n)));
+    } else if id >= 500 { let n = &names[id - 500]; v.retain(|x| x.0 != *n); note(&u(&format!("Forgot \"{}\"", n))); }
+    else if id >= 10 { let n = &names[id - 10]; let t: Vec<Tab> = v.iter().filter(|x| x.0 == *n).map(|x| Tab { path: x.1.clone(), ..Default::default() }).collect(); let q = &mut a.panes[p]; a.closed.extend(q.tabs.iter().map(|t| t.path.clone())); q.tabs = t; q.cur = 0; q.keep = None; show(p); return; } else { return; }
+    ini::save("sets.ini", &v.iter().map(|x| (x.0.as_str(), x.1.clone())).collect::<Vec<_>>());
 }
 /// Colour marks of files and folders, by lower-case path.
 fn load_tags() -> BTreeMap<W, u8> { ini::load("tags.ini").into_iter().filter_map(|(k, v)| k.parse().ok().filter(|n| (1..=6).contains(n)).map(|n| (v, n))).collect() }
@@ -725,7 +740,10 @@ unsafe fn notify(l: LPARAM) -> LRESULT {
     let n = &*(l as *const NMHDR); let a = app(); let p = if n.hwndFrom == a.panes[0].list { 0 } else if n.hwndFrom == a.panes[1].list { 1 } else { return 0 };
     match n.code {
         NM_CUSTOMDRAW => {
-            let c = &*(l as *const NMLVCUSTOMDRAW); if c.nmcd.dwDrawStage == CDDS_PREPAINT { fill(c.nmcd.hdc, &c.nmcd.rc, colors().bg); return CDRF_NOTIFYITEMDRAW as isize; }
+            let c = &*(l as *const NMLVCUSTOMDRAW); if c.nmcd.dwDrawStage == CDDS_PREPAINT {
+                fill(c.nmcd.hdc, &c.nmcd.rc, colors().bg); let q = &a.panes[p];
+                if q.l.view.is_empty() && !q.busy { let mut r = zeroed(); GetClientRect(q.list, &mut r); r.top = (r.bottom / 3).max(px(40)); let (mut g, mut t) = (r, r); g.bottom = g.top + px(40); t.top = g.bottom; t.bottom = t.top + px(24); SelectObject(c.nmcd.hdc, a.glyph as _); text(c.nmcd.hdc, a.glyph, &[if q.filter.is_empty() { 0xE838 } else { 0xE721 }], &mut g, colors().dim, DT_CENTER); text(c.nmcd.hdc, a.font, &if !q.err.is_empty() { q.err.clone() } else { u(if q.filter.is_empty() { "This folder is empty" } else { "Nothing matches" }) }, &mut t, colors().dim, DT_CENTER); }
+                return CDRF_NOTIFYITEMDRAW as isize; }
             if c.nmcd.dwDrawStage == CDDS_ITEMPREPAINT { row(p, c.nmcd.dwItemSpec, c.nmcd.hdc, c.nmcd.uItemState & CDIS_HOT != 0); return CDRF_SKIPDEFAULT as isize; }
         }
         LVN_GETDISPINFOW => cell(p, &mut (*(l as *mut NMLVDISPINFOW)).item),
@@ -740,7 +758,6 @@ unsafe fn notify(l: LPARAM) -> LRESULT {
         LVN_ENDLABELEDITW => { let i = &(*(l as *const NMLVDISPINFOW)).item; if !i.pszText.is_null() { if let Some(f) = full(p, i.iItem as usize) { rename(&f, &from_ptr(i.pszText)); } } }
         LVN_BEGINDRAG => { a.act = p; if !a.panes[p].path().is_empty() { a.drag = picked(p); if !a.drag.is_empty() { SetCapture(a.h); } } }
         LVN_ODFINDITEMW => { let f = &*(l as *const NMLVFINDITEMW); if f.lvfi.flags & (LVFI_STRING | LVFI_PARTIAL) != 0 { let t = low(&from_ptr(f.lvfi.psz)); let v = &a.panes[p].l; let c = v.view.len(); let s = (f.iStart as usize).min(c); return (s..c).chain(0..s).find(|&r| { let q = base(v.name(v.at(r).unwrap())); q.len() >= t.len() && eqi(&q[..t.len()], &t) }).map_or(-1, |r| r as isize); } return -1; }
-        LVN_GETEMPTYMARKUP => { let q = &a.panes[p]; let m = &mut *(l as *mut NMLVEMPTYMARKUP); m.dwFlags = EMF_CENTERED; let t = if q.busy { vec![] } else if !q.err.is_empty() { q.err.clone() } else { u(if q.filter.is_empty() { "This folder is empty" } else { "No matches" }) }; let k = t.len().min(500); m.szMarkup[..k].copy_from_slice(&t[..k]); m.szMarkup[k] = 0; return 1; }
         _ => {}
     }
     0
@@ -841,7 +858,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             Act::Side(i) => { let (t, pin) = (a.side[i].path.clone(), a.side[i].pin); let mut pt = zeroed(); GetCursorPos(&mut pt); if pin { let q = CreatePopupMenu(); add(q, 1, "Unpin"); if TrackPopupMenuEx(q, TPM_RETURNCMD, pt.x, pt.y, h, null()) == 1 { a.pins.retain(|z| *z != t); sidebar(); save(); } DestroyMenu(q); } else if t.len() == 3 { helper::run(h, "menu", &[u(&format!("{}", pt.x)), u(&format!("{}", pt.y)), u(if a.dark { "1" } else { "0" }), t]); } }
             Act::Bin => command(cmd::EMPTYBIN), _ => {}
         },
-        WM_MOUSEWHEEL => { let mut pt = POINT { x, y }; ScreenToClient(h, &mut pt); if pt.x < px(SIDE) { let rows: i32 = a.side.iter().map(|s| if s.used >= 0 { 38 } else { 30 }).sum::<i32>() + 60; let max = (px(rows) - (bar().top - px(46))).max(0); a.scroll = (a.scroll - (w >> 16) as i16 as i32 / 2).clamp(0, max); layout(); } }
+        WM_MOUSEWHEEL => { let mut pt = POINT { x, y }; ScreenToClient(h, &mut pt); if let Act::Tab(p, _) | Act::Close(p, _) = hit(pt.x, pt.y) { activate(p); command(if (w >> 16) as i16 > 0 { cmd::PREVTAB } else { cmd::NEXTTAB }); } else if pt.x < px(SIDE) { let rows: i32 = a.side.iter().map(|s| if s.used >= 0 { 38 } else { 30 }).sum::<i32>() + 60; let max = (px(rows) - (bar().top - px(46))).max(0); a.scroll = (a.scroll - (w >> 16) as i16 as i32 / 2).clamp(0, max); layout(); } }
         WM_DROPFILES => { let f = dropped(w as _); let mut pt = zeroed(); DragQueryPoint(w as _, &mut pt); DragFinish(w as _); ClientToScreen(h, &mut pt); let t = target(pt); drag_end(); if let Some(t) = t { let mv = GetAsyncKeyState(16) < 0; transfer(!mv, t, f); } }
         WM_DEVICECHANGE => sidebar(),
         WM_SETTINGCHANGE => { if a.theme == 0 && theme::system_dark() != a.dark { retheme(); } }

@@ -1,7 +1,7 @@
 # Feather
 
 A superlight file manager, taskbar, Start menu, desktop and tiling window manager for Windows 10/11 in one small Rust program.
-About 0.9 megabytes, a few megabytes of memory, no runtime, framework, services or network access.
+About 1 megabyte, a few megabytes of memory, no runtime, framework, services or network access.
 
 **Early version.** It has been tested on one Windows 11 PC. The file manager is the safest part to start with; replacing Explorer is experimental.
 
@@ -62,6 +62,9 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
 - Colour marks for files and folders (right-click > Colour)
 - Compare both panes (Ctrl+Shift+D): selects what the other side lacks or has in an older version
 - "What takes the space here": a map of the biggest folders
+- Sets of tabs (`...` menu): save the open tabs under a name and open them again later. The mouse wheel over the tabs switches between them
+- What is using this? (right-click): the programs that have a file open, and asks them to close if you want
+- Make smaller copies (right-click pictures): any number at once, turned upright, next to the originals
 - Folder sizes (F6), hidden files, terminal here, empty Recycle Bin
 
 Files opened from an archive are read-only copies in `%TEMP%\Feather opened`. Those older than a day are removed the next time you open one.
@@ -78,15 +81,17 @@ Settings: `%APPDATA%\Feather\wm.ini`.
 ## Taskbar and Start menu
 The taskbar is a row of floating islands: processor, memory, status and clock, a pill, your apps, free disk space, desktop. Its colours come from your
 wallpaper. Right-click the pill for options: which islands and monitors, one icon per program or per window, taskbar at the top, start with Windows, stop Explorer, go back.
-Left click on an app switches or minimizes, middle click closes, right click pins. A pinned app and its open windows share one icon.
+Left click on an app switches or minimizes, middle click closes, right click pins, and dragging puts pins in another order. A pinned app and its open windows share one icon.
 Turn the mouse wheel over an app to change the volume of that app only. Win+Ctrl+T keeps the current window above all others, or lets it go.
+The wheel over the desktop button goes to the next virtual desktop.
 The taskbar can hide until the mouse is at the edge of the screen; nothing runs while it waits.
 
 - **Pill**: click for the home panel with timer, to-do list, a shelf for files (drop them on the bar), notifications, calendar and your own events, and the playing song
-- **Start** (Win key): all apps as tiles in their folders, or as a list; search for apps, settings, files and commands; type a sum to get the result
-- **Quick settings** (Win+A): Wi-Fi, Bluetooth, sound, power plan, brightness, volume, quiet mode, focus timer, dark mode, screenshot, colour picker, auto-hide, and "Stay awake", which keeps the PC and screen on until you turn it off or Feather restarts
+- **Start** (Win key): all apps as tiles in their folders, or as a list; search for apps, settings, files and commands; type a sum, or `5 km in miles`, to get the result
+- **Quick settings** (Win+A): Wi-Fi, Bluetooth, sound, power plan, brightness, volume, quiet mode, focus timer, dark mode, screenshot, colour picker, microphone mute, auto-hide, and "Stay awake", which keeps the PC and screen on until you turn it off or Feather restarts
 - **Clipboard** (Win+V): what you copied, with search, previews, and entries to keep
-- **Alt+Tab**: live pictures of the open windows
+- **Alt+Tab**: live pictures of the open windows; 1 to 9 goes straight to one
+- **Bluetooth devices**: quick settings shows the lowest battery of those connected, and the pill warns once at 15%. Only for devices that tell Windows their level
 
 The panels are separate processes that exist only while they are open.
 
@@ -144,7 +149,8 @@ need is given back and a crashing shell extension can't take the window down. Ic
 The look of the taskbar and panels follows [Smooth](https://github.com/fursonek/smooth); it is drawn by Feather's own code. Ideas for features came from
 [WinRust](https://github.com/HuhDept/WinRust) and [RustyFiles](https://github.com/gelenmedya/rustyfiles), and later from
 [Arke](https://github.com/Koimsurai/Arke), [Atlas](https://github.com/neondeex/atlas-filemanager), [Cajonera](https://github.com/javicordero/cajonera), [Strata](https://github.com/lgse/strata),
-[GlassShell](https://github.com/leqsiii/GlassShell) and [OpenTaskbar](https://github.com/alztrk/opentaskbar). No code was taken from any of them.
+[GlassShell](https://github.com/leqsiii/GlassShell) [OpenTaskbar](https://github.com/alztrk/opentaskbar), [ToysRust](https://github.com/iagoesteevezz/toysRust),
+[BatteryHub](https://github.com/ferloom/Wireless-Device-Battery-Monitor), [Favnyr](https://github.com/GlitchAwakened/Favnyr), [Solis](https://github.com/canraenn9/solis) and [Wisp](https://github.com/SumirSeth/wisp). No code was taken from any of them.
 
 ## Third-party code
 microsoft/windows-rs (`windows-sys`, `windows-link`), `miniz_oxide` and `adler2`; see THIRD-PARTY-LICENSES.txt.

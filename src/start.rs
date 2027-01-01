@@ -133,7 +133,7 @@ impl St {
             if let Some(g) = s.at { v = s.apps.iter().enumerate().filter(|a| a.1.group == Some(g)).map(|(i, a)| (Act::App(i), a.name.clone(), vec![])).collect(); }
             else { v = s.apps.iter().enumerate().filter(|a| a.1.group.is_none()).map(|(i, a)| (Act::App(i), a.name.clone(), vec![])).chain(s.groups.iter().enumerate().map(|(i, g)| (Act::Group(i), g.clone(), vec![]))).collect(); v.sort_by(|a, b| fs::natcmp(&a.1, &b.1)); }
         } else {
-            let mut hits: Vec<(i64, (Act, W, W))> = vec![]; if let Some(r) = sum(&q) { v.push((Act::Sum, r, u("Enter copies the result"))); }
+            let mut hits: Vec<(i64, (Act, W, W))> = vec![]; if let Some(r) = sum(&q).or_else(|| convert(&q)) { v.push((Act::Sum, r, u("Enter copies the result"))); }
             for (i, a) in s.apps.iter().enumerate() { let mut n = score(&q, &a.name); if n > 0 { if a.name.len() > 9 && is(&a.name[..9], "uninstall") { n -= 90; } hits.push((n, (Act::App(i), a.name.clone(), a.group.map_or(vec![], |g| s.groups[g].clone())))); } }
             for (i, a) in SETTINGS.iter().enumerate() { let n = score(&q, &u(a.0)); if n >= 200 { hits.push((n - 60, (Act::Setting(i), u(a.0), u("Settings")))); } }
             hits.sort_by_key(|x| -x.0); v.extend(hits.into_iter().take(12).map(|h| h.1)); let mut files: Vec<(i64, &W)> = s.files.iter().filter_map(|f| { let n = score(&q, base(f)); if n > 0 { Some((n * 1000 - f.len() as i64, f)) } else { None } }).collect(); files.sort_by_key(|x| -x.0);
@@ -177,13 +177,31 @@ fn sum(q: &[u16]) -> Option<W> {
         }
         fn end(&mut self, v: f64) -> Option<f64> { if self.peek() == 37 { self.1 += 1; self.2 = true; return Some(v / 100.0); } Some(v) }
     }
-    let mut r = R(q, 0, false); let v = r.add()?; if r.peek() != 0 || !r.2 || !(-1e15..1e15).contains(&v) { return None; }
-    let neg = v < 0.0; let a = if neg { -v } else { v }; let mut i = a as u64; let mut f = ((a - i as f64) * 1e8 + 0.5) as u64; if f >= 100_000_000 { i += 1; f = 0; } let mut t = format!("{}{}", if neg && (i > 0 || f > 0) { "-" } else { "" }, i); if f > 0 { let d = format!("{:08}", f); t.push('.'); t.push_str(d.trim_end_matches('0')); } Some(u(&t))
+    let mut r = R(q, 0, false); let v = r.add()?; if r.peek() != 0 || !r.2 || !(-1e15..1e15).contains(&v) { return None; } Some(plain(v))
+}
+/// A number with up to eight decimals.
+fn plain(v: f64) -> W {
+    let neg = v < 0.0; let a = if neg { -v } else { v }; let mut i = a as u64; let mut f = ((a - i as f64) * 1e8 + 0.5) as u64; if f >= 100_000_000 { i += 1; f = 0; } let mut t = format!("{}{}", if neg && (i > 0 || f > 0) { "-" } else { "" }, i); if f > 0 { let d = format!("{:08}", f); t.push('.'); t.push_str(d.trim_end_matches('0')); } u(&t)
+}
+/// Turns "10 km in miles" or "72 f to c" into the result.
+fn convert(q: &[u16]) -> Option<W> {
+    // What is measured, the names of the unit, and how much of the first unit of its kind it is.
+    const UNITS: [(u8, &str, f64); 46] = [(0, "m meter meters metre metres", 1.0), (0, "km kilometer kilometers kilometre kilometres", 1000.0), (0, "cm centimeter centimeters centimetre centimetres", 0.01), (0, "mm millimeter millimeters millimetre millimetres", 0.001), (0, "mi mile miles", 1609.344), (0, "yd yard yards", 0.9144), (0, "ft foot feet '", 0.3048), (0, "in inch inches \"", 0.0254), (0, "nmi", 1852.0),
+        (1, "g gram grams", 1.0), (1, "kg kilo kilos kilogram kilograms", 1000.0), (1, "mg milligram milligrams", 0.001), (1, "t ton tons tonne tonnes", 1e6), (1, "lb lbs pound pounds", 453.59237), (1, "oz ounce ounces", 28.349523125), (1, "st stone", 6350.29318),
+        (2, "l liter liters litre litres", 1.0), (2, "ml milliliter milliliters millilitre millilitres", 0.001), (2, "cl", 0.01), (2, "gal gallon gallons", 3.785411784), (2, "qt quart quarts", 0.946352946), (2, "pt pint pints", 0.473176473), (2, "cup cups", 0.2365882365), (2, "floz", 0.0295735295625), (2, "tbsp", 0.01478676478125), (2, "tsp", 0.00492892159375),
+        (3, "s sec second seconds", 1.0), (3, "min minute minutes", 60.0), (3, "h hr hour hours", 3600.0), (3, "d day days", 86400.0), (3, "week weeks", 604800.0), (3, "year years", 31557600.0), (3, "ms", 0.001),
+        (4, "b byte bytes", 1.0), (4, "kb", 1024.0), (4, "mb", 1048576.0), (4, "gb", 1073741824.0), (4, "tb", 1099511627776.0), (5, "km/h kmh kph", 1.0), (5, "mph", 1.609344), (5, "m/s", 3.6), (5, "kn knot knots", 1.852), (6, "c celsius", 1.0), (6, "f fahrenheit", 1.0), (6, "k kelvin", 1.0), (0, "ly", 9.4607304725808e15)];
+    let t = String::from_utf16_lossy(q); let t = t.trim(); let cut = t.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ',' || c == '-'))?; let (n, rest) = t.split_at(cut); let (mut v, mut f) = (0f64, 0f64); let neg = n.starts_with('-'); if !n.contains(|c: char| c.is_ascii_digit()) { return None; }
+    for c in n.bytes().skip(neg as usize) { match c { b'0'..=b'9' => if f == 0.0 { v = v * 10.0 + (c - 48) as f64; } else { v += (c - 48) as f64 * f; f /= 10.0; }, b'-' => return None, _ if f == 0.0 => f = 0.1, _ => return None } } if neg { v = -v; }
+    let w: Vec<&str> = rest.split_whitespace().collect(); let (a, b) = match w[..] { [a, "in" | "to" | "as" | "=", b] => (a, b), _ => return None }; let unit = |n: &str| UNITS.iter().find(|x| x.1.split(' ').any(|y| y == n.trim_start_matches('\u{b0}'))); let (x, y) = (unit(a)?, unit(b)?); if x.0 != y.0 { return None; }
+    let r = if x.0 == 6 { let c = match x.1.as_bytes()[0] { b'c' => v, b'f' => (v - 32.0) / 1.8, _ => v - 273.15 }; match y.1.as_bytes()[0] { b'c' => c, b'f' => c * 1.8 + 32.0, _ => c + 273.15 } } else { v * x.2 / y.2 };
+    // Six digits that mean something are plenty.
+    let mut k = 1.0; let m = if r < 0.0 { -r } else { r }; if m > 0.0 { while m * k < 100000.0 && k < 1e8 { k *= 10.0; } } if m > 1e13 { return None; } let z = r * k; Some(cat(&[&plain((z + if z < 0.0 { -0.5 } else { 0.5 }) as i64 as f64 / k), &[32], &{ let n = y.1.split(' ').next()?; u(&match x.0 { 4 => n.to_uppercase(), 6 if n != "k" => format!("\u{b0}{}", n.to_uppercase()), 6 => String::from("K"), _ => n.into() }) }]))
 }
 impl View for St {
     fn size(&mut self) -> (i32, i32) { (W0, 602) }
     fn draw(&mut self, g: &mut Ui) {
-        let k = pal(); let p = sheet::rounded; g.field(&self.f, "Search apps, settings and files, or type a sum", 0xE721, &g.r(18, 18, W0 - 64, 58)); g.button(16, if self.list { 0xE80A } else { 0xE8FD }, &g.r(W0 - 58, 18, W0 - 18, 58), 1);
+        let k = pal(); let p = sheet::rounded; g.field(&self.f, "Search apps, settings and files, or type 12*3 or 5 km in miles", 0xE721, &g.r(18, 18, W0 - 64, 58)); g.button(16, if self.list { 0xE80A } else { 0xE8FD }, &g.r(W0 - 58, 18, W0 - 18, 58), 1);
         let mut top = TOP; if let (Some(i), true) = (self.at, self.f.text.is_empty()) { g.button(14, 0xE72B, &g.r(18, TOP - 4, 54, TOP + 32), 2); g.text(HEAD, &self.groups[i].clone(), &g.r(62, TOP - 4, W0 - 30, TOP + 32), k.text); top += 44; }
         let v = g.r(0, top, W0, TOP + VIEW); g.clip(Some(v)); let off = p(self.pos as i32); if self.apps.is_empty() && self.f.text.is_empty() { g.text(BODY, &u("Finding your apps..."), &g.r(30, top, W0, top + 40), k.dim); }
         for i in 0..self.items.len() {
