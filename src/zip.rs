@@ -84,21 +84,39 @@ pub fn safe(n: &[u16]) -> Option<Vec<W>> {
 }
 /// Returned when the archive needs a password or a newer compression method; arc.rs handles those.
 pub const OTHER: &str = "other";
-pub fn extract(archive: &[u16], out: &[u16]) -> R<()> {
-    let bad = || String::from("This is not a valid ZIP file."); let z = File::open(archive)?; let size = z.size(); let tail = z.exact(size.saturating_sub(66000), size.min(66000) as usize)?;
+/// Which entries to extract. `picks`: lower-case names inside the archive, with everything below them; none means all. The first `skip` folders of
+/// a name are left off.
+#[derive(Default)] pub struct Want { pub skip: usize, pub picks: Vec<W> }
+impl Want { pub fn take(&self, v: &mut Vec<W>) -> bool { if self.picks.is_empty() { return true; } let n = low(&v.join(&92)); let ok = self.picks.iter().any(|p| n.starts_with(p) && (n.len() == p.len() || n[p.len()] == 92)); if ok { v.drain(..self.skip.min(v.len())); } ok } }
+fn bad() -> String { String::from("This is not a valid ZIP file.") }
+fn central(z: &File) -> R<Vec<u8>> {
+    let size = z.size(); let tail = z.exact(size.saturating_sub(66000), size.min(66000) as usize)?;
     let e = (0..tail.len().saturating_sub(21)).rev().find(|&i| tail[i..].starts_with(b"PK\x05\x06")).ok_or_else(bad)?;
     let (mut len, mut at) = (g32(&tail, e + 12), g32(&tail, e + 16));
     if e >= 20 && tail[e - 20..].starts_with(b"PK\x06\x07") { let r = z.exact(g64(&tail, e - 12), 56)?; len = g64(&r, 40); at = g64(&r, 48); }
-    if at.checked_add(len).is_none_or(|x| x > size) || len > 1 << 30 { return Err(bad()); }
-    let dir = z.exact(at, len as usize)?; let mut i = 0;
+    if at.checked_add(len).is_none_or(|x| x > size) || len > 1 << 30 { return Err(bad()); } z.exact(at, len as usize)
+}
+fn name_of(name: &[u8], flags: usize) -> W { if flags & 0x800 != 0 { utf8(name) } else { let nl = name.len(); unsafe { let mut w = vec![0u16; nl]; let n = MultiByteToWideChar(CP_OEMCP, 0, name.as_ptr(), nl as i32, w.as_mut_ptr(), nl as i32); w.truncate(n as usize); w } } }
+/// Everything in the archive, with whole paths as names.
+pub fn list(archive: &[u16]) -> R<fs::Listing> {
+    let dir = central(&File::open(archive)?)?; let mut l = fs::Listing::default(); let mut i = 0;
+    while dir.get(i..).is_some_and(|d| d.starts_with(b"PK\x01\x02")) {
+        let h = &dir[i..]; let (nl, xl) = (g16(h, 28), g16(h, 30)); let mut full = g32(h, 24); let (Some(name), Some(x)) = (h.get(46..46 + nl), h.get(46 + nl..46 + nl + xl)) else { return Err(bad()) }; i += 46 + nl + xl + g16(h, 32);
+        let mut k = 0; while k + 4 <= x.len() { if g16(x, k) == 1 && full == 0xFFFF_FFFF { full = g64(x, k + 4); } k += 4 + g16(x, k + 2); }
+        let n = name_of(name, g16(h, 8)); let Some(p) = safe(&n) else { continue }; if p.is_empty() { continue; } let folder = matches!(n.last(), Some(&47) | Some(&92)); let t = g32(h, 12); let (mut a, mut b): (FILETIME, FILETIME) = unsafe { zeroed() };
+        unsafe { if DosDateTimeToFileTime((t >> 16) as u16, t as u16, &mut a) != 0 { LocalFileTimeToFileTime(&a, &mut b); } } l.push(&p.join(&92), if folder { fs::DIR } else { FILE_ATTRIBUTE_NORMAL }, if folder { 0 } else { full }, (b.dwHighDateTime as u64) << 32 | b.dwLowDateTime as u64);
+    } Ok(l)
+}
+pub fn extract(archive: &[u16], out: &[u16], want: &Want) -> R<()> {
+    let z = File::open(archive)?; let dir = central(&z)?; let mut i = 0;
     while dir.get(i..).is_some_and(|d| d.starts_with(b"PK\x01\x02")) { if g16(&dir, i + 8) & 1 != 0 || !matches!(g16(&dir, i + 10), 0 | 8) { return Err(String::from(OTHER)); } i += 46 + g16(&dir, i + 28) + g16(&dir, i + 30) + g16(&dir, i + 32); }
     i = 0; let (mut ib, mut ob) = (vec![0u8; BUF], vec![0u8; BUF]); let mut skipped = 0; let mut why = String::new(); let mut made: alloc::collections::BTreeSet<W> = Default::default();
     while dir.get(i..).is_some_and(|d| d.starts_with(b"PK\x01\x02")) {
         let h = &dir[i..]; let (flags, method, time, sum, mut comp, mut full, nl, xl, cl, mut off) = (g16(h, 8), g16(h, 10), g32(h, 12), g32(h, 16) as u32, g32(h, 20), g32(h, 24), g16(h, 28), g16(h, 30), g16(h, 32), g32(h, 42));
         let (Some(name), Some(x)) = (h.get(46..46 + nl), h.get(46 + nl..46 + nl + xl)) else { return Err(bad()) }; i += 46 + nl + xl + cl;
         let mut k = 0; while k + 4 <= x.len() { let l = g16(x, k + 2); if g16(x, k) == 1 { let mut q = k + 4; for v in [&mut full, &mut comp, &mut off] { if *v == 0xFFFF_FFFF { *v = g64(x, q); q += 8; } } } k += 4 + l; }
-        let wide = if flags & 0x800 != 0 { utf8(name) } else { unsafe { let mut w = vec![0u16; nl]; let n = MultiByteToWideChar(CP_OEMCP, 0, name.as_ptr(), nl as i32, w.as_mut_ptr(), nl as i32); w.truncate(n as usize); w } };
-        let Some(parts) = safe(&wide) else { skipped += 1; why = String::from("An entry pointed outside the folder and was skipped."); continue }; if parts.is_empty() { continue; }
+        let wide = name_of(name, flags);
+        let Some(mut parts) = safe(&wide) else { skipped += 1; why = String::from("An entry pointed outside the folder and was skipped."); continue }; if !want.take(&mut parts) || parts.is_empty() { continue; }
         let folder = wide.last() == Some(&47) || wide.last() == Some(&92); let dirs = if folder { &parts[..] } else { &parts[..parts.len() - 1] }; let mut p = out.to_vec();
         for d in dirs { p = join(&p, d); if made.insert(p.clone()) { unsafe { CreateDirectoryW(lp(&p).as_ptr(), null()); } } } if folder { continue; }
         p = join(&p, parts.last().unwrap());

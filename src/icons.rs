@@ -24,10 +24,10 @@ unsafe fn fill(p: &[u16], s: &mut Slot, to: *mut u32, max: i32, app: bool) {
             if n > 0 && v.iter().all(|c| c >> 24 == 0) { let mut m = vec![0u32; n]; pixels(f.hbmMask, w, h, m.as_mut_ptr()); for (c, m) in v.iter_mut().zip(m) { if m & 0xffffff == 0 { *c |= 0xff00_0000; } } }
             DeleteObject(f.hbmColor as _);
         }
-        DeleteObject(f.hbmMask as _); DestroyIcon(icon);
+        crate::glass::pre(core::slice::from_raw_parts_mut(to, (s.w * s.h) as usize)); DeleteObject(f.hbmMask as _); DestroyIcon(icon);
     } else {
         let id = helper::pidl(p); if id.is_null() { return; } let b = start::bitmap(id, max); ILFree(id); if b.is_null() { return; }
-        let (w, h) = size(b); (s.w, s.h) = (w, h); pixels(b, w, h, to); DeleteObject(b as _);
+        let (w, h) = size(b); (s.w, s.h) = (w, h); pixels(b, w, h, to); crate::glass::pre(core::slice::from_raw_parts_mut(to, (w * h) as usize)); DeleteObject(b as _);
     }
 }
 /// `--icons <handle>`: the short-lived side.
@@ -58,9 +58,5 @@ impl Got {
     pub unsafe fn bitmap(&self) -> HBITMAP {
         if self.px.is_empty() { return null_mut(); } let mut to = null_mut(); let b = CreateDIBSection(null_mut(), &info(self.w, self.h), DIB_RGB_COLORS, &mut to, null_mut(), 0);
         if !b.is_null() { memcpy(to as _, self.px.as_ptr() as _, self.px.len() * 4); } b
-    }
-    pub unsafe fn icon(&self) -> HICON {
-        let b = self.bitmap(); if b.is_null() { return null_mut(); } let none = vec![0u8; ((self.w as usize + 15) / 16 * 2) * self.h as usize]; let m = CreateBitmap(self.w, self.h, 1, 1, none.as_ptr() as _);
-        let f = ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: m, hbmColor: b }; let i = CreateIconIndirect(&f); DeleteObject(b as _); DeleteObject(m as _); i
     }
 }

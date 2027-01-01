@@ -1,0 +1,70 @@
+//! Alt+Tab: a sheet of glass with live pictures of the open windows. It lives in the taskbar because it must be there at once, but its
+//! window and pictures exist only while it is open.
+use crate::{bar, glass::{self, font, inside, pal, rc, Canvas}, rt::*};
+use windows_sys::Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, System::LibraryLoader::GetModuleHandleW, UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*}};
+
+/// To the taskbar's main window: move on by wparam (opens the sheet), another key, Alt was let go.
+pub const WM_STEP: u32 = WM_APP + 40;
+pub const WM_KEY: u32 = WM_APP + 41;
+pub const WM_END: u32 = WM_APP + 42;
+struct Card { h: HWND, title: W, icon: Vec<u32>, pic: isize, r: RECT }
+/// `up`: Alt+Tab is on, as the keyboard hook sees it. `order`: windows by last use.
+struct Sw { h: HWND, live: HWND, cards: Vec<Card>, sel: usize, up: bool, order: Vec<HWND>, at: (i32, i32), size: (i32, i32), mon: RECT, dpi: i32, hot: usize }
+static mut S: Sw = Sw { h: null_mut(), live: null_mut(), cards: vec![], sel: 0, up: false, order: vec![], at: (0, 0), size: (0, 0), mon: RECT { left: 0, top: 0, right: 0, bottom: 0 }, dpi: 96, hot: usize::MAX };
+pub unsafe fn front() -> HWND { S.order.first().copied().unwrap_or(null_mut()) }
+pub unsafe fn noted(h: HWND) { if h.is_null() { return; } S.order.retain(|&o| o != h && IsWindow(o) != 0); S.order.insert(0, h); }
+/// From the keyboard hook: true if the key belongs to the switcher.
+pub unsafe fn keys(main: HWND, v: u16, down: bool, alt: bool) -> bool {
+    if v == VK_TAB && down && alt && GetAsyncKeyState(VK_CONTROL as i32) >= 0 {
+        if !S.up { S.up = true; // Without another key in between, letting Alt go would open the menu of the program in front.
+            let mut i: [INPUT; 2] = zeroed(); for (q, f) in i.iter_mut().zip([0, KEYEVENTF_KEYUP]) { q.r#type = INPUT_KEYBOARD; q.Anonymous.ki.wVk = 0xE8; q.Anonymous.ki.dwFlags = f; } SendInput(2, i.as_ptr(), size_of::<INPUT>() as i32); }
+        PostMessageW(main, WM_STEP, if GetAsyncKeyState(VK_SHIFT as i32) < 0 { usize::MAX } else { 1 }, 0); return true;
+    }
+    if !S.up { return false; }
+    if matches!(v, VK_MENU | VK_LMENU | VK_RMENU) { if !down { S.up = false; PostMessageW(main, WM_END, 0, 0); } return false; }
+    if matches!(v, VK_ESCAPE | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_DELETE | VK_RETURN | VK_TAB | 87) { if down { PostMessageW(main, WM_KEY, v as usize, 0); } return true; } false
+}
+fn px(v: i32) -> i32 { unsafe { v * S.dpi / 96 } }
+unsafe fn cols() -> i32 { let n = S.cards.len() as i32; let most = ((S.mon.right - S.mon.left - px(80)) / px(320)).max(1); let mut c = n.min(most); if n > most { while c > 1 && (n + c - 2) / (c - 1) == (n + c - 1) / c { c -= 1; } } c.max(1) }
+unsafe fn open() -> bool {
+    let all = bar::windows(); if all.is_empty() { return false; } let mut v: Vec<HWND> = S.order.iter().copied().filter(|h| all.contains(h)).collect(); v.extend(all.iter().filter(|h| !S.order.contains(h)));
+    let mut p = zeroed(); GetCursorPos(&mut p); let m = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST); let (mut dx, mut dy) = (96, 96); GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy); let mut mi: MONITORINFO = zeroed(); mi.cbSize = size_of::<MONITORINFO>() as u32; GetMonitorInfoW(m, &mut mi); S.dpi = dx as i32; S.mon = mi.rcMonitor;
+    S.cards = v.into_iter().map(|h| { let (title, icon) = bar::about(h); Card { h, title, icon, pic: 0, r: zeroed() } }).collect(); let fit = { let c = ((S.mon.right - S.mon.left - px(80)) / px(320)).max(1); let r = ((S.mon.bottom - S.mon.top - px(160)) / px(242)).max(1); (c * r) as usize }; S.cards.truncate(fit);
+    S.h = glass::window("FeatherSwitch", proc, false); let c = uz("FeatherLive"); let mut wc: WNDCLASSW = zeroed(); wc.lpfnWndProc = Some(DefWindowProcW); wc.hInstance = GetModuleHandleW(null()); wc.lpszClassName = c.as_ptr(); RegisterClassW(&wc);
+    // Live pictures can't be drawn into a see-through window, so they go into an empty one lying exactly on top.
+    S.live = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED, c.as_ptr(), null(), WS_POPUP, 0, 0, 1, 1, null_mut(), null_mut(), null_mut(), null()); SetLayeredWindowAttributes(S.live, 0, 255, LWA_ALPHA); place(); S.sel = 0; true
+}
+/// Finds a place for each card and for its live picture.
+unsafe fn place() {
+    let n = S.cards.len() as i32; let c = cols(); let rows = (n + c - 1) / c; let e = px(26); let (w, h) = (c * px(320) + px(20), rows * px(242) + px(20)); S.size = (w + 2 * e, h + 2 * e); S.at = ((S.mon.left + S.mon.right - S.size.0) / 2, (S.mon.top + S.mon.bottom - S.size.1) / 2);
+    SetWindowPos(S.live, HWND_TOPMOST, S.at.0, S.at.1, S.size.0, S.size.1, SWP_NOACTIVATE);
+    for (i, k) in S.cards.iter_mut().enumerate() {
+        let i = i as i32; let row = i / c; let short = if row == rows - 1 { (c - (n - row * c)) * px(320) / 2 } else { 0 }; let (x, y) = (e + px(16) + short + (i % c) * px(320), e + px(12) + row * px(242)); k.r = rc(x, y, x + px(308), y + px(234));
+        if k.pic == 0 && DwmRegisterThumbnail(S.live, k.h, &mut k.pic) < 0 { k.pic = 0; } if k.pic == 0 { continue; } let mut z: SIZE = zeroed(); DwmQueryThumbnailSourceSize(k.pic, &mut z); if z.cx < 1 || z.cy < 1 { continue; }
+        let (aw, ah) = (px(292), px(184)); let f = (aw as f32 / z.cx as f32).min(ah as f32 / z.cy as f32); let (tw, th) = ((z.cx as f32 * f) as i32, (z.cy as f32 * f) as i32); let (tx, ty) = (x + px(8) + (aw - tw) / 2, y + px(40) + (ah - th) / 2);
+        let mut d: DWM_THUMBNAIL_PROPERTIES = zeroed(); d.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE; d.rcDestination = rc(tx, ty, tx + tw, ty + th); d.fVisible = 1; DwmUpdateThumbnailProperties(k.pic, &d);
+    }
+}
+unsafe fn cross(r: &RECT) -> RECT { rc(r.right - px(34), r.top + px(6), r.right - px(8), r.top + px(32)) }
+unsafe fn draw(first: bool) {
+    let k = pal(); let mut c = Canvas::new(S.size.0, S.size.1, S.at.0, S.at.1, S.mon); let e = px(26); let r = rc(e, e, S.size.0 - e, S.size.1 - e); c.glass(&r, px(28), px(24));
+    for (i, a) in S.cards.iter().enumerate() {
+        let r = a.r; let sel = i == S.sel; c.fill(&r, px(16), k.ink, if sel || i == S.hot { k.hot } else { k.card }); if sel { c.ring(&r, px(16), px(2) as f32, k.accent, 256); }
+        let n = bar::icon_size(); c.pic(&a.icon, n, n, &rc(r.left + px(12), r.top + px(9), r.left + px(34), r.top + px(31)), 0, 256); c.line(font(px(13), 600), &a.title, &rc(r.left + px(42), r.top + px(4), r.right - px(40), r.top + px(36)), k.text);
+        let q = cross(&r); if sel || i == S.hot { c.mid(font(px(11), 0), &[0xE711], &q, k.text); } else if i < 9 { c.mid(font(px(12), 400), &u(&format!("{}", i + 1)), &q, k.dim); }
+        if a.pic == 0 || IsIconic(a.h) != 0 { c.pic(&a.icon, n, n, &rc((r.left + r.right) / 2 - px(24), r.top + px(108), (r.left + r.right) / 2 + px(24), r.top + px(156)), 0, 256); }
+    }
+    if first { let m = (r.top + r.bottom) / 2; glass::grow(S.h, &c, &rc(r.left + (r.right - r.left) / 8, m - (r.bottom - r.top) * 3 / 8, r.right - (r.right - r.left) / 8, m + (r.bottom - r.top) * 3 / 8), &r, px(28), px(24)); SetWindowPos(S.live, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW); } else { c.show(S.h, 255); }
+}
+/// `by` steps on; `row`: whole rows.
+pub unsafe fn step(by: i32, row: i32) { let first = S.h.is_null(); if first && !open() { S.up = false; return; } let n = S.cards.len() as i32; if n == 0 { return; } S.sel = (S.sel as i32 + by + row * cols()).rem_euclid(n) as usize; draw(first); if first && !S.up && !cfg!(feature = "hidden-desktop-tests") { end(true); } }
+pub unsafe fn key(v: u16) { if S.h.is_null() { return; } match v { VK_LEFT => step(-1, 0), VK_RIGHT | VK_TAB => step(1, 0), VK_UP => step(0, -1), VK_DOWN => step(0, 1), VK_RETURN => { S.up = false; end(true); } VK_DELETE | 87 => shut(S.sel), _ => { S.up = false; end(false); } } }
+unsafe fn shut(i: usize) { let Some(c) = S.cards.get(i) else { return }; PostMessageW(c.h, WM_CLOSE, 0, 0); if c.pic != 0 { DwmUnregisterThumbnail(c.pic); } S.cards.remove(i); if S.cards.is_empty() { S.up = false; end(false); return; } S.sel = S.sel.min(S.cards.len() - 1); place(); draw(false); }
+pub unsafe fn end(go: bool) {
+    if S.h.is_null() { return; } let to = S.cards.get(S.sel).map_or(null_mut(), |c| c.h); for c in S.cards.drain(..) { if c.pic != 0 { DwmUnregisterThumbnail(c.pic); } } DestroyWindow(S.live); DestroyWindow(S.h); S.h = null_mut(); S.live = null_mut(); S.cards = vec![]; S.hot = usize::MAX;
+    if go && !to.is_null() { bar::activate(to); noted(to); }
+}
+unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let (x, y) = (l as i16 as i32, (l >> 16) as i16 as i32); let at = || S.cards.iter().position(|c| inside(&c.r, x, y));
+    match m { WM_MOUSEACTIVATE => MA_NOACTIVATE as isize, WM_MOUSEMOVE => { let n = at().unwrap_or(usize::MAX); if n != S.hot { S.hot = n; draw(false); } 0 } WM_LBUTTONUP | WM_MBUTTONUP => { if let Some(i) = at() { if m == WM_MBUTTONUP || inside(&cross(&S.cards[i].r), x, y) { shut(i); } else { S.sel = i; S.up = false; end(true); } } 0 } _ => DefWindowProcW(h, m, w, l) }
+}

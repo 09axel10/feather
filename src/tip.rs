@@ -5,6 +5,7 @@ use windows_sys::Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, UI::WindowsA
 struct Tip { h: HWND, text: W, pic: isize, font: HFONT, bold: HFONT, toast: HWND, msg: Option<Toast>, dpi: i32 }
 static mut T: Tip = Tip { h: null_mut(), text: vec![], pic: 0, font: null_mut(), bold: null_mut(), toast: null_mut(), msg: None, dpi: 96 };
 
+unsafe fn round(dc: HDC, r: &RECT, c: u32, d: i32) { SetDCBrushColor(dc, c); SetDCPenColor(dc, c); SelectObject(dc, GetStockObject(DC_BRUSH)); SelectObject(dc, GetStockObject(DC_PEN)); RoundRect(dc, r.left, r.top, r.right, r.bottom, d, d); }
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         WM_PAINT => {
@@ -43,8 +44,8 @@ unsafe extern "system" fn list_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             let k = if theme::system_dark() { &theme::DARK } else { &theme::LIGHT }; let p = |v: i32| v * L.dpi / 96; let mut ps: PAINTSTRUCT = zeroed(); let dc = BeginPaint(h, &mut ps); let mut c: RECT = zeroed(); GetClientRect(h, &mut c); let mid = DT_SINGLELINE | DT_VCENTER;
             let mem = CreateCompatibleDC(dc); let b = CreateCompatibleBitmap(dc, c.right, c.bottom); let o = SelectObject(mem, b as _); fill(mem, c, k.panel);
             for (i, t) in L.items.iter().enumerate() {
-                let r = cell(i); let hot = i == L.hot; if hot { crate::start::round(mem, &r, k.hot, p(8)); } text(mem, T.font, &t.1, rc(r.left + p(10), r.top, r.right - if hot { p(34) } else { p(10) }, r.top + p(34)), k.text, mid);
-                if hot { let q = cross(&r); if L.x { crate::start::round(mem, &q, 0x2311e8, p(6)); } text(mem, L.glyph, &[0xE8BB], q, if L.x { 0xffffff } else { k.text }, mid | DT_CENTER); }
+                let r = cell(i); let hot = i == L.hot; if hot { round(mem, &r, k.hot, p(8)); } text(mem, T.font, &t.1, rc(r.left + p(10), r.top, r.right - if hot { p(34) } else { p(10) }, r.top + p(34)), k.text, mid);
+                if hot { let q = cross(&r); if L.x { round(mem, &q, 0x2311e8, p(6)); } text(mem, L.glyph, &[0xE8BB], q, if L.x { 0xffffff } else { k.text }, mid | DT_CENTER); }
             }
             BitBlt(dc, 0, 0, c.right, c.bottom, mem, 0, 0, SRCCOPY); SelectObject(mem, o); DeleteObject(b as _); DeleteDC(mem); EndPaint(h, &ps); 0
         }
@@ -100,10 +101,8 @@ pub unsafe fn show(a: RECT, label: &[u16], win: HWND, dpi: i32) {
     SetWindowPos(T.h, HWND_TOPMOST, x, a.top - h - p(8), w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW); InvalidateRect(T.h, null(), 0);
 }
 pub unsafe fn hide() { if T.pic != 0 { DwmUnregisterThumbnail(T.pic); T.pic = 0; } if !T.h.is_null() { ShowWindow(T.h, SW_HIDE); } }
-/// Hides the label by itself after a moment (used when the volume changes).
-pub unsafe fn fade(ms: u32) { if !T.h.is_null() { SetTimer(T.h, 1, ms, None); } }
-/// A program's notification, in the corner above the bar at `x`, `y`.
-pub unsafe fn toast(t: Toast, x: i32, y: i32, dpi: i32) {
+/// A program's notification, above the pill.
+pub unsafe fn toast(t: Toast, over: &RECT, mon: RECT, dpi: i32) {
     fonts(dpi); if T.toast.is_null() { T.toast = window(true); } T.msg = Some(t); let p = |v: i32| v * dpi / 96; let (w, h) = (p(340), p(96));
-    SetWindowPos(T.toast, HWND_TOPMOST, x - w - p(10), y - h - p(10), w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW); InvalidateRect(T.toast, null(), 0); SetTimer(T.toast, 1, 7000, None);
+    let x = ((over.left + over.right - w) / 2).clamp(mon.left + p(10), (mon.right - w - p(10)).max(mon.left + p(10))); SetWindowPos(T.toast, HWND_TOPMOST, x, over.top - h - p(10), w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW); InvalidateRect(T.toast, null(), 0); SetTimer(T.toast, 1, 7000, None);
 }

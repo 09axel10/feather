@@ -70,14 +70,23 @@ fn split_args(l: &[u16]) -> Vec<W> {
 pub unsafe fn no_typing() { use windows_sys::Win32::System::LibraryLoader::*; if let Some(f) = GetProcAddress(LoadLibraryExA(b"imm32.dll\0".as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32), b"ImmDisableIME\0".as_ptr()) { core::mem::transmute::<_, unsafe extern "system" fn(u32) -> i32>(f)(u32::MAX); } }
 
 /// Runs a closure on a new thread.
-pub fn spawn<F: FnOnce() + Send + 'static>(f: F) {
+pub fn spawn<F: FnOnce() + Send + 'static>(f: F) -> bool {
     unsafe extern "system" fn tramp(p: *mut c_void) -> u32 { let f = Box::from_raw(p as *mut Box<dyn FnOnce()>); f(); 0 }
     let b: Box<Box<dyn FnOnce()>> = Box::new(Box::new(f));
     unsafe {
         let p = Box::into_raw(b);
         let h = CreateThread(null(), 256 * 1024, Some(tramp), p as _, STACK_SIZE_PARAM_IS_A_RESERVATION, null_mut());
-        if h.is_null() { drop(Box::from_raw(p)); } else { CloseHandle(h); }
+        if h.is_null() { drop(Box::from_raw(p)); } else { CloseHandle(h); } !h.is_null()
     }
+}
+/// Runs `f` for every number below `jobs` on up to `threads` threads, this one included, and waits for all of it.
+pub fn par(jobs: usize, threads: usize, f: &(dyn Fn(usize) + Sync)) {
+    use core::sync::atomic::{AtomicUsize, Ordering::*}; struct S<'a> { f: &'a (dyn Fn(usize) + Sync), next: AtomicUsize, jobs: usize, left: AtomicUsize }
+    fn work(s: &S) { loop { let i = s.next.fetch_add(1, Relaxed); if i >= s.jobs { break; } (s.f)(i); } }
+    let s = S { f, next: AtomicUsize::new(0), jobs, left: AtomicUsize::new(0) }; let p = &s as *const S as usize;
+    // `s` outlives the threads: nothing leaves this function before the last one has let go of it.
+    for _ in 1..threads.min(jobs) { s.left.fetch_add(1, SeqCst); if !spawn(move || unsafe { let s = &*(p as *const S<'static>); work(s); s.left.fetch_sub(1, SeqCst); }) { s.left.fetch_sub(1, SeqCst); } }
+    work(&s); while s.left.load(SeqCst) > 0 { unsafe { Sleep(1); } }
 }
 
 pub type W = Vec<u16>;

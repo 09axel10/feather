@@ -1,7 +1,7 @@
 //! Start menu: all apps, search and power. It runs as its own process only while it is open, so it uses no memory
 //! when closed. Names and icons come from a small cache file that a short-lived `--index` process keeps up to date.
-use crate::{bar::{fill, rc, smooth, text}, fs, helper::{self, add}, rt::*, shell, theme::{self, Colors}};
-use windows_sys::Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, Security::*, Storage::FileSystem::*, System::{Com::*, Power::SetSuspendState, Shutdown::*, Threading::*, WindowsProgramming::GetUserNameW}, UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::{Common::{ITEMIDLIST, STRRET}, *}, WindowsAndMessaging::*}};
+use crate::{fs, glass::{pal, rc}, helper::{self, add}, rt::*, sheet::{self, Field, Ui, View, BODY, BOLD, HEAD, SMALL}, shell};
+use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, Security::*, Storage::FileSystem::*, System::{Com::*, Power::SetSuspendState, Shutdown::*, Threading::*, WindowsProgramming::GetUserNameW}, UI::{Input::KeyboardAndMouse::*, Shell::{Common::{ITEMIDLIST, STRRET}, *}, WindowsAndMessaging::*}};
 use windows_sys::core::GUID;
 
 const IID_FOLDER: GUID = guid(0x000214E6, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
@@ -78,14 +78,9 @@ pub unsafe fn index() {
 /// `group`: the Start menu folder it is in, as an index into `St::groups`.
 struct App { name: W, id: W, icon: usize, group: Option<usize> }
 #[derive(Clone, PartialEq)]
-enum Act { None, App(usize), File(W), Setting(usize), Run, Find, Power, Folder(usize), Me, Group(usize) }
-struct Row { r: RECT, a: Act, head: W }
-/// `groups`: folders by name, and whether they are open.
-struct St { h: HWND, edit: HWND, dpi: i32, font: HFONT, bold: HFONT, glyph: HFONT, small: HFONT, dark: bool, raw: Vec<u8>, apps: Vec<App>, groups: Vec<(W, bool)>, files: Vec<W>, rows: Vec<Row>, foot: Vec<(RECT, Act)>, q: W, sel: usize, hover: Act, scroll: i32, height: i32, busy: bool, track: bool }
-static mut ST: *mut St = null_mut();
-fn st() -> &'static mut St { unsafe { &mut *ST } }
-fn colors() -> &'static Colors { if st().dark { &theme::DARK } else { &theme::LIGHT } }
-fn px(v: i32) -> i32 { v * st().dpi / 96 }
+enum Act { App(usize), File(W), Setting(usize), Run, Find, Sum, Group(usize) }
+/// `at`: which page of the menu is open (a folder), `list`: names below each other instead of tiles.
+struct St { raw: Vec<u8>, apps: Vec<App>, groups: Vec<W>, files: Vec<W>, items: Vec<(Act, W, W)>, f: Field, sel: usize, at: Option<usize>, list: bool, busy: bool, pos: f32, to: f32, me: W }
 const WM_INDEXED: u32 = WM_APP + 1;
 const WM_FILES: u32 = WM_APP + 2;
 
@@ -98,16 +93,18 @@ const SETTINGS: [(&str, &str, &str); 26] = [
     ("Date and time", "ms-settings:dateandtime", "timedate.cpl"), ("Language and region", "ms-settings:regionlanguage", "intl.cpl"), ("Accounts, sign-in", "ms-settings:yourinfo", "netplwiz.exe"), ("Accessibility", "ms-settings:easeofaccess", "control.exe|/name Microsoft.EaseOfAccessCenter"),
     ("About this PC, system", "ms-settings:about", "sysdm.cpl"), ("Device Manager", "devmgmt.msc", "devmgmt.msc"), ("Task Manager", "taskmgr.exe", "taskmgr.exe"), ("Control Panel", "control.exe", "control.exe"), ("Firewall", "firewall.cpl", "firewall.cpl"), ("Disk Management", "diskmgmt.msc", "diskmgmt.msc"),
 ];
-const FOLDERS: [(&str, u16); 4] = [("Documents", 0xE8A5), ("Downloads", 0xE896), ("Pictures", 0xE8B9), ("", 0xE713)];
+const PLACES: [(&str, u16); 4] = [("Documents", 0xE8A5), ("Downloads", 0xE896), ("Pictures", 0xE8B9), ("", 0xE713)];
 
+impl St {
 /// False if nothing changed.
-unsafe fn load() -> bool {
-    let s = st(); let b = fs::read(&cache(), 64 << 20).unwrap_or_default(); let mut v = vec![]; if !b.starts_with(b"FAP3") || b == s.raw { return false; } let mut groups: Vec<(W, bool)> = vec![];
+unsafe fn load(&mut self) -> bool {
+    let s = self; let b = fs::read(&cache(), 64 << 20).unwrap_or_default(); let mut v = vec![]; if !b.starts_with(b"FAP3") || b == s.raw { return false; } let mut groups: Vec<W> = vec![];
     let mut i = 4; let word = |i: &mut usize| -> Option<W> { let n = u16::from_le_bytes([*b.get(*i)?, *b.get(*i + 1)?]) as usize; let t = b.get(*i + 2..*i + 2 + n * 2)?; *i += 2 + n * 2; Some(t.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect()) };
     while let (Some(name), Some(id), Some(f)) = (word(&mut i), word(&mut i), word(&mut i)) { if i + ICON > b.len() { break; }
-        let group = if f.is_empty() { None } else { Some(groups.iter().position(|g| g.0 == f).unwrap_or_else(|| { let open = s.groups.iter().any(|g| g.0 == f && g.1); groups.push((f, open)); groups.len() - 1 })) };
+        let group = if f.is_empty() { None } else { Some(groups.iter().position(|g| *g == f).unwrap_or_else(|| { groups.push(f); groups.len() - 1 })) };
         v.push(App { name, id, icon: i, group }); i += ICON; }
-    s.apps = v; s.raw = b; s.groups = groups; true
+    s.apps = v; s.raw = b; s.groups = groups; s.at = None; true
+}
 }
 /// How well `name` fits the query: 0 = not at all.
 fn score(q: &[u16], name: &[u16]) -> i64 {
@@ -120,125 +117,125 @@ fn score(q: &[u16], name: &[u16]) -> i64 {
 }
 fn is_word(c: u16) -> bool { c > 127 || (c as u8).is_ascii_alphanumeric() }
 
-unsafe fn build() {
-    let s = st(); let w = { let mut c: RECT = zeroed(); GetClientRect(s.h, &mut c); c.right }; let mut v: Vec<Row> = vec![]; let mut y = 0; let q = low(&s.q); let q: W = { let a = q.iter().position(|&c| c != 32).unwrap_or(q.len()); let b = q.iter().rposition(|&c| c != 32).map_or(a, |i| i + 1); q[a..b.max(a)].to_vec() };
-    let head = |v: &mut Vec<Row>, y: &mut i32, t: &str| { v.push(Row { r: rc(px(20), *y, w - px(20), *y + px(32)), a: Act::None, head: u(t) }); *y += px(32); };
-    let row = |v: &mut Vec<Row>, y: &mut i32, a: Act| { v.push(Row { r: rc(px(12), *y, w - px(12), *y + px(40)), a, head: vec![] }); *y += px(40); };
-    if q.is_empty() {
-        if s.apps.is_empty() { head(&mut v, &mut y, "Finding your apps..."); } let mut last = 0;
-        let mut top: Vec<(&W, Act)> = s.apps.iter().enumerate().filter(|a| a.1.group.is_none()).map(|(i, a)| (&a.name, Act::App(i))).chain(s.groups.iter().enumerate().map(|(i, g)| (&g.0, Act::Group(i)))).collect(); top.sort_by(|a, b| fs::natcmp(a.0, b.0));
-        for (name, a) in top {
-            let c = name.first().map_or(35, |&c| if (48..58).contains(&c) || !is_word(c) { 35 } else { lower(c) }); if c != last { last = c; let t = String::from_utf16_lossy(&[c]).to_uppercase(); head(&mut v, &mut y, &t); }
-            let g = if let Act::Group(g) = a { Some(g) } else { None }; row(&mut v, &mut y, a);
-            if let Some(g) = g { if s.groups[g].1 { for i in 0..s.apps.len() { if s.apps[i].group == Some(g) { row(&mut v, &mut y, Act::App(i)); if let Some(r) = v.last_mut() { r.r.left += px(28); } } } } }
+const W0: i32 = 638;
+const TOP: i32 = 76;
+const VIEW: i32 = 452;
+const TILE: (i32, i32) = (100, 90);
+const ROW: i32 = 44;
+/// Parts that can be clicked: items from 1000 on, the rest by number.
+const ITEMS: u32 = 1000;
+impl St {
+    /// Fills the list with what fits the typed text, or with the page that is open.
+    unsafe fn build(&mut self) {
+        let s = self; let mut v: Vec<(Act, W, W)> = vec![]; let q = low(&s.f.text); let q: W = { let a = q.iter().position(|&c| c != 32).unwrap_or(q.len()); let b = q.iter().rposition(|&c| c != 32).map_or(a, |i| i + 1); q[a..b.max(a)].to_vec() };
+        if q.is_empty() {
+            if let Some(g) = s.at { v = s.apps.iter().enumerate().filter(|a| a.1.group == Some(g)).map(|(i, a)| (Act::App(i), a.name.clone(), vec![])).collect(); }
+            else { v = s.apps.iter().enumerate().filter(|a| a.1.group.is_none()).map(|(i, a)| (Act::App(i), a.name.clone(), vec![])).chain(s.groups.iter().enumerate().map(|(i, g)| (Act::Group(i), g.clone(), vec![]))).collect(); v.sort_by(|a, b| fs::natcmp(&a.1, &b.1)); }
+        } else {
+            let mut hits: Vec<(i64, (Act, W, W))> = vec![]; if let Some(r) = sum(&q) { v.push((Act::Sum, r, u("Enter copies the result"))); }
+            for (i, a) in s.apps.iter().enumerate() { let mut n = score(&q, &a.name); if n > 0 { if a.name.len() > 9 && is(&a.name[..9], "uninstall") { n -= 90; } hits.push((n, (Act::App(i), a.name.clone(), a.group.map_or(vec![], |g| s.groups[g].clone())))); } }
+            for (i, a) in SETTINGS.iter().enumerate() { let n = score(&q, &u(a.0)); if n >= 200 { hits.push((n - 60, (Act::Setting(i), u(a.0), u("Settings")))); } }
+            hits.sort_by_key(|x| -x.0); v.extend(hits.into_iter().take(12).map(|h| h.1)); let mut files: Vec<(i64, &W)> = s.files.iter().filter_map(|f| { let n = score(&q, base(f)); if n > 0 { Some((n * 1000 - f.len() as i64, f)) } else { None } }).collect(); files.sort_by_key(|x| -x.0);
+            v.extend(files.into_iter().take(8).map(|(_, f)| (Act::File(f.clone()), base(f).to_vec(), parent(f)))); let t = String::from_utf16_lossy(&s.f.text); v.push((Act::Find, u(&format!("Search all your files for \"{}\"", t)), vec![])); v.push((Act::Run, u(&format!("Run \"{}\"", t)), vec![]));
         }
-    } else {
-        let mut hits: Vec<(i64, Act)> = vec![];
-        for (i, a) in s.apps.iter().enumerate() { let mut n = score(&q, &a.name); if n > 0 { if a.name.len() > 9 && is(&a.name[..9], "uninstall") { n -= 90; } hits.push((n, Act::App(i))); } }
-        for (i, a) in SETTINGS.iter().enumerate() { let n = score(&q, &u(a.0)); if n >= 200 { hits.push((n - 60, Act::Setting(i))); } }
-        hits.sort_by_key(|x| -x.0); hits.truncate(12); let mut files: Vec<(i64, &W)> = s.files.iter().filter_map(|f| { let n = score(&q, base(f)); if n > 0 { Some((n * 1000 - f.len() as i64, f)) } else { None } }).collect(); files.sort_by_key(|x| -x.0);
-        if !hits.is_empty() { head(&mut v, &mut y, "Best match"); for (_, a) in hits { row(&mut v, &mut y, a); } }
-        if !files.is_empty() { head(&mut v, &mut y, "Files"); for (_, f) in files.into_iter().take(8) { row(&mut v, &mut y, Act::File(f.clone())); } }
-        head(&mut v, &mut y, "More"); row(&mut v, &mut y, Act::Find); row(&mut v, &mut y, Act::Run);
+        s.items = v; s.sel = 0; s.pos = 0.0; s.to = 0.0; sheet::again();
     }
-    s.height = y + px(8); s.rows = v; s.sel = s.rows.iter().position(|r| r.a != Act::None).unwrap_or(0); s.scroll = 0; InvalidateRect(s.h, null(), 0);
-}
-/// Opens or closes a folder and keeps it, and as much of its content as fits, in sight.
-unsafe fn toggle(g: usize) {
-    let s = st(); let old = s.scroll; s.groups[g].1 = !s.groups[g].1; build(); s.scroll = old; scroll(0);
-    if let Some(i) = s.rows.iter().position(|r| r.a == Act::Group(g)) { s.sel = i; let n = if s.groups[g].1 { s.apps.iter().filter(|a| a.group == Some(g)).count() } else { 0 }; let v = view(); let (t, b) = (s.rows[i].r.top, s.rows[i + n].r.bottom + px(4)); let more = b - s.scroll - (v.bottom - v.top); if more > 0 { scroll(more.min(t - px(4) - s.scroll)); } }
-    InvalidateRect(s.h, null(), 0);
-}
-unsafe fn view() -> RECT { let mut c: RECT = zeroed(); GetClientRect(st().h, &mut c); rc(0, px(64), c.right, c.bottom - px(52)) }
-unsafe fn scroll(by: i32) { let s = st(); let v = view(); let n = (s.scroll + by).clamp(0, (s.height - (v.bottom - v.top)).max(0)); if n != s.scroll { s.scroll = n; InvalidateRect(s.h, null(), 0); } }
-unsafe fn label(a: &Act) -> (W, W) {
-    let s = st(); let q = String::from_utf16_lossy(&s.q);
-    match a { Act::App(i) => (s.apps[*i].name.clone(), s.apps[*i].group.filter(|_| !s.q.is_empty()).map_or(vec![], |g| s.groups[g].0.clone())), Act::Group(g) => (s.groups[*g].0.clone(), vec![]), Act::File(f) => (base(f).to_vec(), parent(f)), Act::Setting(i) => (u(SETTINGS[*i].0), u("Settings")), Act::Find => (u(&format!("Search all your files for \"{}\"", q)), vec![]), Act::Run => (u(&format!("Run \"{}\"", q)), vec![]), _ => (vec![], vec![]) }
-}
-unsafe fn pic(dc: HDC, mem: HDC, at: usize, x: i32, y: i32, z: i32, bg: u32) {
-    let s = st(); let i = info(PX); let mut bits = null_mut(); let b = CreateDIBSection(null_mut(), &i, DIB_RGB_COLORS, &mut bits, null_mut(), 0); if b.is_null() { return; }
-    memcpy(bits as _, s.raw[at..].as_ptr(), ICON); let o = SelectObject(mem, b as _); smooth(dc, x, y, z, PX, bg, |m| { AlphaBlend(m, 0, 0, PX, PX, mem, 0, 0, PX, PX, BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: 1 }); }); SelectObject(mem, o); DeleteObject(b as _);
-}
-pub unsafe fn round(dc: HDC, r: &RECT, c: u32, d: i32) { SetDCBrushColor(dc, c); SetDCPenColor(dc, c); SelectObject(dc, GetStockObject(DC_BRUSH)); SelectObject(dc, GetStockObject(DC_PEN)); RoundRect(dc, r.left, r.top, r.right, r.bottom, d, d); }
-unsafe fn paint(dc: HDC) {
-    let s = st(); let k = colors(); let mut c: RECT = zeroed(); GetClientRect(s.h, &mut c); fill(dc, c, k.panel); let v = view(); let mid = DT_SINGLELINE | DT_VCENTER;
-    round(dc, &rc(px(16), px(16), c.right - px(16), px(52)), k.field, px(8)); text(dc, s.glyph, &[0xE721], rc(px(16), px(16), px(52), px(52)), k.dim, mid | DT_CENTER);
-    IntersectClipRect(dc, 0, v.top, c.right, v.bottom); let mem = CreateCompatibleDC(dc);
-    for (n, w) in s.rows.iter().enumerate() {
-        let r = rc(w.r.left, w.r.top + v.top - s.scroll, w.r.right, w.r.bottom + v.top - s.scroll); if r.bottom < v.top || r.top > v.bottom { continue; }
-        if w.a == Act::None { text(dc, s.bold, &w.head, r, k.dim, mid); continue; }
-        let bg = if n == s.sel { k.sel } else if w.a == s.hover { k.hot } else { k.panel };
-        if n == s.sel || w.a == s.hover { round(dc, &r, if n == s.sel { k.sel } else { k.hot }, px(8)); }
-        let (t, sub) = label(&w.a);
-        match w.a { Act::App(i) => pic(dc, mem, s.apps[i].icon, r.left + px(10), r.top + px(8), px(24), bg),
-            Act::Group(g) => { text(dc, s.glyph, &[0xE8D5], rc(r.left + px(10), r.top, r.left + px(34), r.bottom), 0x4dc4ff, mid | DT_CENTER); text(dc, s.small, &[if s.groups[g].1 { 0xE70D } else { 0xE76C }], rc(r.right - px(36), r.top, r.right - px(8), r.bottom), k.dim, mid | DT_CENTER); }
-            _ => text(dc, s.glyph, &[match w.a { Act::File(_) => 0xE8A5, Act::Setting(_) => 0xE713, Act::Find => 0xE721, _ => 0xE768 }], rc(r.left + px(10), r.top, r.left + px(34), r.bottom), k.dim, mid | DT_CENTER) }
-        let split = if sub.is_empty() { r.right - px(10) } else { r.left + (r.right - r.left) * 6 / 10 }; text(dc, s.font, &t, rc(r.left + px(46), r.top, split, r.bottom), k.text, mid); text(dc, s.font, &sub, rc(split + px(8), r.top, r.right - px(10), r.bottom), k.dim, mid | DT_RIGHT);
+    fn tiles(&self) -> bool { self.f.text.is_empty() && !self.list }
+    fn head(&self) -> i32 { if self.at.is_some() && self.f.text.is_empty() { 44 } else { 0 } }
+    /// Where an item is, in the scrolled content.
+    fn place(&self, i: usize) -> (i32, i32, i32, i32) { let i = i as i32; if self.tiles() { let (c, r) = (i % 6, i / 6); (19 + c * TILE.0, r * TILE.1, 19 + (c + 1) * TILE.0, (r + 1) * TILE.1) } else { (18, i * ROW, W0 - 18, (i + 1) * ROW) } }
+    fn all(&self) -> i32 { self.items.len().checked_sub(1).map_or(0, |i| self.place(i).3) + 8 }
+    fn scroll(&mut self, to: i32) { self.to = to.clamp(0, (self.all() - VIEW + self.head()).max(0)) as f32; sheet::moving(); }
+    fn step(&mut self, by: i32) { let n = self.items.len() as i32; if n == 0 { return; } self.sel = (self.sel as i32 + by).clamp(0, n - 1) as usize; let p = self.place(self.sel); let v = VIEW - self.head(); if p.1 < self.to as i32 { self.scroll(p.1); } else if p.3 > self.to as i32 + v { self.scroll(p.3 - v); } sheet::again(); }
+    fn icon(&self, i: usize) -> Vec<u32> { let mut v: Vec<u32> = self.raw[self.apps[i].icon..][..ICON].chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect(); crate::glass::pre(&mut v); v }
+    unsafe fn open(&mut self, g: Option<usize>) { let old = self.at; self.at = g; self.build(); if g.is_none() { if let Some(i) = self.items.iter().position(|x| old.is_some_and(|o| x.0 == Act::Group(o))) { self.sel = i; let p = self.place(i); if p.3 > VIEW { self.scroll(p.3 - VIEW); self.pos = self.to; } } } }
+    unsafe fn act(&mut self, a: Act, admin: bool) {
+        let s = self; let h = sheet::window(); let open = |p: W| { helper::run(h, "open", &[p]); };
+        match a {
+            Act::App(i) => { let id = s.apps[i].id.clone(); if is(&id, "microsoft.windows.explorer") { shell::me(""); } else { helper::run(h, if admin { "admin" } else { "open" }, &[cat(&[&u(APPS), &id])]); } }
+            Act::File(f) => open(f), Act::Setting(i) => setting(i),
+            Act::Run => { helper::run(h, "exec", &[s.f.text.clone(), vec![]]); }
+            Act::Find => { let mut l = cat(&[&[34], &exe(), &u("\" --seek \""), &s.f.text.iter().copied().filter(|&c| c != 34).collect::<W>(), &[34, 0]]); shell::launch(&mut l); }
+            Act::Sum => crate::ui::clip_text(h, &s.items[0].1.clone()),
+            Act::Group(g) => { s.open(Some(g)); return; }
+        }
+        sheet::close();
     }
-    let all = (v.bottom - v.top).max(1); if s.height > all { let g = (all * all / s.height).max(px(24)); let y = v.top + (all - g) * s.scroll / (s.height - all).max(1); round(dc, &rc(c.right - px(7), y, c.right - px(3), y + g), k.dim, px(4)); }
-    DeleteDC(mem); SelectClipRgn(dc, null_mut()); fill(dc, rc(0, v.bottom, c.right, v.bottom + 1), k.line);
-    for (r, a) in &s.foot { if *a == s.hover { round(dc, r, k.hot, px(8)); } match a { Act::Me => { let mut b = [0u16; 260]; let mut n = 260; GetUserNameW(b.as_mut_ptr(), &mut n); text(dc, s.glyph, &[0xE77B], rc(r.left, r.top, r.left + px(36), r.bottom), k.text, mid | DT_CENTER); text(dc, s.font, cut(&b), rc(r.left + px(38), r.top, r.right, r.bottom), k.text, mid); } Act::Power => text(dc, s.glyph, &[0xE7E8], *r, k.text, mid | DT_CENTER), Act::Folder(i) => text(dc, s.glyph, &[FOLDERS[*i].1], *r, k.text, mid | DT_CENTER), _ => {} } }
 }
-unsafe fn open(p: W) { helper::run(st().h, "open", &[p]); }
-unsafe fn setting(i: usize) { let (_, page, old) = SETTINGS[i]; let t = if shell::active() { old } else { page }; match t.split_once('|') { Some((e, a)) => { helper::run(st().h, "exec", &[u(e), u(a)]); } None => open(u(t)) } }
-unsafe fn act(a: Act, admin: bool) {
-    let s = st(); let h = s.h;
-    match a {
-        Act::App(i) => { let id = s.apps[i].id.clone(); if is(&id, "microsoft.windows.explorer") { shell::me(""); } else { helper::run(h, if admin { "admin" } else { "open" }, &[cat(&[&u(APPS), &id])]); } }
-        Act::File(f) => open(f), Act::Setting(i) => setting(i),
-        Act::Run => { helper::run(h, "exec", &[s.q.clone(), vec![]]); }
-        Act::Find => { let mut l = cat(&[&[34], &exe(), &u("\" --find \""), &s.q.iter().copied().filter(|&c| c != 34).collect::<W>(), &[34, 0]]); shell::launch(&mut l); }
-        Act::Folder(3) => setting(0), Act::Folder(i) => open(join(&env("USERPROFILE"), &u(FOLDERS[i].0))),
-        Act::Me => open(env("USERPROFILE")),
-        Act::Power => { power(); return; }
-        Act::Group(g) => { toggle(g); return; }
-        Act::None => return,
+/// Works out a typed sum such as 12*(3+4)/5. Nothing if it is not one.
+fn sum(q: &[u16]) -> Option<W> {
+    struct R<'a>(&'a [u16], usize, bool);
+    impl R<'_> {
+        fn peek(&mut self) -> u16 { while self.0.get(self.1) == Some(&32) { self.1 += 1; } self.0.get(self.1).copied().unwrap_or(0) }
+        fn add(&mut self) -> Option<f64> { let mut a = self.mul()?; loop { match self.peek() { 43 => { self.1 += 1; self.2 = true; a += self.mul()?; } 45 => { self.1 += 1; self.2 = true; a -= self.mul()?; } _ => return Some(a) } } }
+        fn mul(&mut self) -> Option<f64> { let mut a = self.pow()?; loop { match self.peek() { 42 | 120 | 0xd7 => { self.1 += 1; self.2 = true; a *= self.pow()?; } 47 | 0xf7 => { self.1 += 1; self.2 = true; let b = self.pow()?; if b == 0.0 { return None; } a /= b; } _ => return Some(a) } } }
+        fn pow(&mut self) -> Option<f64> { let a = self.one()?; if self.peek() == 94 { self.1 += 1; self.2 = true; let n = self.pow()?; let k = n as i32; if k as f64 != n || !(-300..=300).contains(&k) { return None; } let mut r = 1.0; for _ in 0..k.abs() { r *= a; } return Some(if k < 0 { 1.0 / r } else { r }); } Some(a) }
+        fn one(&mut self) -> Option<f64> {
+            match self.peek() { 45 => { self.1 += 1; return Some(-self.one()?); } 40 => { self.1 += 1; let v = self.add()?; if self.peek() != 41 { return None; } self.1 += 1; return self.end(v); } _ => {} }
+            let (mut v, mut f, mut n) = (0f64, 0f64, 0); while let Some(&c) = self.0.get(self.1) { match c { 48..=57 => { n += 1; if f == 0.0 { v = v * 10.0 + (c - 48) as f64; } else { v += (c - 48) as f64 * f; f /= 10.0; } } 46 | 44 if f == 0.0 => f = 0.1, _ => break } self.1 += 1; } if n == 0 { return None; } self.end(v)
+        }
+        fn end(&mut self, v: f64) -> Option<f64> { if self.peek() == 37 { self.1 += 1; self.2 = true; return Some(v / 100.0); } Some(v) }
     }
-    DestroyWindow(h);
+    let mut r = R(q, 0, false); let v = r.add()?; if r.peek() != 0 || !r.2 || !(-1e15..1e15).contains(&v) { return None; }
+    let neg = v < 0.0; let a = if neg { -v } else { v }; let mut i = a as u64; let mut f = ((a - i as f64) * 1e8 + 0.5) as u64; if f >= 100_000_000 { i += 1; f = 0; } let mut t = format!("{}{}", if neg && (i > 0 || f > 0) { "-" } else { "" }, i); if f > 0 { let d = format!("{:08}", f); t.push('.'); t.push_str(d.trim_end_matches('0')); } Some(u(&t))
 }
+impl View for St {
+    fn size(&mut self) -> (i32, i32) { (W0, 602) }
+    fn draw(&mut self, g: &mut Ui) {
+        let k = pal(); let p = sheet::rounded; g.field(&self.f, "Search apps, settings and files, or type a sum", 0xE721, &g.r(18, 18, W0 - 64, 58)); g.button(16, if self.list { 0xE80A } else { 0xE8FD }, &g.r(W0 - 58, 18, W0 - 18, 58), 1);
+        let mut top = TOP; if let (Some(i), true) = (self.at, self.f.text.is_empty()) { g.button(14, 0xE72B, &g.r(18, TOP - 4, 54, TOP + 32), 2); g.text(HEAD, &self.groups[i].clone(), &g.r(62, TOP - 4, W0 - 30, TOP + 32), k.text); top += 44; }
+        let v = g.r(0, top, W0, TOP + VIEW); g.clip(Some(v)); let off = p(self.pos as i32); if self.apps.is_empty() && self.f.text.is_empty() { g.text(BODY, &u("Finding your apps..."), &g.r(30, top, W0, top + 40), k.dim); }
+        for i in 0..self.items.len() {
+            let q = self.place(i); let mut r = g.r(q.0, q.1 + top, q.2, q.3 + top); r.top -= off; r.bottom -= off; if r.bottom < v.top || r.top > v.bottom { continue; } let id = ITEMS + i as u32; let sel = i == self.sel; let (a, t, sub) = self.items[i].clone();
+            if self.tiles() {
+                let c = rc(r.left + p(3), r.top + p(2), r.right - p(3), r.bottom - p(2)); g.row(&c, 14, id, sel); let x = (r.left + r.right) / 2; let grow = if g.hot == id { p(2) } else { 0 }; let y = r.top + p(12);
+                match a { Act::App(n) => unsafe { let z = self.icon(n); g.c.pic(&z, PX, PX, &rc(x - p(20) - grow, y - grow, x + p(20) + grow, y + p(40) + grow), 0, 256); },
+                    Act::Group(n) => { g.fill(&rc(x - p(21), y - p(1), x + p(21), y + p(41)), 11, k.ink, k.hot); let inn: Vec<usize> = (0..self.apps.len()).filter(|&j| self.apps[j].group == Some(n)).take(4).collect(); for (j, &n) in inn.iter().enumerate() { let (cx, cy) = (x - p(15) + (j as i32 % 2) * p(16), y + p(5) + (j as i32 / 2) * p(16)); unsafe { let z = self.icon(n); g.c.pic(&z, PX, PX, &rc(cx, cy, cx + p(14), cy + p(14)), 0, 256); } } }
+                    _ => {} }
+                g.mid(SMALL, &t, &rc(r.left + p(7), r.bottom - p(32), r.right - p(7), r.bottom - p(8)), k.text);
+            } else {
+                let c = rc(r.left, r.top + p(1), r.right, r.bottom - p(1)); g.row(&c, 12, id, sel); let z = rc(r.left + p(10), r.top + p(8), r.left + p(38), r.bottom - p(8));
+                match a { Act::App(n) => unsafe { let s = self.icon(n); g.c.pic(&s, PX, PX, &z, 0, 256); }, ref o => g.sym(18, match o { Act::Group(_) => 0xE8B7, Act::File(_) => 0xE8A5, Act::Setting(_) => 0xE713, Act::Find => 0xE721, Act::Sum => 0xE8EF, _ => 0xE768 }, &z, k.accent) }
+                let e = if sub.is_empty() { r.right - p(14) } else { r.left + (r.right - r.left) * 6 / 10 }; g.text(if a == Act::Sum { HEAD } else { BODY }, &t, &rc(r.left + p(50), r.top, e, r.bottom), k.text); g.right(SMALL, &sub, &rc(e + p(8), r.top, r.right - p(14), r.bottom), k.dim);
+            }
+        }
+        g.clip(None); let all = p(self.all()); g.thumb(&rc(v.left, v.top, v.right - p(6), v.bottom), all, off);
+        let me = g.r(18, 546, 260, 586); g.row(&me, 40, 3, false); let c = g.r(24, 550, 56, 582); g.fill(&c, 20, k.accent, 256); let first = self.me.first().map_or(vec![], |&c| u(&String::from_utf16_lossy(&[c]).to_uppercase())); g.mid(BOLD, &first, &c, k.on); g.text(BOLD, &self.me.clone(), &g.r(66, 546, 256, 586), k.text);
+        for (i, f) in PLACES.iter().enumerate() { let l = W0 - 18 - 44 * (5 - i as i32); g.button(16, f.1, &g.r(l, 546, l + 40, 586), 10 + i as u32); } g.button(16, 0xE7E8, &g.r(W0 - 62, 546, W0 - 22, 586), 4);
+    }
+    fn click(&mut self, id: u32, right: bool) { unsafe {
+        if id >= ITEMS { let i = (id - ITEMS) as usize; if i >= self.items.len() { return; } self.sel = i; let a = self.items[i].0.clone(); if right { self.menu(a); } else { self.act(a, false); } return; }
+        match id { 1 => { self.list = !self.list; crate::ini::save("start.ini", &[("list", u(if self.list { "1" } else { "0" }))]); self.build(); } 2 => self.open(None), 3 => { helper::run(sheet::window(), "open", &[env("USERPROFILE")]); sheet::close(); } 4 => power(), 13 => { setting(0); sheet::close(); } 10..=12 => { helper::run(sheet::window(), "open", &[join(&env("USERPROFILE"), &u(PLACES[id as usize - 10].0))]); sheet::close(); } _ => {} }
+    } }
+    fn key(&mut self, k: u16) -> bool { unsafe {
+        let n = if self.tiles() { 6 } else { 1 };
+        match k { VK_DOWN => self.step(n), VK_UP => self.step(-n), VK_RIGHT if self.tiles() => self.step(1), VK_LEFT if self.tiles() => self.step(-1), VK_NEXT => self.step(n * 5), VK_PRIOR => self.step(-n * 5),
+            VK_RETURN => { if let Some(a) = self.items.get(self.sel).map(|i| i.0.clone()) { self.act(a, GetKeyState(VK_CONTROL as i32) < 0 && GetKeyState(VK_SHIFT as i32) < 0); } }
+            VK_ESCAPE if !self.f.text.is_empty() => { self.f.take(); self.build(); } VK_ESCAPE | VK_BACK if self.at.is_some() && self.f.text.is_empty() => self.open(None), k => return self.f.key(k) } true
+    } }
+    fn ch(&mut self, c: u16) { if self.f.ch(c) { unsafe { if !self.busy && !self.f.text.is_empty() && self.files.is_empty() { self.busy = true; scan(sheet::window() as usize); } self.build(); } } }
+    fn wheel(&mut self, _: u32, d: i32) { self.scroll(self.to as i32 - d * 90); }
+    fn tick(&mut self) -> bool { sheet::ease(&mut self.pos, self.to) }
+    fn msg(&mut self, m: u32, _: usize, l: isize) { unsafe { match m { WM_INDEXED => if self.load() { self.build(); }, WM_FILES => { self.files = *Box::from_raw(l as *mut Vec<W>); self.busy = false; if !self.f.text.is_empty() { let i = self.sel; self.build(); self.sel = i.min(self.items.len().saturating_sub(1)); } } _ => {} } } }
+}
+unsafe fn setting(i: usize) { let (_, page, old) = SETTINGS[i]; let t = if shell::active() { old } else { page }; let h = sheet::window(); match t.split_once('|') { Some((e, a)) => { helper::run(h, "exec", &[u(e), u(a)]); } None => { helper::run(h, "open", &[u(t)]); } } }
 /// Sign out, restart or shut down, asking open programs to close first as Windows does.
 unsafe fn leave(flags: u32) {
     let mut t = null_mut(); OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut t); let mut p: TOKEN_PRIVILEGES = zeroed(); p.PrivilegeCount = 1; p.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
     LookupPrivilegeValueW(null(), uz("SeShutdownPrivilege").as_ptr(), &mut p.Privileges[0].Luid); AdjustTokenPrivileges(t, 0, &p, 0, null_mut(), null_mut()); CloseHandle(t); ExitWindowsEx(flags, 0x8000_0000);
 }
-unsafe fn power() {
+pub unsafe fn power() {
     let m = CreatePopupMenu(); for (i, t) in ["Lock", "Sleep", "Sign out", "", "Restart", "Shut down"].iter().enumerate() { add(m, i as u32 + 1, t); }
-    let mut p = zeroed(); GetCursorPos(&mut p); let id = TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_BOTTOMALIGN, p.x, p.y, st().h, null()); DestroyMenu(m);
-    if id > 0 { ShowWindow(st().h, SW_HIDE); } match id { 1 => { LockWorkStation(); } 2 => { SetSuspendState(false, false, false); } 3 => leave(EWX_LOGOFF), 5 => leave(EWX_REBOOT | EWX_RESTARTAPPS), 6 => leave(EWX_POWEROFF | EWX_HYBRID_SHUTDOWN), _ => return } DestroyWindow(st().h);
+    let mut p = zeroed(); GetCursorPos(&mut p); let id = TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_BOTTOMALIGN, p.x, p.y, sheet::window(), null()); DestroyMenu(m);
+    if id > 0 { ShowWindow(sheet::window(), SW_HIDE); } match id { 1 => { LockWorkStation(); } 2 => { SetSuspendState(false, false, false); } 3 => leave(EWX_LOGOFF), 5 => leave(EWX_REBOOT | EWX_RESTARTAPPS), 6 => leave(EWX_POWEROFF | EWX_HYBRID_SHUTDOWN), _ => return } sheet::close();
 }
 use windows_sys::Win32::System::Shutdown::LockWorkStation;
-unsafe fn menu(a: Act) {
-    let s = st(); let Act::App(i) = a else { return }; let id = s.apps[i].id.clone(); let onbar = crate::bar::pinned(&id);
+impl St { unsafe fn menu(&mut self, a: Act) {
+    let Act::App(i) = a else { return }; let id = self.apps[i].id.clone(); let onbar = crate::bar::pinned(&id);
     let m = CreatePopupMenu(); add(m, 1, "Open"); add(m, 2, "Run as administrator"); add(m, 0, ""); add(m, 4, if onbar { "Unpin from taskbar" } else { "Pin to taskbar" }); add(m, 0, ""); add(m, 5, "Uninstall or change...");
-    let mut p = zeroed(); GetCursorPos(&mut p); let r = TrackPopupMenuEx(m, TPM_RETURNCMD, p.x, p.y, s.h, null()); DestroyMenu(m);
-    match r { 1 => act(a, false), 2 => act(a, true), 4 => crate::bar::pin(&id, !onbar), 5 => { setting(10); DestroyWindow(s.h); } _ => {} }
-}
-unsafe fn step(by: i32) {
-    let s = st(); let mut j = s.sel as i32; let mut i = j; loop { j += by; if j < 0 || j >= s.rows.len() as i32 { break; } if s.rows[j as usize].a != Act::None { i = j; break; } }
-    s.sel = i as usize; let v = view(); if let Some(r) = s.rows.get(s.sel) { let (t, b) = (r.r.top - s.scroll, r.r.bottom - s.scroll); if t < 0 { scroll(t - px(36)); } else if b > v.bottom - v.top { scroll(b - (v.bottom - v.top) + px(4)); } } InvalidateRect(s.h, null(), 0);
-}
-fn hit(x: i32, y: i32) -> (Act, usize) { let s = st(); let v = unsafe { view() }; let inr = |r: &RECT, x: i32, y: i32| x >= r.left && x < r.right && y >= r.top && y < r.bottom; for (r, a) in &s.foot { if inr(r, x, y) { return (a.clone(), usize::MAX); } } if y < v.top || y >= v.bottom { return (Act::None, usize::MAX); } s.rows.iter().enumerate().find(|(_, r)| inr(&r.r, x, y - v.top + s.scroll)).map_or((Act::None, usize::MAX), |(i, r)| (r.a.clone(), i)) }
-
-unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    if ST.is_null() || st().h.is_null() { return DefWindowProcW(h, m, w, l); } let s = st(); let (x, y) = (l as i16 as i32, (l >> 16) as i16 as i32);
-    match m {
-        WM_PAINT => { let mut ps: PAINTSTRUCT = zeroed(); let dc = BeginPaint(h, &mut ps); let mut c: RECT = zeroed(); GetClientRect(h, &mut c); let mem = CreateCompatibleDC(dc); let bm = CreateCompatibleBitmap(dc, c.right, c.bottom); let o = SelectObject(mem, bm as _); paint(mem); BitBlt(dc, 0, 0, c.right, c.bottom, mem, 0, 0, SRCCOPY); SelectObject(mem, o); DeleteObject(bm as _); DeleteDC(mem); EndPaint(h, &ps); }
-        WM_ERASEBKGND => return 1,
-        WM_CTLCOLOREDIT => { let k = colors(); SetTextColor(w as _, k.text); SetBkColor(w as _, k.field); SetDCBrushColor(w as _, k.field); return GetStockObject(DC_BRUSH) as _; }
-        WM_COMMAND if w >> 16 == EN_CHANGE as usize => { let mut b = [0u16; 260]; let n = GetWindowTextW(s.edit, b.as_mut_ptr(), 260); s.q = b[..n as usize].to_vec(); if !s.busy && !s.q.is_empty() && s.files.is_empty() { s.busy = true; scan(h as usize); } build(); }
-        WM_MOUSEMOVE => { let (a, _) = hit(x, y); if a != s.hover { s.hover = a; InvalidateRect(h, null(), 0); } if !s.track { s.track = true; let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 }; TrackMouseEvent(&mut t); } }
-        windows_sys::Win32::UI::Controls::WM_MOUSELEAVE => { s.track = false; s.hover = Act::None; InvalidateRect(h, null(), 0); }
-        WM_MOUSEWHEEL => scroll(-((w >> 16) as i16 as i32) * px(120) / 120),
-        WM_LBUTTONUP => { let (a, _) = hit(x, y); act(a, false); }
-        WM_RBUTTONUP => { let (a, i) = hit(x, y); if i != usize::MAX { s.sel = i; InvalidateRect(h, null(), 0); } menu(a); }
-        WM_ACTIVATE => if w & 0xffff == 0 { PostMessageW(h, WM_CLOSE, 0, 0); } else { SetFocus(s.edit); },
-        WM_INDEXED => if load() { s.hover = Act::None; build(); },
-        WM_FILES => { s.files = *Box::from_raw(l as *mut Vec<W>); s.busy = false; if !s.q.is_empty() { build(); } }
-        WM_DESTROY => PostQuitMessage(0),
-        _ => return DefWindowProcW(h, m, w, l),
-    }
-    0
-}
+    let mut p = zeroed(); GetCursorPos(&mut p); let r = TrackPopupMenuEx(m, TPM_RETURNCMD, p.x, p.y, sheet::window(), null()); DestroyMenu(m);
+    match r { 1 => self.act(a, false), 2 => self.act(a, true), 4 => crate::bar::pin(&id, !onbar), 5 => { setting(10); sheet::close(); } _ => {} }
+} }
 /// Collects the names in the user's own folders in the background.
 fn scan(h: usize) {
     spawn(move || unsafe {
@@ -247,26 +244,12 @@ fn scan(h: usize) {
         if v.is_empty() { v.push(vec![]); } let p = Box::into_raw(Box::new(v)); if PostMessageW(h as HWND, WM_FILES, 0, p as isize) == 0 { drop(Box::from_raw(p)); }
     });
 }
-/// `x`, `y`: bottom left corner of the menu on the screen.
-pub unsafe fn run(x: i32, y: i32) {
-    let c = uz("FeatherStart"); let old = FindWindowW(c.as_ptr(), null()); if !old.is_null() { PostMessageW(old, WM_CLOSE, 0, 0); return; }
-    let mon = MonitorFromPoint(POINT { x: x + 1, y: y - 1 }, MONITOR_DEFAULTTONEAREST); let (mut dx, mut dy) = (96, 96); GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy); let dpi = dx as i32; let mut mi: MONITORINFO = zeroed(); mi.cbSize = size_of::<MONITORINFO>() as u32; GetMonitorInfoW(mon, &mut mi);
-    let mut wc: WNDCLASSW = zeroed(); wc.lpfnWndProc = Some(proc); wc.lpszClassName = c.as_ptr(); wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW); RegisterClassW(&wc); let dark = theme::system_dark(); if dark { theme::dark_menus(); }
-    let mk = |n: i32, w: i32, f: &str| CreateFontW(-n * dpi / 96, 0, 0, 0, w, 0, 0, 0, DEFAULT_CHARSET as _, 0, 0, CLEARTYPE_QUALITY as _, 0, uz(f).as_ptr());
-    ST = Box::into_raw(Box::new(St { h: null_mut(), edit: null_mut(), dpi, font: mk(13, 400, "Segoe UI"), bold: mk(12, 600, "Segoe UI"), glyph: mk(16, 400, crate::bar::glyphs()), small: mk(10, 400, crate::bar::glyphs()), dark, raw: vec![], apps: vec![], groups: vec![], files: vec![], rows: vec![], foot: vec![], q: vec![], sel: 0, hover: Act::None, scroll: 0, height: 0, busy: false, track: false }));
-    let (w, g) = (px(440).min(mi.rcWork.right - mi.rcWork.left), px(660).min(y - mi.rcMonitor.top - px(12)));
-    let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, c.as_ptr(), c.as_ptr(), WS_POPUP | WS_CLIPCHILDREN, x + px(8), y - g - px(8), w, g, null_mut(), null_mut(), null_mut(), null()); if h.is_null() { return; }
-    let s = st(); s.h = h; let v = 2i32; DwmSetWindowAttribute(h, 33, &v as *const _ as _, 4);
-    s.edit = CreateWindowExW(0, uz("EDIT").as_ptr(), null(), WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL as u32, px(54), px(24), w - px(84), px(20), h, null_mut(), null_mut(), null()); SendMessageW(s.edit, WM_SETFONT, s.font as usize, 0); SendMessageW(s.edit, 0x1501, 1, uz("Search apps, settings and files").as_ptr() as isize);
-    let (t, b) = (g - px(46), g - px(6)); s.foot = vec![(rc(px(12), t, px(200), b), Act::Me), (rc(w - px(56), t, w - px(12), b), Act::Power)]; for i in 0..4 { let l = w - px(56) - (4 - i) * px(46); s.foot.push((rc(l, t, l + px(42), b), Act::Folder(i as usize))); }
-    load(); build(); ShowWindow(h, SW_SHOW); SetForegroundWindow(h); SetFocus(s.edit);
-    // Pick up newly installed apps for next time (at once when there is no list yet).
-    let mut l = cat(&[&[34], &exe(), &u("\" --index"), &[0]]); shell::launch(&mut l);
-    let mut m: MSG = zeroed();
-    while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
-        if m.message == WM_KEYDOWN { let k = m.wParam as u16; match k { VK_ESCAPE => { DestroyWindow(h); continue; } VK_RETURN => { let a = s.rows.get(s.sel).map_or(Act::None, |r| r.a.clone()); act(a, GetKeyState(VK_CONTROL as i32) < 0 && GetKeyState(VK_SHIFT as i32) < 0); continue; } VK_DOWN => { step(1); continue; } VK_UP => { step(-1); continue; } // Right opens a folder; left closes it, also from inside.
-            VK_RIGHT | VK_LEFT if s.q.is_empty() => { let g = match s.rows.get(s.sel).map(|r| r.a.clone()) { Some(Act::Group(g)) => Some(g), Some(Act::App(i)) if k == VK_LEFT => s.apps[i].group, _ => None }; if let Some(g) = g { if s.groups[g].1 == (k == VK_LEFT) { toggle(g); } } continue; }
-            VK_NEXT => { scroll(px(400)); continue; } VK_PRIOR => { scroll(-px(400)); continue; } _ => {} } }
-        TranslateMessage(&m); DispatchMessageW(&m);
-    }
+/// `x`, `y`, `w`: the Start button on the screen.
+pub unsafe fn run(x: i32, y: i32, w: i32) {
+    sheet::run("FeatherStart", x, y, w, false, || {
+        let mut b = [0u16; 260]; let mut n = 260; GetUserNameW(b.as_mut_ptr(), &mut n); let list = crate::ini::load("start.ini").iter().any(|k| k.0 == "list" && is(&k.1, "1"));
+        let mut s = St { raw: vec![], apps: vec![], groups: vec![], files: vec![], items: vec![], f: Field::default(), sel: 0, at: None, list, busy: false, pos: 0.0, to: 0.0, me: cut(&b).to_vec() }; s.load(); s.build();
+        // Pick up newly installed apps for next time (at once when there is no list yet).
+        shell::me("--index"); Box::new(s)
+    });
 }

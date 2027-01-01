@@ -114,7 +114,7 @@ pub fn each(dir: &[u16], mut f: impl FnMut(&[u16], u32, u64, u64, u32) -> bool) 
 /// Junctions and symlinks are not followed when walking a tree (cloud placeholders are).
 pub fn is_link(attr: u32, tag: u32) -> bool { attr & FILE_ATTRIBUTE_REPARSE_POINT != 0 && tag & 0x2000_0000 != 0 }
 
-pub struct Loaded { pub pane: usize, pub gen: u32, pub list: Listing, pub err: u32, pub watch: usize }
+pub struct Loaded { pub pane: usize, pub gen: u32, pub list: Listing, pub err: u32, pub why: W, pub watch: usize }
 pub struct Order { pub hidden: bool, pub col: u8, pub desc: bool }
 
 pub fn drives() -> Listing {
@@ -135,8 +135,9 @@ unsafe fn post<T>(hwnd: usize, msg: u32, b: Box<T>) { let p = Box::into_raw(b); 
 pub fn load(hwnd: usize, pane: usize, path: W, filter: W, o: Order) {
     let gen = GEN[pane].load(Relaxed);
     spawn(move || unsafe {
-        let mut list = Listing::default(); let mut err = 0; let mut watch = 0usize;
+        let mut list = Listing::default(); let mut err = 0; let mut watch = 0usize; let mut why = vec![];
         if path.is_empty() { list = drives(); }
+        else if let Some((a, d)) = crate::arc::inside(&path) { match crate::arc::folder(&a, &d, &|| GEN[pane].load(Relaxed) == gen) { Ok(l) => list = l, Err(e) => why = e } }
         else {
             // Watch before listing so nothing slips in between. Removable drives stay unwatched so they can be ejected.
             let removable = path.len() >= 2 && path[1] == 58 && GetDriveTypeW([path[0], 58, 92, 0].as_ptr()) == 2;
@@ -151,7 +152,7 @@ pub fn load(hwnd: usize, pane: usize, path: W, filter: W, o: Order) {
         }
         list.names.shrink_to_fit(); list.ents.shrink_to_fit();
         list.arrange(&filter, o.hidden, o.col, o.desc);
-        let b = Box::new(Loaded { pane, gen, list, err, watch });
+        let b = Box::new(Loaded { pane, gen, list, err, why, watch });
         let p = Box::into_raw(b);
         if PostMessageW(hwnd as _, WM_LOADED, 0, p as isize) == 0 { drop(Box::from_raw(p)); if watch != 0 { FindCloseChangeNotification(watch as _); } }
     });
@@ -168,6 +169,7 @@ pub fn search(hwnd: usize, pane: usize, root: W, query: W, hidden: bool) {
     let gen = GEN[pane].load(Relaxed);
     let q = low(&query);
     let (pat, needle): (W, Vec<u8>) = if q.len() > 5 && is(&q[..5], "text:") { (vec![], String::from_utf16_lossy(&q[5..]).into_bytes()) } else { (q, vec![]) };
+    if let Some((a, d)) = crate::arc::inside(&root) { spawn(move || unsafe { let list = if needle.is_empty() { crate::arc::find(&a, &d, &pat, &|| GEN[pane].load(Relaxed) == gen) } else { Listing::default() }; post(hwnd, WM_FOUND, Box::new(Found { pane, gen, list, done: false })); post(hwnd, WM_FOUND, Box::new(Found { pane, gen, list: Listing::default(), done: true })); }); return; }
     unsafe {
         let mut si = zeroed(); windows_sys::Win32::System::SystemInformation::GetSystemInfo(&mut si);
         let n = (si.dwNumberOfProcessors as usize).clamp(1, 6);
@@ -206,6 +208,10 @@ pub fn search(hwnd: usize, pane: usize, root: W, query: W, hidden: bool) {
     }
 }
 
+/// Replaces a small file of our own.
+pub fn write(path: &[u16], b: &[u8]) -> bool {
+    unsafe { let d = z(&parent(path)); CreateDirectoryW(d.as_ptr(), null()); let h = CreateFileW(lp(path).as_ptr(), GENERIC_WRITE, 0, null(), CREATE_ALWAYS, 0, null_mut()); if h == INVALID_HANDLE_VALUE { return false; } let mut n = 0; let ok = WriteFile(h, b.as_ptr(), b.len() as u32, &mut n, null_mut()) != 0; CloseHandle(h); ok && n as usize == b.len() }
+}
 pub fn read(path: &[u16], max: usize) -> Option<Vec<u8>> {
     unsafe {
         let h = CreateFileW(lp(path).as_ptr(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, null(), OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, null_mut());

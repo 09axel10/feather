@@ -1,7 +1,7 @@
 # Feather
 
 A superlight file manager, taskbar, Start menu, desktop and tiling window manager for Windows 10/11 in one small Rust program.
-About half a megabyte, a few megabytes of memory, no runtime, framework, services or network access.
+About 0.8 megabytes, a few megabytes of memory, no runtime, framework, services or network access.
 
 **Early version.** It has been tested on one Windows 11 PC. The file manager is the safest part to start with; replacing Explorer is experimental.
 
@@ -30,6 +30,12 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
     feather.exe --bar        taskbar and Start menu, over the Windows ones
     feather.exe --shell      the same plus desktop and tray, with Explorer stopped
     feather.exe --bar-stop   back to Windows from either of these
+    feather.exe --tasks      task manager
+    feather.exe --space      what takes the space on a drive or in a folder
+    feather.exe --seek       find files and folders on all drives (a text to look for may follow)
+    feather.exe --same       duplicate files in a folder
+    feather.exe --view       show a picture (its path follows)
+    feather.exe --shot       screenshot of an area
     feather.exe --wm         tiling window manager (tray icon)
     feather.exe --wm-stop    stop it, and bring back any hidden windows
 
@@ -40,9 +46,19 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
 - Copy, cut, paste and drag and drop that work with Explorer and other programs; undo/redo for moves and renames
 - Rename in place, or several files at once by pattern (`Trip ###`, `old => new`)
 - The real Windows right-click menu, plus open in tab, copy path, archives, SHA-256
+- Archives open like folders: look around, search, open files, copy them out. Nothing in the archive is changed
 - Extracts zip, 7z, rar, tar, gz, bz2, xz, zst, cab, iso and more, with a password where needed; creates zip, 7z and tar.*
+- Find on all drives (Ctrl+Shift+F, or Win+F with the taskbar): reads the drives when asked, so there is no index and nothing runs in between
+- Find duplicate files: compares whole contents, always keeps one copy, and moves the others to the Recycle Bin. Hidden folders are left out
+- Picture viewer: arrows for the next one, wheel to zoom, R to turn, F11 full screen. `...` menu > Open pictures in Feather turns it off
+- Copies many small files on several threads; anything unusual, such as a name that is taken, is left to Windows' own copying
 - Preview pane (Space): text, pictures, and anything Windows can make a thumbnail of
+- Colour marks for files and folders (right-click > Colour)
+- Compare both panes (Ctrl+Shift+D): selects what the other side lacks or has in an older version
+- "What takes the space here": a map of the biggest folders
 - Folder sizes (F6), hidden files, terminal here, empty Recycle Bin
+
+Files opened from an archive are read-only copies in `%TEMP%\Feather opened`. Those older than a day are removed the next time you open one.
 
 All shortcuts: `...` menu > Keyboard shortcuts.
 
@@ -52,11 +68,20 @@ drag to swap. Tiling is off until you press Alt+T. Right-click the tray icon for
 Settings: `%APPDATA%\Feather\wm.ini`.
 
 ## Taskbar and Start menu
-Pins, open windows with live previews, clock. Left click switches or minimizes, middle click closes. Right-click an empty spot
-for options: which monitors show it, icons only or with window titles, one icon per program or per window, show or hide pinned apps, start with Windows, stop Explorer, go back.
-The Win key opens Feather's Start menu: all apps in their folders, search (apps, settings, files, commands), power.
-It is a separate process that exists only while it is open.
-Right-click an app to pin it to the taskbar. A pinned app and its open windows share one icon.
+The taskbar is a row of floating islands: processor, memory, status and clock, a pill, your apps, free disk space, desktop. Its colours come from your
+wallpaper. Right-click the pill for options: which islands and monitors, one icon per program or per window, start with Windows, stop Explorer, go back.
+Left click on an app switches or minimizes, middle click closes, right click pins. A pinned app and its open windows share one icon.
+
+- **Pill**: click for the home panel with timer, to-do list, a shelf for files (drop them on the bar), notifications, calendar and your own events, and the playing song
+- **Start** (Win key): all apps as tiles in their folders, or as a list; search for apps, settings, files and commands; type a sum to get the result
+- **Quick settings** (Win+A): Wi-Fi, Bluetooth, sound, power plan, brightness, volume, quiet mode, focus timer, dark mode, screenshot, colour picker
+- **Clipboard** (Win+V): what you copied, with search, previews, and entries to keep
+- **Alt+Tab**: live pictures of the open windows
+
+The panels are separate processes that exist only while they are open.
+
+The clipboard list is stored as ordinary, unencrypted files in `%APPDATA%\Feather\clips`. Entries you did not keep are removed when Feather starts.
+Copies that a program marks as private, as password managers do, are not stored.
 
 With `--bar`, Explorer keeps running and `^` swaps in its taskbar for the tray icons.
 With `--shell`, Explorer is asked to exit and Feather shows the tray, notifications of tray programs, desktop, volume, Wi-Fi and
@@ -70,18 +95,26 @@ The same item puts Explorer back, as does `feather.exe --default-off` (`--defaul
 ## Not included
 Without Explorer (`--shell`): the Windows Settings app, app notifications, Task View and some Store apps may not work; classic control
 panels open instead. Joining a new Wi-Fi network needs Windows; saved ones work. Desktop icons are sorted, not placed by hand.
-Creating RAR files, opening archives like folders, encrypted 7z/rar, FTP, phone (MTP) browsing, thumbnails in the file list.
+Weather and other things that need the network. Creating RAR files, changing files inside an archive, encrypted 7z/rar, FTP, phone (MTP) browsing, thumbnails in the file list.
 A move that replaced or merged existing files is not undoable for those files.
 
 ## Memory
-Measured with version 0.2.0 on one Windows 11 PC, at rest. Your numbers will depend on pins, icons and monitors.
+Measured after 0.2.0, on one Windows 11 PC, at rest. Your numbers will depend on pins, icons and monitors.
 
 | | Reserved | Private RAM in use |
 |---|---|---|
-| Taskbar | 1.4 MB | 0.9 MB |
-| Desktop | 2.4 MB | 1.9 MB |
+| Taskbar | 2.9 MB | 2.3 MB |
+| Desktop | 1.6 MB | 1.2 MB |
 | Guard | 0.9 MB | 0.5 MB |
-| File manager window | 6.5 MB | 3.7 MB |
+| File manager window | 6.6 MB | 3.8 MB |
+| Start menu, while open | 3.5 MB | 3.0 MB |
+| Quick settings, while open | 4.1 MB | 3.5 MB |
+| Home panel, clipboard, task manager, while open | 1.8 to 2.3 MB | 1.3 to 1.7 MB |
+| Duplicate finder, after a small folder | 4.9 MB | 3.6 MB |
+| Picture viewer, 24 megapixel photo fitted to the window | 11.3 MB | 10.1 MB |
+| Picture viewer, the same photo at full size | 96 MB | 95 MB |
+| Find on all drives, 782,000 names, while open | 40 MB | 39 MB |
+| Disk map of a 475 GB drive, while open | 17.5 MB | 14 MB |
 
 Dragging files off the desktop loads more of Windows, which stays loaded until Feather restarts.
 
@@ -90,6 +123,10 @@ Dragging files off the desktop loads more of Windows, which stays loaded until F
 
 Shell menus, file copying, archives and opening files run in a short-lived second `feather.exe`, so the memory they
 need is given back and a crashing shell extension can't take the window down. Icons for the taskbar and desktop are fetched the same way.
+
+## Thanks
+The look of the taskbar and panels follows [Smooth](https://github.com/fursonek/smooth); it is drawn by Feather's own code. Ideas for features came from
+[WinRust](https://github.com/HuhDept/WinRust) and [RustyFiles](https://github.com/gelenmedya/rustyfiles).
 
 ## Third-party code
 microsoft/windows-rs (`windows-sys`, `windows-link`), `miniz_oxide` and `adler2`; see THIRD-PARTY-LICENSES.txt.

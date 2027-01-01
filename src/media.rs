@@ -1,0 +1,66 @@
+//! What is playing, from any player that tells Windows about it, and its buttons. Windows' media code is loaded only in the short-lived
+//! home panel, or in the small `--song` process if music in the pill is switched on.
+use crate::{glass, rt::*};
+use windows_sys::Win32::{Foundation::*, System::{DataExchange::COPYDATASTRUCT, LibraryLoader::*, SystemInformation::*, Threading::*}, UI::WindowsAndMessaging::*};
+use windows_sys::core::GUID;
+
+/// Times in milliseconds. `art`: the cover, premultiplied.
+#[derive(Default)] pub struct Song { pub title: W, pub artist: W, pub playing: bool, pub at: i64, pub len: i64, pub art: Option<(i32, i32, Vec<u32>)> }
+pub const NEXT: usize = 16;
+pub const BACK: usize = 17;
+pub const TOGGLE: usize = 20;
+type Get = unsafe extern "system" fn(P, *mut P) -> i32;
+unsafe fn f(n: &[u8]) -> Option<unsafe extern "system" fn() -> isize> { GetProcAddress(LoadLibraryExW(uz("combase.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32), n.as_ptr()) }
+unsafe fn get(p: P, slot: usize) -> P { let mut o = null_mut(); if p.is_null() || vt::<Get>(p, slot)(p, &mut o) < 0 { null_mut() } else { o } }
+unsafe fn string(p: P, slot: usize) -> W { let h = get(p, slot); if h.is_null() { return vec![]; } let mut n = 0u32; let Some(raw) = f(b"WindowsGetStringRawBuffer\0") else { return vec![] }; let t = core::mem::transmute::<_, unsafe extern "system" fn(P, *mut u32) -> *const u16>(raw)(h, &mut n); let r = core::slice::from_raw_parts(t, n as usize).to_vec(); if let Some(d) = f(b"WindowsDeleteString\0") { core::mem::transmute::<_, unsafe extern "system" fn(P) -> i32>(d)(h); } r }
+/// Waits up to a second for something Windows does in the background, and returns its result.
+unsafe fn done(op: P) -> P { let r = if wait(op) { get(op, 8) } else { null_mut() }; release(op); r }
+unsafe fn wait(op: P) -> bool {
+    if op.is_null() { return false; } const INFO: GUID = guid(0x00000036, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]); let mut i: P = null_mut(); let mut st = 0i32;
+    if vt::<unsafe extern "system" fn(P, *const GUID, *mut P) -> i32>(op, 0)(op, &INFO, &mut i) >= 0 { for _ in 0..200 { vt::<unsafe extern "system" fn(P, *mut i32) -> i32>(i, 7)(i, &mut st); if st != 0 { break; } Sleep(5); } release(i); }
+    st == 1
+}
+unsafe fn factory(name: &str, iid: &GUID) -> Option<P> {
+    core::mem::transmute::<_, unsafe extern "system" fn(i32) -> i32>(f(b"RoInitialize\0")?)(1); let n = uz(name); let mut h: P = null_mut();
+    core::mem::transmute::<_, unsafe extern "system" fn(*const u16, u32, *mut P) -> i32>(f(b"WindowsCreateString\0")?)(n.as_ptr(), n.len() as u32 - 1, &mut h); let mut s: P = null_mut();
+    core::mem::transmute::<_, unsafe extern "system" fn(P, *const GUID, *mut P) -> i32>(f(b"RoGetActivationFactory\0")?)(h, iid, &mut s); core::mem::transmute::<_, unsafe extern "system" fn(P) -> i32>(f(b"WindowsDeleteString\0")?)(h); if s.is_null() { None } else { Some(s) }
+}
+pub const WIFI: i32 = 1;
+pub const BLUETOOTH: i32 = 3;
+/// The computer's radios, by kind, and whether they are on. `set`: switches one kind first.
+pub unsafe fn radios(set: Option<(i32, bool)>) -> Vec<(i32, bool)> {
+    const STATICS: GUID = guid(0x5fb6a12e, 0x67cb, 0x46ae, [0xaa, 0xe9, 0x65, 0x91, 0x9f, 0x86, 0xef, 0xf4]); let mut out = vec![]; let Some(s) = factory("Windows.Devices.Radios.Radio", &STATICS) else { return out }; let l = done(get(s, 6)); release(s); if l.is_null() { return out; }
+    let mut n = 0u32; vt::<unsafe extern "system" fn(P, *mut u32) -> i32>(l, 7)(l, &mut n);
+    for i in 0..n { let mut r: P = null_mut(); vt::<unsafe extern "system" fn(P, u32, *mut P) -> i32>(l, 6)(l, i, &mut r); if r.is_null() { continue; } let g = |k: usize| { let mut v = 0i32; vt::<unsafe extern "system" fn(P, *mut i32) -> i32>(r, k)(r, &mut v); v }; let (kind, mut st) = (g(11), g(9));
+        if let Some((k, on)) = set { if k == kind { let mut o: P = null_mut(); vt::<unsafe extern "system" fn(P, i32, *mut P) -> i32>(r, 6)(r, if on { 1 } else { 2 }, &mut o); wait(o); release(o); st = g(9); } } out.push((kind, st == 1)); release(r); }
+    release(l); out
+}
+/// Runs `run` on the player Windows considers the current one.
+unsafe fn player<R>(run: impl FnOnce(P) -> R) -> Option<R> {
+    const STATICS: GUID = guid(0x2050c4ee, 0x11a0, 0x57de, [0xae, 0xd7, 0xc9, 0x7c, 0x70, 0x33, 0x82, 0x45]);
+    let s = factory("Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager", &STATICS)?;
+    let m = done(get(s, 6)); release(s); let p = get(m, 6); let r = if p.is_null() { None } else { Some(run(p)) }; release(p); release(m); r
+}
+pub unsafe fn song(art: bool) -> Option<Song> {
+    player(|p| {
+        let mut s = Song::default(); let i = get(p, 9); if !i.is_null() { let mut v = 0i32; vt::<unsafe extern "system" fn(P, *mut i32) -> i32>(i, 7)(i, &mut v); s.playing = v == 4; release(i); }
+        let t = get(p, 8); if !t.is_null() { let g = |k: usize| { let mut v = 0i64; vt::<unsafe extern "system" fn(P, *mut i64) -> i32>(t, k)(t, &mut v); v }; let (e, at, when) = (g(7), g(10), g(11)); s.len = e / 10_000; s.at = at / 10_000; let mut n: FILETIME = zeroed(); GetSystemTimeAsFileTime(&mut n); let n = (n.dwHighDateTime as i64) << 32 | n.dwLowDateTime as i64; if s.playing && when > 0 && n > when { s.at += (n - when) / 10_000; } s.at = s.at.clamp(0, s.len.max(0)); release(t); }
+        let m = done(get(p, 7)); if !m.is_null() { s.title = string(m, 6); s.artist = string(m, 9); if art { let r = get(m, 15); if !r.is_null() { let o = done(get(r, 6)); if !o.is_null() { s.art = cover(o); release(o); } release(r); } } release(m); }
+        s
+    }).filter(|s| !s.title.is_empty())
+}
+unsafe fn cover(o: P) -> Option<(i32, i32, Vec<u32>)> {
+    const STREAM: GUID = guid(0x0000000c, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]); let g = GetProcAddress(LoadLibraryExW(uz("shcore.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32), b"CreateStreamOverRandomAccessStream\0".as_ptr())?;
+    let mut s: P = null_mut(); if core::mem::transmute::<_, unsafe extern "system" fn(P, *const GUID, *mut P) -> i32>(g)(o, &STREAM, &mut s) < 0 { return None; } let r = glass::picture_in(&[], s, 184, 184, true); release(s); r
+}
+pub unsafe fn press(what: usize) { player(|p| { let o = get(p, what); wait(o); release(o); }); }
+pub unsafe fn seek(ms: i64) { player(|p| { let mut o: P = null_mut(); vt::<unsafe extern "system" fn(P, i64, *mut P) -> i32>(p, 24)(p, ms * 10_000, &mut o); wait(o); release(o); }); }
+/// `--song`: tells the taskbar about the music until the taskbar is gone or does not want to know any more.
+pub unsafe fn watch() {
+    let me = CreateMutexW(null(), 1, uz("FeatherSong").as_ptr()); if me.is_null() || GetLastError() == ERROR_ALREADY_EXISTS { return; } let mut last: Option<W> = None;
+    loop {
+        let bar = FindWindowW(uz("FeatherBar").as_ptr(), null()); if bar.is_null() { return; } let s = song(false).filter(|s| s.playing); let on = s.is_some(); let t = s.map_or(vec![], |s| if s.artist.is_empty() { s.title } else { cat(&[&s.title, &u(" \u{00b7} "), &s.artist]) });
+        if last.as_ref() != Some(&t) { let c = COPYDATASTRUCT { dwData: 0xFEA1, cbData: t.len() as u32 * 2, lpData: t.as_ptr() as _ }; let mut r = 0; if SendMessageTimeoutW(bar, WM_COPYDATA, 0, &c as *const _ as isize, SMTO_ABORTIFHUNG, 2000, &mut r) != 0 && r == 0 { return; } last = Some(t); }
+        Sleep(if on { 2000 } else { 5000 });
+    }
+}

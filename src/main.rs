@@ -3,13 +3,15 @@
 #![no_main]
 #![allow(static_mut_refs, non_snake_case, clippy::missing_safety_doc)]
 extern crate alloc;
-mod arc; mod bar; mod cmd; mod desk; mod fs; mod helper; mod icons; mod ini; mod panel; mod rt; mod setup; mod shell; mod shellreg; mod start; mod theme; mod tip; mod ui; mod wm; mod zip;
+mod arc; mod bar; mod clips; mod cmd; mod copy; mod desk; mod fs; mod glass; mod helper; mod home; mod icons; mod ini; mod media; mod panel; mod rt; mod seek; mod setup; mod sheet; mod shell; mod shellreg; mod shot; mod space; mod start; mod switch; mod tasks; mod theme; mod tip; mod ui; mod view; mod wm; mod zip;
 use rt::*;
 use windows_sys::Win32::System::Threading::ExitProcess;
 
 #[no_mangle] pub unsafe extern "system" fn start() -> ! {
     run(); ExitProcess(0)
 }
+/// Left edge, top and width of the part of the bar a panel belongs to.
+fn place(a: &[W], i: usize) -> (i32, i32, i32) { let n = |i: usize, d: i32| a.get(i).map_or(d, |v| num(v) as i32); (n(i, 0), n(i + 1, 600), n(i + 2, 0)) }
 #[inline(never)] unsafe fn run() {
     let args = args();
     if setup::is_setup() { setup::install(&args); return; }
@@ -24,8 +26,20 @@ use windows_sys::Win32::System::Threading::ExitProcess;
         Some(a) if is(a, "--desktop") => desk::run(),
         Some(a) if is(a, "--icons") && args.len() > 1 => icons::serve(num(&args[1]) as usize),
         Some(a) if is(a, "--index") => start::index(),
-        Some(a) if is(a, "--start") => start::run(args.get(1).map_or(0, |v| num(v)) as i32, args.get(2).map_or(600, |v| num(v)) as i32),
-        Some(a) if is(a, "--panel") && args.len() > 3 => panel::run(is(&args[1], "clock"), num(&args[2]) as i32, num(&args[3]) as i32),
+        Some(a) if is(a, "--start") => { let (x, y, w) = place(&args, 1); start::run(x, y, w) }
+        Some(a) if is(a, "--panel") && args.len() > 3 => { let (x, y, w) = place(&args, 2); if is(&args[1], "quick") { panel::run(x, y, w) } else { home::run(x, y, w) } }
+        Some(a) if is(a, "--clips") => { let (x, y, w) = place(&args, 1); clips::run(x, y, w) }
+        Some(a) if is(a, "--clip") => clips::save(),
+        Some(a) if is(a, "--glass") => glass::make(),
+        Some(a) if is(a, "--song") => media::watch(),
+        Some(a) if is(a, "--shot") => shot::run(false),
+        Some(a) if is(a, "--colour") => shot::run(true),
+        Some(a) if is(a, "--tasks") => tasks::run(),
+        Some(a) if is(a, "--space") => space::run(args.get(1).cloned()),
+        Some(a) if is(a, "--list") && args.len() > 2 => arc::serve(num(&args[1]) as usize, &args[2]),
+        Some(a) if is(a, "--seek") => seek::run(args.get(1).cloned()),
+        Some(a) if is(a, "--same") => seek::same(args.get(1).cloned()),
+        Some(a) if is(a, "--view") && args.len() > 1 => view::run(&args[1]),
         Some(a) if is(a, "--find") && args.len() > 1 => ui::run(Some(env("USERPROFILE")), Some(args[1].clone())),
         Some(a) if is(a, "--bar-stop") || is(a, "--shell-stop") => shell::stop(),
         Some(a) if is(a, "--install") => setup::install(&args),

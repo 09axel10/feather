@@ -1,6 +1,6 @@
 //! Short-lived helper process. Everything that would drag shell extensions, the copy engine or associations into
 //! memory runs here, so the file manager stays tiny and survives a crashing extension.
-use crate::{cmd, fs, rt::*};
+use crate::{cmd, fs, rt::*, zip::Want};
 use windows_sys::Win32::{Foundation::*, Security::{Cryptography::*, SECURITY_ATTRIBUTES}, Storage::FileSystem::*, System::{Com::*, Memory::*, SystemInformation::*, Threading::*}, UI::{Shell::{Common::ITEMIDLIST, *}, WindowsAndMessaging::*}};
 use windows_sys::core::GUID;
 
@@ -68,10 +68,12 @@ pub fn entry(handle: usize) {
             "props" => { invoke_verb(&a, b"properties\0"); linger(); return; }
             "menu" | "bgmenu" => { menu(main, verb == "bgmenu", num(&a[0]) as i32, num(&a[1]) as i32, num(&a[2]) != 0, &a[3..]); return; }
             "hash" => { hash(&a[0]); return; }
+            "arcopen" | "arccopy" | "arcget" => ok = take(main, &verb, &a),
             "zip" => ok = zip(&a),
             "unzip" => ok = unzip(&a, false),
             "unziphere" => ok = unzip(&a, true),
             v if v.starts_with("pack ") => ok = pack(&a, &v[5..]),
+            "copy" if a.len() > 1 => ok = (if cfg!(feature = "hidden-desktop-tests") && !env("FEATHER_SLOW").is_empty() { None } else { crate::copy::fast(&a) }).unwrap_or_else(|| file_op("copy", &a)),
             _ => ok = file_op(&verb, &a) && ok,
         }
         PostMessageW(main, WM_HELPER, 0, !ok as isize);
@@ -177,15 +179,16 @@ unsafe fn menu(main: HWND, background: bool, x: i32, y: i32, dark: bool, items: 
         let id = pidl(&items[0]); let mut sf: P = null_mut(); cm = null_mut();
         if SHBindToObject(null_mut(), id, null_mut(), &IID_FOLDER, &mut sf) >= 0 { vt::<unsafe extern "system" fn(P, HWND, *const GUID, *mut P) -> i32>(sf, 8)(sf, h, &IID_MENU, &mut cm); }
         add(hm, cmd::REFRESH, "Refresh\tF5"); add(hm, cmd::PASTE, "Paste\tCtrl+V"); add(hm, cmd::NEWDIR, "New folder\tCtrl+Shift+N"); add(hm, cmd::TERM, "Open in Terminal");
-        add(hm, cmd::SIZES, "Calculate folder sizes\tF6"); add(hm, 0, "");
+        add(hm, cmd::SIZES, "Calculate folder sizes\tF6"); add(hm, cmd::SPACE, "What takes the space here"); add(hm, cmd::SAME, "Find duplicate files here"); add(hm, 0, "");
     } else if virt { cm = ui_object(h, items, &IID_MENU, false); } else {
         cm = ui_object(h, items, &IID_MENU, false);
         if isdir && one { add(hm, cmd::OPENTAB, "Open in new tab"); add(hm, cmd::PIN, "Pin to / unpin from sidebar"); }
         if !root {
-            if one && !isdir { if is_archive(&items[0]) { add(hm, cmd::UNZIP, "Extract to folder"); add(hm, cmd::UNZIPHERE, "Extract here"); } add(hm, cmd::HASH, "SHA-256 checksum"); }
+            if one && !isdir { if is_archive(&items[0]) { add(hm, cmd::INSIDE, "Open like a folder"); add(hm, cmd::UNZIP, "Extract to folder"); add(hm, cmd::UNZIPHERE, "Extract here"); } add(hm, cmd::HASH, "SHA-256 checksum"); }
             add(hm, cmd::ZIP, "Compress to ZIP");
             let sub = CreatePopupMenu(); for (i, (t, _)) in crate::arc::WRITE.iter().enumerate() { add(sub, cmd::PACK + i as u32, t); } AppendMenuW(hm, MF_POPUP, sub as usize, uz("Compress to other format").as_ptr());
         }
+        if !root { let sub = CreatePopupMenu(); for (i, t) in cmd::TAGS.iter().enumerate() { add(sub, cmd::TAG0 + i as u32, t); } AppendMenuW(hm, MF_POPUP, sub as usize, uz("Colour").as_ptr()); }
         add(hm, cmd::COPYPATH, "Copy path\tCtrl+Shift+C"); add(hm, 0, "");
     }
     // CMF_CANRENAME; Shift shows the extended verbs, as in Explorer.
@@ -270,14 +273,36 @@ unsafe fn lift(from: &[u16], to: &[u16]) {
     }
     RemoveDirectoryW(lp(from).as_ptr());
 }
+pub fn is_zip(f: &[u16]) -> bool { ["zip", "jar", "apk", "cbz"].iter().any(|e| is(ext(f), e)) }
+/// The archive's name without its endings: "a.tar.gz" gives "a".
+pub fn plain_stem(f: &[u16]) -> &[u16] { let s = stem(f); if is(ext(s), "tar") { stem(s) } else { s } }
+unsafe fn unpack(f: &[u16], out: &[u16], want: &Want) -> Result<(), String> { let s = plain_stem(f); if is_zip(f) { match crate::zip::extract(f, out, want) { Err(e) if e == crate::zip::OTHER => crate::arc::extract(f, out, s, want), r => r } } else { crate::arc::extract(f, out, s, want) } }
+pub unsafe fn wipe(d: &[u16]) { let mut v = vec![]; fs::each(d, |n, a, _, _, tag| { v.push((join(d, n), a, tag)); true }); for (p, a, tag) in v { if a & fs::DIR != 0 { if fs::is_link(a, tag) { RemoveDirectoryW(lp(&p).as_ptr()); } else { wipe(&p); } } else { if a & FILE_ATTRIBUTE_READONLY != 0 { SetFileAttributesW(lp(&p).as_ptr(), FILE_ATTRIBUTE_NORMAL); } DeleteFileW(lp(&p).as_ptr()); } } RemoveDirectoryW(lp(d).as_ptr()); }
+/// A new folder for files taken out of archives to look at. Those older than a day are removed here.
+unsafe fn shelf() -> W {
+    let top = join(&env("TEMP"), &u("Feather opened")); CreateDirectoryW(lp(&top).as_ptr(), null()); let mut now: FILETIME = zeroed(); windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime(&mut now); let now = (now.dwHighDateTime as u64) << 32 | now.dwLowDateTime as u64;
+    let mut old = vec![]; fs::each(&top, |n, a, _, t, tag| { if a & fs::DIR != 0 && !fs::is_link(a, tag) && t + 864_000_000_000 < now { old.push(join(&top, n)); } true }); for d in old { wipe(&d); }
+    let d = unique(&top, &u(&format!("{:x}", now / 10_000)), ""); CreateDirectoryW(lp(&d).as_ptr(), null()); d
+}
+/// Takes some things out of an archive. arcopen, arccopy: [archive, folder in it, names in the archive..]; arcget: the same after the folder they go to.
+unsafe fn take(main: HWND, verb: &str, a: &[W]) -> bool {
+    let (to, a) = if verb == "arcget" { (Some(&a[0]), &a[1..]) } else { (None, a) }; if a.len() < 3 { return false; } let f = &a[0]; let want = Want { skip: if a[1].is_empty() { 0 } else { a[1].split(|&c| c == 92).count() }, picks: a[2..].iter().map(|p| low(p)).collect() };
+    let out = match to { Some(d) => { let o = unique(d, stem(f), ""); if CreateDirectoryW(lp(&o).as_ptr(), null()) == 0 { message("Feather can't write to that folder."); return false; } o } None => shelf() };
+    let r = unpack(f, &out, &want); mark(f, &out); let mut got = vec![]; fs::each(&out, |n, _, _, _, _| { got.push(join(&out, n)); true });
+    match verb {
+        "arcget" => lift(&out, to.unwrap_or(&out)),
+        "arccopy" => { let h = window(); crate::ui::clip_put(h, &got, false); }
+        // Changes would not find their way back into the archive, so the copy can't be written to.
+        _ => for n in &a[2..] { let p = join(&out, n.get(if a[1].is_empty() { 0 } else { a[1].len() + 1 }..).unwrap_or(&[])); if GetFileAttributesW(lp(&p).as_ptr()) != INVALID_FILE_ATTRIBUTES { SetFileAttributesW(lp(&p).as_ptr(), FILE_ATTRIBUTE_READONLY); if crate::view::shows(&p) { crate::view::open(&p); } else { open(&p, null()); } } },
+    }
+    PostMessageW(main, WM_HELPER, 0, r.is_err() as isize); if let Err(e) = &r { message(&format!("Not everything could be taken out of {}.\n\n{}", String::from_utf16_lossy(base(f)), e)); } if verb == "arcopen" { linger(); } windows_sys::Win32::System::Threading::ExitProcess(0)
+}
 unsafe fn unzip(a: &[W], here: bool) -> bool {
     let mut all = true;
     for f in a {
-        let mut s = stem(f); if is(ext(s), "tar") { s = stem(s); }
-        let out = unique(&parent(f), s, "");
+        let out = unique(&parent(f), plain_stem(f), "");
         let r = if CreateDirectoryW(lp(&out).as_ptr(), null()) == 0 { Err(String::from("The folder could not be created.")) }
-            else if ["zip", "jar", "apk", "cbz"].iter().any(|e| is(ext(f), e)) { match crate::zip::extract(f, &out) { Err(e) if e == crate::zip::OTHER => crate::arc::extract(f, &out, s), r => r } }
-            else { crate::arc::extract(f, &out, s) };
+            else { unpack(f, &out, &Want::default()) };
         mark(f, &out); if here { lift(&out, &parent(f)); }
         // Only succeeds when nothing was extracted.
         if let Err(e) = r { RemoveDirectoryW(lp(&out).as_ptr()); message(&format!("Could not extract all of {}.\n\n{}", String::from_utf16_lossy(base(f)), e)); all = false; }
