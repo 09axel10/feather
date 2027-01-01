@@ -274,9 +274,14 @@ pub unsafe fn clip_put(h: HWND, s: &[W], cut: bool) -> bool {
     if OpenClipboard(h) == 0 { return false; } EmptyClipboard(); SetClipboardData(CF_HDROP as u32, g); SetClipboardData(effect_fmt(), e); CloseClipboard(); true
 }
 unsafe fn effect_fmt() -> u32 { RegisterClipboardFormatW(uz("Preferred DropEffect").as_ptr()) }
-pub unsafe fn clip_text(h: HWND, t: &[u16]) {
+pub unsafe fn clip_text(h: HWND, t: &[u16]) { clip_words(h, t, false); }
+/// `secret`: marked so that clipboard lists, Windows' and this one, do not keep it.
+pub unsafe fn clip_words(h: HWND, t: &[u16], secret: bool) {
+    if cfg!(feature = "hidden-desktop-tests") { fs::write(&join(&env("APPDATA"), &u("Feather\\copied.txt")), format!("{}{}", if secret { "secret " } else { "" }, String::from_utf16_lossy(t)).as_bytes()); return; }
     let t = z(t); let g = GlobalAlloc(GMEM_MOVEABLE, t.len() * 2); memcpy(GlobalLock(g) as _, t.as_ptr() as _, t.len() * 2); GlobalUnlock(g);
-    if OpenClipboard(h) != 0 { EmptyClipboard(); SetClipboardData(CF_UNICODETEXT as u32, g); CloseClipboard(); }
+    if OpenClipboard(h) != 0 { EmptyClipboard(); SetClipboardData(CF_UNICODETEXT as u32, g);
+        if secret { for n in ["CanIncludeInClipboardHistory", "CanUploadToCloudClipboard", "ExcludeClipboardContentFromMonitorProcessing"] { let m = GlobalAlloc(GMEM_MOVEABLE, 4); *(GlobalLock(m) as *mut u32) = 0; GlobalUnlock(m); SetClipboardData(RegisterClipboardFormatW(uz(n).as_ptr()), m); } }
+        CloseClipboard(); }
 }
 pub unsafe fn dropped(h: HDROP) -> Vec<W> { (0..DragQueryFileW(h, u32::MAX, null_mut(), 0)).map(|i| { let n = DragQueryFileW(h, i, null_mut(), 0) as usize; let mut b = vec![0u16; n + 1]; DragQueryFileW(h, i, b.as_mut_ptr(), n as u32 + 1); b.truncate(n); b }).collect() }
 unsafe fn paste() {
@@ -378,7 +383,7 @@ unsafe fn command(id: u32) {
         cmd::OTHERMOVE => return command(cmd::OTHERCOPY),
         cmd::UNZIPHERE => { let s = picked(p); let to = parent(&f); take("arcget", vec![to, f, d], &s); return; }
         cmd::SIZES => { note(&u("The sizes of folders in an archive are shown already")); return; }
-        cmd::NEWDIR | cmd::NEWFILE | cmd::CUT | cmd::PASTE | cmd::DELETE | cmd::PURGE | cmd::RENAME | cmd::GATHER => { note(&u(LOCKED)); return; }
+        cmd::NEWDIR | cmd::NEWFILE | cmd::CUT | cmd::PASTE | cmd::DELETE | cmd::PURGE | cmd::RENAME | cmd::GATHER | cmd::TIDY => { note(&u(LOCKED)); return; }
         cmd::PROPS | cmd::TERM | cmd::ZIP | cmd::UNZIP | cmd::HASH | cmd::PACK..=cmd::PACK5 | cmd::SPACE | cmd::SAME | cmd::PIN | cmd::INSIDE => { note(&u("That does not work inside an archive")); return; }
         _ => {}
     } }
@@ -433,6 +438,20 @@ unsafe fn command(id: u32) {
             let first = base(&s[0]); let dot = first.iter().rposition(|&c| c == 46).filter(|&i| i > 0 && attrs(&s[0]) & DIR == 0).unwrap_or(first.len()); let init = if s.len() == 1 { first[..dot].to_vec() } else { u("New folder") };
             let Some(t) = prompt("Put into a new folder", &format!("Name of the folder for {} item(s)", s.len()), &init, &[]) else { return }; let t = u(String::from_utf16_lossy(&t).trim()); if t.is_empty() { return; } if t.iter().any(|&c| c < 32 || [34, 42, 47, 58, 60, 62, 63, 92, 124].contains(&c)) || t.iter().all(|&c| c == 46) { note(&u("A name can't have any of these: \\ / : * ? \" < > |")); return; }
             let to = join(&d, &t); if s.iter().any(|f| eqi(f, &to)) { note(&u("One of the selected items has that name")); return; } if !is_dir(&to) && CreateDirectoryW(lp(&to).as_ptr(), null()) == 0 { note(&error_text(GetLastError())); return; } a.made = t; transfer(false, to, s);
+        }
+        cmd::TIDY => {
+            if a.panes[p].path().is_empty() { return; } if a.panes[p].search { note(&u("Open the folder first: search results can be from several folders")); return; } let d = a.panes[p].path().clone();
+            let m = CreatePopupMenu(); add(m, 1, "By kind: Pictures, Videos, Documents..."); add(m, 2, "By month of the last change: 2026-05"); add(m, 3, "By year of the last change: 2026"); add(m, 4, "By file ending: jpg, pdf..."); let mut r = zeroed(); GetWindowRect(a.panes[p].list, &mut r); let k = TrackPopupMenuEx(m, TPM_RETURNCMD, r.left + 40, r.top + 40, h, null()); DestroyMenu(m); if k == 0 || a.panes[p].search || *a.panes[p].path() != d { return; }
+            // The selected files, or else all that are shown. Folders, hidden files and shortcuts stay where they are.
+            let some = rows(p); let g = &a.panes[p].l; let rows: Vec<usize> = if some.is_empty() { (0..g.view.len()).collect() } else { some }; let mut v: Vec<(W, W)> = vec![];
+            for r in rows { let Some(e) = g.at(r) else { continue }; if e.attr & (DIR | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0 { continue; } let n = g.name(e); let x = low(ext(n)); if is(&x, "lnk") || is(&x, "url") { continue; }
+                if x.is_empty() && k != 2 && k != 3 { continue; } let to = match k { 1 => match fs::KINDS.iter().position(|q| q.1.split(' ').any(|y| is(&x, y))) { Some(i) => u(["Pictures", "Videos", "Music", "Documents", "Archives", "Programs", "Code"][i]), None => continue }, 4 => x,
+                    _ => { let f = FILETIME { dwLowDateTime: e.time as u32, dwHighDateTime: (e.time >> 32) as u32 }; let (mut s, mut t): (SYSTEMTIME, SYSTEMTIME) = zeroed(); if e.time == 0 || FileTimeToSystemTime(&f, &mut s) == 0 || SystemTimeToTzSpecificLocalTime(null(), &s, &mut t) == 0 { continue; } u(&if k == 2 { format!("{:04}-{:02}", t.wYear, t.wMonth) } else { format!("{:04}", t.wYear) }) } };
+                v.push((join(&d, n), join(&join(&d, &to), n))); }
+            if v.is_empty() { note(&u("Nothing here to put into folders")); return; } let mut dirs: Vec<W> = v.iter().map(|x| parent(&x.1)).collect(); dirs.sort(); dirs.dedup();
+            if MessageBoxW(h, uz(&format!("Move {} file(s) into {} folder(s) here?\n\nCtrl+Z brings the files back.", v.len(), dirs.len())).as_ptr(), uz("Put into folders").as_ptr(), MB_OKCANCEL | MB_ICONQUESTION) != IDOK { return; }
+            dirs.retain(|q| CreateDirectoryW(lp(q).as_ptr(), null()) != 0); let all = v.len(); v.retain(|x| MoveFileExW(lp(&x.0).as_ptr(), lp(&x.1).as_ptr(), 0) != 0); let n = v.len(); for q in &dirs { RemoveDirectoryW(lp(q).as_ptr()); } // only goes if nothing went in
+            if n > 0 { a.undo.push(Undo::Move(v)); a.redo.clear(); } note(&u(&if n == all { format!("Moved {} file(s)", n) } else { format!("Moved {} file(s); {} stayed: the name is taken, or the file is in use", n, all - n) })); reload(p, true);
         }
         cmd::HASH => { let s = picked(p); if s.len() == 1 { helper::run(h, "hash", &s); } }
         cmd::SIZES => { let q = &mut a.panes[p]; if q.path().is_empty() { return; } SIZEGEN[p].fetch_add(1, Relaxed); let jobs = q.l.view.iter().filter(|&&i| q.l.ents[i as usize].attr & (DIR | FILE_ATTRIBUTE_REPARSE_POINT) == DIR).map(|&i| (i, join(q.path(), q.l.name(&q.l.ents[i as usize])))).collect(); note(&u("Calculating folder sizes...")); fs::sizes(h as usize, p, jobs); }

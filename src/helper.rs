@@ -184,7 +184,7 @@ unsafe fn menu(main: HWND, background: bool, x: i32, y: i32, dark: bool, items: 
         let id = pidl(&items[0]); let mut sf: P = null_mut(); cm = null_mut();
         if SHBindToObject(null_mut(), id, null_mut(), &IID_FOLDER, &mut sf) >= 0 { vt::<unsafe extern "system" fn(P, HWND, *const GUID, *mut P) -> i32>(sf, 8)(sf, h, &IID_MENU, &mut cm); }
         add(hm, cmd::REFRESH, "Refresh\tF5"); add(hm, cmd::PASTE, "Paste\tCtrl+V"); add(hm, cmd::NEWDIR, "New folder\tCtrl+Shift+N"); add(hm, cmd::TERM, "Open in Terminal");
-        add(hm, cmd::SIZES, "Calculate folder sizes\tF6"); add(hm, cmd::SPACE, "What takes the space here"); add(hm, cmd::SAME, "Find duplicate files here"); add(hm, 0, "");
+        add(hm, cmd::SIZES, "Calculate folder sizes\tF6"); add(hm, cmd::SPACE, "What takes the space here"); add(hm, cmd::SAME, "Find duplicate files here"); add(hm, cmd::TIDY, "Sort files into folders..."); add(hm, 0, "");
     } else if virt { cm = ui_object(h, items, &IID_MENU, false); } else {
         cm = ui_object(h, items, &IID_MENU, false);
         if isdir && one { add(hm, cmd::OPENTAB, "Open in new tab"); add(hm, cmd::PIN, "Pin to / unpin from sidebar"); }

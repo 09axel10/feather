@@ -46,6 +46,8 @@ pub fn png(w: i32, h: i32, px: &[u32]) -> Vec<u8> {
 }
 /// Puts a picture on the clipboard.
 pub unsafe fn put_image(h: HWND, w: i32, g: i32, px: &[u32]) {
+    // The clipboard is the same on every desktop, so tests must not touch it.
+    if cfg!(feature = "hidden-desktop-tests") { fs::write(&join(&env("APPDATA"), &u("Feather\\copied.png")), &png(w, g, px)); return; }
     let m = GlobalAlloc(GMEM_MOVEABLE, 40 + px.len() * 4); let p = GlobalLock(m) as *mut u8; if p.is_null() { return; } let mut i: BITMAPINFOHEADER = zeroed(); i.biSize = 40; i.biWidth = w; i.biHeight = g; i.biPlanes = 1; i.biBitCount = 32; *(p as *mut BITMAPINFOHEADER) = i;
     for y in 0..g as usize { memcpy(p.add(40 + (g as usize - 1 - y) * w as usize * 4), px[y * w as usize..].as_ptr() as _, w as usize * 4); } GlobalUnlock(m); if OpenClipboard(h) != 0 { EmptyClipboard(); SetClipboardData(DIB, m); CloseClipboard(); }
 }

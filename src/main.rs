@@ -3,7 +3,8 @@
 #![no_main]
 #![allow(static_mut_refs, non_snake_case, clippy::missing_safety_doc)]
 extern crate alloc;
-mod arc; mod bar; mod clips; mod cmd; mod copy; mod desk; mod fs; mod glass; mod goto; mod helper; mod home; mod icons; mod ini; mod jump; mod media; mod panel; mod rt; mod seek; mod setup; mod sheet; mod shell; mod shellreg; mod shot; mod space; mod start; mod switch; mod tasks; mod theme; mod tip; mod tools; mod ui; mod view; mod wm; mod zip;
+mod arc; mod bar; mod clips; mod cmd; mod copy; mod desk; mod fs; mod glass; mod goto; mod helper; mod home; mod icons; mod ini; mod jump; mod media; mod panel; mod rt; mod seek; mod setup; mod sheet; mod shell; mod shellreg; mod shot; mod space; mod start;
+mod extra; mod switch; mod tasks; mod theme; mod tip; mod tools; mod ui; mod view; mod wm; mod zip;
 use rt::*;
 use windows_sys::Win32::System::Threading::ExitProcess;
 

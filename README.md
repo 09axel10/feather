@@ -57,7 +57,7 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
 - Extracts zip, 7z, rar, tar, gz, bz2, xz, zst, cab, iso and more, with a password where needed; creates zip, 7z and tar.*
 - Find on all drives (Ctrl+Shift+F, or Win+F with the taskbar): reads the drives when asked, so there is no index and nothing runs in between
 - Find duplicate files: compares whole contents, always keeps one copy, and moves the others to the Recycle Bin. Hidden folders are left out
-- Picture viewer: arrows for the next one, wheel to zoom, R to turn, F11 full screen. `...` menu > Open pictures in Feather turns it off
+- Picture viewer: arrows for the next one, wheel to zoom, R to turn, F11 full screen, S for a slide show, T for a row of small pictures, Ctrl+Shift+C to copy the picture itself. Right-click for these and for using it as desktop background. `...` menu > Open pictures in Feather turns it off
 - Copies many small files on several threads; anything unusual, such as a name that is taken, is left to Windows' own copying
 - Permanent deletion (Shift+Delete) runs on several threads, asks once, and never follows links
 - Preview pane (Space): text, pictures, and anything Windows can make a thumbnail of
@@ -65,6 +65,7 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
 - Compare both panes (Ctrl+Shift+D): selects what the other side lacks or has in an older version
 - "What takes the space here": a map of the biggest folders
 - Put the selected files into a new folder (Ctrl+G), and select by name or pattern such as `*.jpg; *.png` (Ctrl+Shift+A)
+- Sort files into folders (`Ctrl+P`, then `sort files`): by kind, month, year or file ending; the selected files, or all that are shown. It asks first, never replaces a file, and Ctrl+Z brings them back
 - SHA-256 of a file (right-click). If you copied a checksum from a download page, it says whether the file matches (MD5, SHA-1, SHA-256, SHA-512)
 - Sets of tabs (`...` menu): save the open tabs under a name and open them again later. The mouse wheel over the tabs switches between them
 - What is using this? (right-click): the programs that have a file open, and asks them to close if you want
@@ -93,7 +94,7 @@ The wheel over the desktop button goes to the next virtual desktop.
 The taskbar can hide until the mouse is at the edge of the screen; nothing runs while it waits.
 
 - **Pill**: click for the home panel with timer, to-do list, a shelf for files (drop them on the bar), notifications, calendar and your own events, and the playing song
-- **Start** (Win key): all apps as tiles in their folders, or as a list; search for apps, settings, files and commands; type a sum, or `5 km in miles`, to get the result; `timer 10` or `timer 1h 30` starts a timer. Commands work too: `lock`, `sleep`, `restart`, `shut down` (asks first), `empty recycle bin`.
+- **Start** (Win key): all apps as tiles in their folders, or as a list; search for apps, settings, files and commands; type a sum, or `5 km in miles`, to get the result; `timer 10` or `timer 1h 30` starts a timer. Also `time in tokyo`, `days until 25 dec`, `in 45 days`, `password 20`, `uuid`, `#ff8800`, `255 in hex`: Enter copies the answer. Passwords are made on this PC and kept out of the clipboard lists. Commands work too: `lock`, `sleep`, `restart`, `shut down` (asks first), `empty recycle bin`.
   A web address opens in your browser, as does a web search if you pick it (Google; `search=https://...%s` in `%APPDATA%\Feather\start.ini` sets another). Nothing typed is sent before that. The power button can also shut the PC down later
 - **Quick settings** (Win+A): Wi-Fi, Bluetooth, sound, power plan, brightness, volume, quiet mode, focus timer, dark mode, screenshot, colour picker, microphone mute, auto-hide, and "Stay awake", which keeps the PC and screen on until you turn it off or Feather restarts
 - **Screenshots**: a window, an area or everything, to the clipboard and Pictures\Screenshots. Hold Shift when you let go of the mouse to draw on it first: pen, box, arrow, or blocks that hide what is below
