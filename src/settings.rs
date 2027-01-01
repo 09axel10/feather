@@ -79,6 +79,29 @@ fn pins() -> Rows {
     v.push(head("All apps")); if all.is_empty() { v.push(go("The list is still being made", "", "Show", || { unsafe { shell::me("--index"); } })); } let taken: Vec<(W, W)> = now.iter().map(|p| (id(p), name(p))).collect();
     for (a, i) in all.iter().filter(|a| !taken.iter().any(|t| eqi(&t.0, &a.1) || eqi(&t.1, &a.0))) { let i = i.clone(); v.push(go(&s(a), "", "Pin", move || unsafe { bar::pin(&i, true) })); } v
 }
+/// The keys that can be had with Ctrl+Alt: code and name.
+fn keys_all() -> Vec<(u32, String)> { (65..=90u32).chain(48..=57).map(|k| (k, format!("Ctrl+Alt+{}", k as u8 as char))).chain((1..=12).map(|k| (111 + k, format!("Ctrl+Alt+F{}", k)))).collect() }
+/// Asks for a key for `what` (or takes `v`, which the tests give) and keeps it. A key does one thing only.
+unsafe fn give_key(what: &[u16], v: i64) {
+    let all = keys_all(); let have = crate::extras::keys(); let now = have.iter().find(|k| eqi(&k.1, what)).map(|k| k.0);
+    let vk = if v > 1 || v == 0 && cfg!(feature = "hidden-desktop-tests") { v as u32 } else {
+        let m = CreatePopupMenu(); add(m, 1, "No key"); for (i, k) in all.iter().enumerate() { let used = have.iter().any(|h| h.0 == k.0 && Some(h.0) != now); add(m, i as u32 + 2, &format!("{}{}", k.1, if used { "  (in use)" } else { "" })); if i == 16 || i == 33 { ModifyMenuW(m, i as u32 + 2, MF_BYCOMMAND | MF_MENUBARBREAK, i + 2, uz(&k.1).as_ptr()); } if now == Some(k.0) { CheckMenuItem(m, i as u32 + 2, MF_CHECKED); } }
+        let mut p = core::mem::zeroed(); GetCursorPos(&mut p); let r = TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_RIGHTALIGN, p.x, p.y, sheet::window(), null()); DestroyMenu(m); match r { 0 => return, 1 => 0, r => all[r as usize - 2].0 } };
+    if vk != 0 && !have.iter().any(|k| k.0 == vk) && !cfg!(feature = "hidden-desktop-tests") { if RegisterHotKey(sheet::window(), 999, MOD_CONTROL | MOD_ALT, vk) == 0 { MessageBoxW(sheet::window(), uz("Another program already uses this key.").as_ptr(), uz("Feather").as_ptr(), MB_OK | MB_ICONINFORMATION); return; } UnregisterHotKey(sheet::window(), 999); }
+    let mut k: Vec<(&str, W)> = have.into_iter().filter(|k| k.0 != vk && !eqi(&k.1, what)).map(|k| ("key", cat(&[&u(&format!("{}|", k.0)), &k.1]))).collect(); if vk != 0 { k.push(("key", cat(&[&u(&format!("{}|", vk)), what]))); } bar::put(&["key"], k); tell();
+}
+fn keys() -> Rows {
+    use crate::extras::{CORNERS, DO}; let b = Bar::now(); let names: Vec<&str> = DO.iter().map(|d| d.1).collect(); let mut v = vec![head("Rest the mouse in a corner of the screen")];
+    for c in CORNERS { let at = b.word(c.0).and_then(|w| DO.iter().position(|d| is(w, d.0))).unwrap_or(0); v.push(pick(c.1, "", &names, at, move |i| { bar::put(&[c.0], vec![(c.0, u(DO[i as usize].0))]); tell(); })); }
+    v.extend([head("Windows"), flag(&b, "Hold Win and drag to move a window", "From anywhere in it; the right button changes its size", "windrag", true), flag(&b, "Alt and the key above Tab", "Goes to the next window of the same program", "sameapp", true), flag(&b, "Open programs where they were", "Place and size of their last window, kept on this PC only", "places", false)]);
+    if b.num("places", 0) == 1 { v.push(go("Places kept so far", "", "Forget", || crate::extras::forget())); }
+    let all = crate::start::names(); let have = crate::extras::keys(); let list = keys_all(); let label = |w: &[u16]| have.iter().find(|k| eqi(&k.1, w)).and_then(|k| list.iter().find(|l| l.0 == k.0)).map_or(String::from("Choose key"), |l| l.1.clone());
+    let one = |name: &str, what: W| { let t = label(&what); row(name, "", Kind::Go(t), move |v| unsafe { give_key(&what, v) }) };
+    v.push(head("Your own keys: Feather")); for d in &DO[1..] { v.push(one(d.1, u(&format!("do:{}", d.0)))); }
+    v.extend([head("Your own keys: programs"), go("A program that is not in the list", "", "Choose", || unsafe { if let Some(p) = crate::edit::pick_file(sheet::window(), false, &[], "Programs and files\0*.*\0\0") { give_key(&p, 1); } })]);
+    for k in have.iter().filter(|k| k.1.get(1) == Some(&58)) { v.push(one(&String::from_utf16_lossy(base(&k.1)), k.1.clone())); }
+    let (mine, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(|a| have.iter().any(|k| eqi(&k.1, &a.1))); for a in mine.into_iter().chain(rest) { v.push(one(&String::from_utf16_lossy(&a.0), a.1)); } v
+}
 fn behave() -> Rows { unsafe {
     let b = Bar::now(); let mons: Vec<W> = b.0.iter().filter(|x| x.0 == "monitor").map(|x| x.1.clone()).collect(); let all = winset::screens(); let wait = [100i64, 300, 450, 800, 1500]; let near = |v: &[i64], n: i64| v.iter().enumerate().min_by_key(|x| (x.1 - n).abs()).map_or(0, |x| x.0); let linger = [200i64, 400, 1000, 2000, 4000];
     let mut v = vec![head("Hiding"), sw("Hide until the mouse is at the edge", "", bar::hides(), |v| put("autohide", v as i64)), pick("Goes away after", "", &["0.2 seconds", "0.4 seconds", "1 second", "2 seconds", "4 seconds"], near(&linger, b.num("linger", 400)), move |i| put("linger", linger[i as usize])), head("Screens"), sw("On all screens", "", mons.is_empty(), |v| { let m: Vec<(&str, W)> = if v { vec![] } else { winset::screens().into_iter().take(1).map(|s| ("monitor", s.0)).collect() }; bar::put(&["monitor"], m); tell(); })];
@@ -89,7 +112,7 @@ fn behave() -> Rows { unsafe {
         head("Starting"), pick("With Windows", "", &["Do not start", "Taskbar, next to Explorer", "Instead of Explorer"], if shellreg::bar_autostart() { shellreg::bar_mode() as usize } else { 0 }, |i| shellreg::set_bar_autostart(i != 0, i == 2)),
         if shell::active() { go("Go back to Windows", "Closes Feather's taskbar and desktop and starts Explorer", "Go back", || { if !done("leave") { PostMessageW(FindWindowW(uz("FeatherBar").as_ptr(), null()), WM_CLOSE, 0, 0); } }) }
         else { go("Replace Windows completely", "Stops Explorer; Feather's taskbar, Start, desktop and tray take its place", "Replace", || { if MessageBoxW(sheet::window(), uz("This stops Windows Explorer and runs Feather's taskbar, Start menu, desktop and tray instead.\n\nOpen Explorer windows close; your other programs stay open. Windows' own Settings app, notifications and some Store apps may not work until you go back.\n\nTo go back: Settings > Taskbar behaviour > Go back to Windows. It also comes back by itself if Feather stops, and after a restart.").as_ptr(), uz("Feather").as_ptr(), MB_OKCANCEL | MB_ICONINFORMATION) == IDOK && !done("replace") { shell::me("--shell"); } }) },
-        head("Start over"), go("Back to the usual settings", "Pinned apps and the chosen screens stay", "Reset", || { let keep: Vec<(String, W)> = Bar::now().0.into_iter().filter(|x| ["pin", "hide", "order", "monitor", "v"].contains(&x.0.as_str())).collect(); let mut kv: Vec<(&str, W)> = keep.iter().map(|x| (x.0.as_str(), x.1.clone())).collect(); if kv.is_empty() { kv.push(("v", u("1"))); } ini::save("bar.ini", &kv); tell(); })]); if !shell::active() { let on = !FindWindowW(uz("FeatherBar").as_ptr(), null()).is_null(); v.extend([head("Next to Explorer"), sw("Feather's taskbar", "In place of the one Windows has", on, |on| { if on { shell::me("--bar"); } else { PostMessageW(FindWindowW(uz("FeatherBar").as_ptr(), null()), WM_CLOSE, 0, 0); } }), windows("Settings of the Windows taskbar", "", "ms-settings:taskbar", "")]); } v
+        head("Start over"), go("Back to the usual settings", "Pinned apps, your own keys and the chosen screens stay", "Reset", || { let keep: Vec<(String, W)> = Bar::now().0.into_iter().filter(|x| ["pin", "hide", "order", "monitor", "key", "v"].contains(&x.0.as_str())).collect(); let mut kv: Vec<(&str, W)> = keep.iter().map(|x| (x.0.as_str(), x.1.clone())).collect(); if kv.is_empty() { kv.push(("v", u("1"))); } ini::save("bar.ini", &kv); tell(); })]); if !shell::active() { let on = !FindWindowW(uz("FeatherBar").as_ptr(), null()).is_null(); v.extend([head("Next to Explorer"), sw("Feather's taskbar", "In place of the one Windows has", on, |on| { if on { shell::me("--bar"); } else { PostMessageW(FindWindowW(uz("FeatherBar").as_ptr(), null()), WM_CLOSE, 0, 0); } }), windows("Settings of the Windows taskbar", "", "ms-settings:taskbar", "")]); } v
 } }
 fn files() -> Rows { unsafe {
     let open = !FindWindowW(uz("FeatherMain").as_ptr(), null()).is_null(); let o: Vec<i64> = ini::load("feather.ini").iter().find(|x| x.0 == "options").map(|x| x.1.split(|&c| c == 44).map(num).collect()).unwrap_or_default(); let at = |i: usize| o.get(i).copied().unwrap_or(0);
@@ -107,13 +130,13 @@ pub const ADV: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\A
 // ------------------------------------------------------------------------------------------------ the window
 /// Short name for `--settings`, title, symbol, rows, and words the search finds the page by.
 pub type Page = (&'static str, &'static str, u16, fn() -> Rows);
-const PAGES: [Page; 18] = [("look", "Taskbar look", 0xE790, look), ("parts", "Taskbar parts", 0xE8FD, parts), ("pins", "Taskbar apps", 0xE718, pins), ("behave", "Taskbar behaviour", 0xE713, behave), ("files", "Files and tiling", 0xE8B7, files),
+const PAGES: [Page; 19] = [("look", "Taskbar look", 0xE790, look), ("parts", "Taskbar parts", 0xE8FD, parts), ("pins", "Taskbar apps", 0xE718, pins), ("behave", "Taskbar behaviour", 0xE713, behave), ("keys", "Shortcuts and corners", 0xE765, keys), ("files", "Files and tiling", 0xE8B7, files),
     ("display", "Display", 0xE7F4, winset::display), ("sound", "Sound", 0xE767, winset::sound), ("network", "Network", 0xE701, winset::network), ("bluetooth", "Bluetooth and devices", 0xE702, winset::devices), ("personal", "Background and effects", 0xE771, winset::personal), ("input", "Mouse and keyboard", 0xE962, winset::input), ("power", "Power", 0xE83F, winset::power),
     ("apps", "Apps", 0xE71D, winset::apps), ("storage", "Storage", 0xEDA2, winset::storage), ("time", "Time and language", 0xE775, winset::time), ("privacy", "Privacy and security", 0xE72E, winset::privacy), ("access", "Accessibility", 0xE776, winset::access), ("about", "About and accounts", 0xE946, winset::about)];
-const OURS: usize = 5;
+const OURS: usize = 6;
 const SIDE: i32 = 226;
 const WIDE: i32 = 920;
-const TALL: i32 = 684;
+const TALL: i32 = 688;
 const TOP: i32 = 62;
 /// `all`: rows of every page while searching. `pull`: the slider being moved and where to. `at`: the row the keyboard is on.
 struct Set { page: usize, rows: Rows, all: Vec<(usize, Row)>, f: Field, pos: f32, to: f32, pull: Option<(usize, i32)>, at: usize, keys: bool }
@@ -148,7 +171,7 @@ impl View for Set {
     fn size(&mut self) -> (i32, i32) { (WIDE, TALL) }
     fn draw(&mut self, g: &mut Ui) {
         let k = pal(); let p = sheet::rounded; g.field(&self.f, "Search all settings", 0xE721, &g.r(14, 14, SIDE, 48)); let found = !self.f.text.is_empty();
-        for (i, q) in PAGES.iter().enumerate() { let y = 62 + i as i32 * 32 + if i >= OURS { 22 } else { 0 }; if i == OURS { g.text(SMALL, &u("Windows"), &g.r(26, y - 21, SIDE, y), k.dim); } let r = g.r(14, y, SIDE, y + 31); let on = !found && i == self.page; g.row(&r, 10, 10 + i as u32, on); g.sym(14, q.2, &rc(r.left + p(6), r.top, r.left + p(34), r.bottom), if on { k.accent } else { k.dim }); g.text(if on { BOLD } else { BODY }, &u(q.1), &rc(r.left + p(40), r.top, r.right, r.bottom), k.text); }
+        for (i, q) in PAGES.iter().enumerate() { let y = 62 + i as i32 * 31 + if i >= OURS { 22 } else { 0 }; if i == OURS { g.text(SMALL, &u("Windows"), &g.r(26, y - 21, SIDE, y), k.dim); } let r = g.r(14, y, SIDE, y + 30); let on = !found && i == self.page; g.row(&r, 10, 10 + i as u32, on); g.sym(14, q.2, &rc(r.left + p(6), r.top, r.left + p(34), r.bottom), if on { k.accent } else { k.dim }); g.text(if on { BOLD } else { BODY }, &u(q.1), &rc(r.left + p(40), r.top, r.right, r.bottom), k.text); }
         g.text((18, 600), &u(if found { "Found" } else { PAGES[self.page].1 }), &g.r(SIDE + 30, 14, 800, 50), k.text); g.button(13, 0xE711, &g.r(WIDE - 50, 14, WIDE - 14, 50), 1);
         let v = g.r(SIDE + 14, TOP, WIDE - 8, TALL - 12); g.clip(Some(v)); let mut y = TOP - self.pos as i32; let list = self.list(); if list.is_empty() { g.text(BODY, &u("Nothing found"), &g.r(SIDE + 30, TOP, 700, TOP + 40), k.dim); }
         for (i, r) in list.iter().enumerate() {

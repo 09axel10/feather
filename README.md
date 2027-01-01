@@ -35,7 +35,7 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
     feather.exe --seek       find files and folders on all drives (a text to look for may follow)
     feather.exe --same       duplicate files in a folder
     feather.exe --view       show a picture (its path follows)
-    feather.exe --settings   all settings (a page may follow: look, parts, pins, behave, display, sound, ...)
+    feather.exe --settings   all settings (a page may follow: look, parts, pins, behave, keys, display, sound, ...)
     feather.exe --edit       text editor (the path of a file may follow)
     feather.exe --shot       screenshot of an area (a number after it: seconds to wait)
     feather.exe --wm         tiling window manager (tray icon)
@@ -107,14 +107,18 @@ The taskbar can hide until the mouse is at the edge of the screen; nothing runs 
   - *Taskbar*: six ready-made styles (islands, classic strip, dock, compact, clear, blocks); size, icon size, room, round corners, see-through, light or dark, accent colour; which parts are shown and in which order; pinned apps and their order; clock and date; the home pill's text; hiding, screens, previews, keys, starting with Windows
   - *Windows*: screens (resolution, rate, scale, HDR, turning, arranging, night light; goes back by itself after 15 seconds unless you keep it), sound devices and the level of each app, Wi-Fi with passwords for new networks, proxy, Bluetooth, background, effects, mouse, keyboard, power, installed apps, drives, time zone, formats, privacy, accessibility, about this PC
   - What only an administrator can change, and what has no public way in (Windows Update, VPN, new languages, PIN), opens the matching window of Windows. A few of those need Explorer
+- **Shortcuts and corners** (Settings): rest the mouse in a corner of the screen to open Start, show the desktop, lock the PC and more; off until you choose something, and quiet during full-screen games and films. Give Feather's tools and any program a key of their own with Ctrl+Alt. On keyboards with AltGr, Windows treats that key as Ctrl+Alt, so avoid letters you type with it
+- **Moving windows**: hold Win and drag anywhere in a window; the right button changes its size. Let go at the top edge for full size, at a side for half. The mouse is only followed while Win is held
+- **Alt and the key above Tab** goes to the next window of the same program. Win+Home (without Explorer) minimizes all other windows, and brings them back
+- **Programs open where they were** (off at first): the first window of a program gets the place and size of its last one, if that screen is still there. Kept in `%APPDATA%\Feather\places.ini`, on this PC only
 - **Quick settings** (Win+A): Wi-Fi, Bluetooth, sound, power plan, brightness, volume, quiet mode, focus timer, dark mode, screenshot, colour picker, microphone mute, auto-hide, and "Stay awake", which keeps the PC and screen on until you turn it off or Feather restarts
 - **Screenshots**: a window, an area or everything, to the clipboard and Pictures\Screenshots. Hold Shift when you let go of the mouse to draw on it first: pen, box, arrow, text, or blocks that hide what is below, in six colours
 - **Copy text from the screen** (Win+Shift+T without Explorer, or "copy text" in Start): mark an area or click a window, and the text in it is on the clipboard. Windows' own recognition reads it, on this PC. If that is missing, Feather offers to have Windows install it
 - **Several desktops** (without Explorer, up to 9): Win+Ctrl+D for a new one, Win+Ctrl+Left and Right to change, with Shift to take the window along, Win+Ctrl+F4 to close one and keep its windows. Right-click the desktop button for the list, or an app to move it. Empty ones disappear by themselves. Windows that run as administrator stay visible on all
-- **What is playing**, in the pill, with buttons for previous, play or pause, and next. It stays while paused, for as long as the player is open. Scroll over it for the volume, click the title for more. Works with every player that tells Windows about its music, browsers too; off in pill menu > Islands and functions
+- **What is playing**, in the pill, with buttons for previous, play or pause, and next. It stays while paused, for as long as the player is open. Scroll over it for the volume, click the title for more. Works with every player that tells Windows about its music, browsers too; off in Settings > Taskbar parts
 - **Startup apps**: what starts with Windows, with a switch for each (Task Manager > Startup apps, or type "startup" in Start). Nothing is deleted, and Windows' own Task Manager shows the same. Entries for all users need an administrator
 - **Win+.** emoji and signs with search by name; right-click collects several. **Win+P** chooses the screens. Both replace Windows' own only while Explorer is not running; they are in Start under "emoji" and "choose screens" too
-- **Network speed** island: off at first; pill menu > Islands and functions
+- **Network speed** island: off at first; Settings > Taskbar parts
 - **Clipboard** (Win+V): what you copied, with search, previews, and entries to keep
 - **Alt+Tab**: live pictures of the open windows; 1 to 9 goes straight to one, letters leave only the windows with that in their title, Delete closes one
 - **Place on the screen** (right-click an app; Win+Z without Explorer): halves, thirds, quarters and more, also for upright screens. Right-click a part, or Shift+Enter, and your other windows on that screen fill the rest
@@ -142,7 +146,7 @@ The same item puts Explorer back, as does `feather.exe --default-off` (`--defaul
 
 ## Not included
 Without Explorer (`--shell`): the Windows Settings app, app notifications and some Store apps may not work; classic control
-panels open instead. Joining a new Wi-Fi network needs Windows; saved ones work.
+panels open instead.
 Weather and other things that need the network. Creating RAR files, changing archives other than ZIP, encrypted 7z/rar, FTP, phone (MTP) browsing.
 A move that replaced or merged existing files is not undoable for those files.
 Undoing a deletion takes the files out of the Recycle Bin, so it can't help after a permanent deletion or once the bin is emptied. It never replaces a file that has the same name now.

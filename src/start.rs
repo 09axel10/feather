@@ -89,14 +89,14 @@ const WM_FILES: u32 = WM_APP + 2;
 /// Things that can be typed: name, symbol, and what `--power` or `--...` does. Those that end what is open ask first.
 const DO: [(&str, u16, &str); 16] = [("Lock the PC", 0xE72E, "--power 1"), ("Sleep", 0xE708, "--power 2"), ("Hibernate", 0xE708, "--power 7"), ("Sign out", 0xF3B1, "--power 103"), ("Restart the PC", 0xE777, "--power 105"), ("Shut down the PC", 0xE7E8, "--power 106"), ("Cancel the planned shutdown", 0xE7E8, "--power 9"),
     ("Empty Recycle Bin", 0xE74D, "--power 200"), ("Take a screenshot", 0xE722, "--shot"), ("Take a screenshot in 5 seconds", 0xE916, "--shot 5"), ("Copy text from the screen", 0xE8D2, "--words"), ("Pick a colour", 0xEF3C, "--colour"), ("Text editor", 0xE70F, "--edit"), ("Startup apps", 0xE7B5, "--boot"), ("Emoji and signs", 0xE76E, "--emoji"), ("Choose screens", 0xE7F4, "--screens")];
-const SETTINGS: [(&str, &str, &str); 29] = [
+const SETTINGS: [(&str, &str, &str); 30] = [
     ("Settings", "settings:", "settings:"), ("Display and resolution", "settings:display", "settings:display"), ("Sound", "settings:sound", "settings:sound"), ("Network and internet", "settings:network", "settings:network"),
     ("Wi-Fi", "settings:network", "settings:network"), ("Bluetooth and devices", "settings:bluetooth", "settings:bluetooth"), ("Printers", "ms-settings:printers", "control.exe|printers"), ("Mouse", "settings:input", "settings:input"),
     ("Keyboard", "settings:input", "settings:input"), ("Personalization, wallpaper", "settings:personal", "settings:personal"), ("Installed apps, uninstall", "settings:apps", "settings:apps"), ("Default apps", "ms-settings:defaultapps", "control.exe|/name Microsoft.DefaultPrograms"),
     ("Power and sleep", "settings:power", "settings:power"), ("Storage", "settings:storage", "settings:storage"), ("Windows Update", "ms-settings:windowsupdate", "ms-settings:windowsupdate"),
     ("Date and time", "settings:time", "settings:time"), ("Language and region", "settings:time", "settings:time"), ("Accounts, sign-in", "settings:about", "settings:about"), ("Accessibility", "settings:access", "settings:access"),
     ("About this PC, system", "settings:about", "settings:about"), ("Device Manager", "devmgmt.msc", "devmgmt.msc"), ("Task Manager", "taskmgr.exe", "taskmgr.exe"), ("Control Panel", "control.exe", "control.exe"), ("Firewall", "firewall.cpl", "firewall.cpl"), ("Disk Management", "diskmgmt.msc", "diskmgmt.msc"),
-    ("Taskbar apps, pin and unpin", "settings:pins", "settings:pins"), ("Taskbar look, size and colours", "settings:look", "settings:look"), ("Taskbar parts, clock", "settings:parts", "settings:parts"), ("Privacy and security", "settings:privacy", "settings:privacy"),
+    ("Taskbar apps, pin and unpin", "settings:pins", "settings:pins"), ("Shortcut keys and screen corners", "settings:keys", "settings:keys"), ("Taskbar look, size and colours", "settings:look", "settings:look"), ("Taskbar parts, clock", "settings:parts", "settings:parts"), ("Privacy and security", "settings:privacy", "settings:privacy"),
 ];
 const PLACES: [(&str, u16); 4] = [("Documents", 0xE8A5), ("Downloads", 0xE896), ("Pictures", 0xE8B9), ("", 0xE713)];
 

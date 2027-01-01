@@ -1,6 +1,6 @@
 //! Taskbar: pins, open windows, tray, clock. Two ways to run: over the Windows taskbar, which is hidden meanwhile, or as the whole
 //! shell (`St::shell`), with Explorer not running at all; shell.rs has that part.
-use crate::{clips, desks, home, glass::{self, font, pal, width, Canvas}, helper::{self, add}, ini, panel, rt::*, shell::{self, Toast, WM_ICONS, WM_TOAST}, switch, theme, tip};
+use crate::{extras, clips, desks, home, glass::{self, font, pal, width, Canvas}, helper::{self, add}, ini, panel, rt::*, shell::{self, Toast, WM_ICONS, WM_TOAST}, switch, theme, tip};
 use crate::icons::Got;
 use windows_sys::Win32::{Foundation::*, Globalization::*, Graphics::{Dwm::*, Gdi::*}, Storage::FileSystem::GetFileAttributesW, System::{LibraryLoader::GetModuleHandleW, Threading::*}, UI::{Accessibility::*, Shell::PropertiesSystem::{SHGetPropertyStoreForWindow, SHGetPropertyStoreFromParsingName}, Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*}};
 
@@ -125,6 +125,7 @@ unsafe fn refresh() {
         let mut b = [0u16; 200]; let n = GetWindowTextW(h, b.as_mut_ptr(), 200) as usize; let mon = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
         match s.tasks.iter_mut().find(|t| t.h == h) { Some(t) => { if t.title != b[..n] { t.title = b[..n].to_vec(); (t.app, t.exe) = app_of(h); } t.mon = mon; } None => { let i = picture_of(icon(h)); let (app, exe) = app_of(h); s.tasks.push(Task { h, app, exe, title: b[..n].to_vec(), icon: i, mon, flash: false }); } }
     }
+    if extras::places_on() { let v: Vec<(HWND, W)> = s.tasks.iter().map(|t| (t.h, t.app.clone())).collect(); extras::places(&v); }
     let f = GetForegroundWindow(); if s.tasks.iter().any(|t| t.h == f) { s.active = f; } else if !s.bars.iter().any(|b| b.h == f) { s.active = null_mut(); }
     for t in &mut s.tasks { if t.h == s.active { t.flash = false; } }
     // Get out of the way of full-screen games and video.
@@ -186,7 +187,7 @@ pub unsafe fn give_back() {
 }
 unsafe fn set_flag(k: &str, on: bool) { put(&[k], vec![(k, u(if on { "1" } else { "0" }))]); options(); layout(); }
 unsafe fn monitor(m: HMONITOR) -> MONITORINFOEXW { let mut i: MONITORINFOEXW = zeroed(); i.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32; GetMonitorInfoW(m, &mut i as *mut _ as _); i }
-unsafe fn monitors() -> Vec<HMONITOR> { unsafe extern "system" fn f(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> i32 { (*(l as *mut Vec<HMONITOR>)).push(m); 1 } let mut v = vec![]; EnumDisplayMonitors(null_mut(), null(), Some(f), &mut v as *mut _ as isize); v.sort_by_key(|&m| cut(&monitor(m).szDevice).to_vec()); v }
+pub unsafe fn monitors() -> Vec<HMONITOR> { unsafe extern "system" fn f(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> i32 { (*(l as *mut Vec<HMONITOR>)).push(m); 1 } let mut v = vec![]; EnumDisplayMonitors(null_mut(), null(), Some(f), &mut v as *mut _ as isize); v.sort_by_key(|&m| cut(&monitor(m).szDevice).to_vec()); v }
 /// Pins made with Feather, by app id. Those made in Windows are read from its own folder.
 pub fn pinned(id: &[u16]) -> bool { saved().0.iter().any(|p| eqi(p, id)) }
 pub unsafe fn pin(id: &[u16], on: bool) { let (mut p, h) = saved(); p.retain(|x| !eqi(x, id)); if on { p.push(id.to_vec()); } store(p, h); PostMessageW(FindWindowW(uz("FeatherBar").as_ptr(), null()), WM_PINS, 0, 0); }
@@ -417,7 +418,10 @@ unsafe fn desk_new(h: HWND) { let n = desks::count(); if n == desks::MOST { note
 /// The next one to the left or right; with a window, also a new one.
 unsafe fn desk_step(by: i32, h: HWND) { let (n, c) = (desks::now() as i32 + by, desks::count() as i32); if n < 1 || n > c && (h.is_null() || desks::open(c as usize) < 2) { desk_says(); } else { desk_to(n as usize, h); } }
 /// Win + arrow keys.
+/// Looks at the windows again once they have had time to move.
+pub unsafe fn look_again() { SetTimer(st().main, T_LIST, 250, None); }
 unsafe fn snap(k: u32) {
+    if extras::places_on() { look_again(); }
     let h = GetForegroundWindow(); if !st().tasks.iter().any(|t| t.h == h) { return; } let mut m: MONITORINFO = zeroed(); m.cbSize = size_of::<MONITORINFO>() as u32; GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m); let w = m.rcWork;
     match k as u16 {
         VK_UP => { ShowWindowAsync(h, SW_MAXIMIZE); }
@@ -425,7 +429,7 @@ unsafe fn snap(k: u32) {
         _ => { let half = (w.left + w.right) / 2; crate::snap::fit(h, &if k as u16 == VK_LEFT { rc(w.left, w.top, half, w.bottom) } else { rc(half, w.top, w.right, w.bottom) }, false); }
     }
 }
-unsafe fn hotkeys(h: HWND) { for (i, k) in [69u32, 82, 68, 77, 73, 83, 88, 65, 75].into_iter().chain([VK_UP as u32, VK_DOWN as u32, VK_LEFT as u32, VK_RIGHT as u32]).chain(49..58).enumerate() { RegisterHotKey(h, i as i32 + 1, MOD_WIN | MOD_NOREPEAT, k); } RegisterHotKey(h, 90, MOD_WIN | MOD_SHIFT | MOD_NOREPEAT, 83); RegisterHotKey(h, 103, MOD_WIN | MOD_SHIFT | MOD_NOREPEAT, 84); for (i, m, k) in [(97, 0, 68), (98, 0, VK_LEFT), (99, 0, VK_RIGHT), (100, 0, VK_F4), (101, MOD_SHIFT, VK_LEFT), (102, MOD_SHIFT, VK_RIGHT)] { RegisterHotKey(h, i, MOD_WIN | MOD_CONTROL | m | MOD_NOREPEAT, k as u32); } for (i, k) in [(94, VK_OEM_PERIOD), (95, VK_OEM_1), (96, 80)] { RegisterHotKey(h, i, MOD_WIN | MOD_NOREPEAT, k as u32); } for (i, k) in [(92, VK_LEFT), (93, VK_RIGHT)] { RegisterHotKey(h, i, MOD_WIN | MOD_SHIFT | MOD_NOREPEAT, k as u32); } }
+unsafe fn hotkeys(h: HWND) { RegisterHotKey(h, 104, MOD_WIN | MOD_NOREPEAT, VK_HOME as u32); for (i, k) in [69u32, 82, 68, 77, 73, 83, 88, 65, 75].into_iter().chain([VK_UP as u32, VK_DOWN as u32, VK_LEFT as u32, VK_RIGHT as u32]).chain(49..58).enumerate() { RegisterHotKey(h, i as i32 + 1, MOD_WIN | MOD_NOREPEAT, k); } RegisterHotKey(h, 90, MOD_WIN | MOD_SHIFT | MOD_NOREPEAT, 83); RegisterHotKey(h, 103, MOD_WIN | MOD_SHIFT | MOD_NOREPEAT, 84); for (i, m, k) in [(97, 0, 68), (98, 0, VK_LEFT), (99, 0, VK_RIGHT), (100, 0, VK_F4), (101, MOD_SHIFT, VK_LEFT), (102, MOD_SHIFT, VK_RIGHT)] { RegisterHotKey(h, i, MOD_WIN | MOD_CONTROL | m | MOD_NOREPEAT, k as u32); } for (i, k) in [(94, VK_OEM_PERIOD), (95, VK_OEM_1), (96, 80)] { RegisterHotKey(h, i, MOD_WIN | MOD_NOREPEAT, k as u32); } for (i, k) in [(92, VK_LEFT), (93, VK_RIGHT)] { RegisterHotKey(h, i, MOD_WIN | MOD_SHIFT | MOD_NOREPEAT, k as u32); } }
 unsafe fn desk_close() { if desks::close() { switch::end(false); } desk_says(); }
 /// Ways to divide the screen for `h`. The windows used last on the same monitor can fill the rest.
 unsafe fn snaps(h: HWND) {
@@ -438,6 +442,7 @@ unsafe fn on_top(h: HWND) {
     note(0xE718, if !ok { "Windows does not allow that" } else if was { "No longer on top" } else { "Stays on top" }, None, 1800);
 }
 unsafe fn hotkey(id: usize, k: u32) {
+    if id >= 200 { extras::key(st().main, id as u32 - 200); return; } if id == 104 { let v: Vec<HWND> = st().tasks.iter().map(|t| t.h).collect(); let f = GetForegroundWindow(); if v.contains(&f) { extras::others(&v, f); } return; }
     if id == 91 { on_top(GetForegroundWindow()); return; } let s = st(); if id == 92 || id == 93 { let h = GetForegroundWindow(); if s.tasks.iter().any(|t| t.h == h) { other_screen(h, if id == 92 { -1 } else { 1 }); } return; } if id == 90 { shell::me("--shot"); return; } if id == 103 { shell::me("--words"); return; } if (97..=102).contains(&id) { let f = GetForegroundWindow(); let f = if s.tasks.iter().any(|t| t.h == f) { f } else { null_mut() }; match id { 97 => desk_new(null_mut()), 98 => desk_step(-1, null_mut()), 99 => desk_step(1, null_mut()), 100 => desk_close(), _ if f.is_null() => {} 101 => desk_step(-1, f), _ => desk_step(1, f) } return; } if (94..=96).contains(&id) { close_popups(); shell::me(&format!("{}{}", if id == 96 { "--screens" } else { "--emoji" }, bottom(GetForegroundWindow()))); return; }
     match k { 69 => { shell::launch(&mut cat(&[&[34], &exe(), &[34, 0]])); } 82 => { helper::run(s.main, "run", &[vec![]]); } 68 | 77 => show_desktop(), 73 => { helper::run(s.main, "open", &[u("control.exe")]); } 83 => start_menu(), 65 | 75 => show_panel("quick"), 88 => menu(Act::None), 49..=57 => { let i = (k - 49) as usize; if i < s.pins.len() { press(i); } } _ => snap(k) }
 }
@@ -477,22 +482,40 @@ unsafe fn alarm() {
     SetTimer(s.main, T_ALARM, 1000, None); let w = pill_width(96) as f32; if w - s.pill > 0.6 || s.pill - w > 0.6 { step(); } else { arrange(Some(&[Act::Pill])); }
 }
 /// Opens Feather's Start menu when the Win key is pressed on its own; every combination with it passes through untouched.
+/// True from the moment the Windows key goes down until something else is pressed with it.
+static mut ALONE: bool = false;
+/// An unused key, so that neither Start nor a menu opens when Win or Alt is let go.
+unsafe fn blank() { let mut i: [INPUT; 2] = zeroed(); for (q, f) in i.iter_mut().zip([0, KEYEVENTF_KEYUP]) { q.r#type = INPUT_KEYBOARD; q.Anonymous.ki.wVk = 0xE8; q.Anonymous.ki.dwFlags = f; } SendInput(2, i.as_ptr(), size_of::<INPUT>() as i32); }
+/// The Windows key was held for the mouse.
+pub unsafe fn win_used() { ALONE = false; blank(); }
+/// The windows of the program in front.
+unsafe fn kin() -> Vec<HWND> { let f = GetForegroundWindow(); let s = st(); let Some(t) = s.tasks.iter().find(|t| t.h == f) else { return vec![] }; let mut v: Vec<HWND> = s.tasks.iter().filter(|o| eqi(&o.app, &t.app)).map(|o| o.h).collect(); v.sort(); v }
+/// What a corner of the screen or one of the user's own keys does; the names are in extras.rs.
+pub unsafe fn perform(what: &[u16]) {
+    let s = st(); let w = String::from_utf16_lossy(what); if matches!(w.as_str(), "lock" | "dark") && crate::settings::done(&w) { return; }
+    match w.as_str() {
+        "start" => start_menu(), "windows" => if s.shell { close_popups(); tip::hide(); switch::view(); } else { win(VK_TAB) }, "desktop" => if s.shell { show_desktop() } else { win(68) }, "quick" => show_panel("quick"), "home" => show_panel("home"), "clips" => show_clips(),
+        "files" => extras::open(""), "seek" => extras::open("--seek"), "tasks" => extras::open("--tasks"), "shot" => extras::open("--shot"), "edit" => extras::open("--edit"), "lock" => crate::start::power_do(1), "dark" => { DefWindowProcW(s.main, WM_SYSCOMMAND, SC_MONITORPOWER as usize, 2); } _ => {}
+    }
+}
 unsafe extern "system" fn keys(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
-    static mut ALONE: bool = false; let k = &*(l as *const KBDLLHOOKSTRUCT); let v = k.vkCode as u16;
+    let k = &*(l as *const KBDLLHOOKSTRUCT); let v = k.vkCode as u16;
     if n == 0 && k.flags & LLKHF_INJECTED == 0 {
         let down = w == WM_KEYDOWN as usize || w == WM_SYSKEYDOWN as usize;
         if (st().tabs || switch::stays()) && switch::keys(st().main, v, down, k.flags & LLKHF_ALTDOWN != 0) { return 1; }
         if v == VK_LWIN || v == VK_RWIN {
-            if down { if GetAsyncKeyState(v as i32) >= 0 { ALONE = true; } }
+            extras::win(down); if down { if GetAsyncKeyState(v as i32) >= 0 { ALONE = true; } }
             else if ALONE {
                 // An unused key in between keeps Windows from opening its own menu.
                 ALONE = false; let mut i: [INPUT; 3] = zeroed(); for (q, (k, f)) in i.iter_mut().zip([(0xE8, 0), (0xE8, KEYEVENTF_KEYUP), (v, KEYEVENTF_KEYUP)]) { q.r#type = INPUT_KEYBOARD; q.Anonymous.ki.wVk = k; q.Anonymous.ki.dwFlags = f; }
                 SendInput(3, i.as_ptr(), size_of::<INPUT>() as i32); PostMessageW(st().main, WM_WIN, 0, 0); return 1;
             }
         } else if down {
+            // Alt and the key above Tab: the next window of the same program.
+            if v == VK_OEM_3 && k.flags & LLKHF_ALTDOWN != 0 && extras::same() && !switch::stays() && GetAsyncKeyState(VK_CONTROL as i32) >= 0 && kin().len() > 1 { PostMessageW(st().main, extras::WM_SAME, (GetAsyncKeyState(VK_SHIFT as i32) < 0) as usize, 0); blank(); return 1; }
             let win = ALONE || GetAsyncKeyState(VK_LWIN as i32) < 0 || GetAsyncKeyState(VK_RWIN as i32) < 0; ALONE = false; let free = [VK_CONTROL, VK_MENU, VK_SHIFT].iter().all(|&k| GetAsyncKeyState(k as i32) >= 0);
             // Win + V, A, N and F open Feather's own panels. The unused key keeps Start closed when Win is let go.
-            if win && free { let m = match v { 86 if st().clip => WM_CLIPS, 65 => WM_QUICK, 78 => WM_HOME, 70 => WM_SEEK, 73 if st().look.keys => WM_SET, VK_TAB if st().shell => switch::WM_VIEW, 90 if st().shell => WM_SNAP, _ => 0 }; if m != 0 { PostMessageW(st().main, m, 0, 0); let mut i: [INPUT; 2] = zeroed(); for (q, f) in i.iter_mut().zip([0, KEYEVENTF_KEYUP]) { q.r#type = INPUT_KEYBOARD; q.Anonymous.ki.wVk = 0xE8; q.Anonymous.ki.dwFlags = f; } SendInput(2, i.as_ptr(), size_of::<INPUT>() as i32); return 1; } }
+            if win && free { let m = match v { 86 if st().clip => WM_CLIPS, 65 => WM_QUICK, 78 => WM_HOME, 70 => WM_SEEK, 73 if st().look.keys => WM_SET, VK_TAB if st().shell => switch::WM_VIEW, 90 if st().shell => WM_SNAP, _ => 0 }; if m != 0 { PostMessageW(st().main, m, 0, 0); blank(); return 1; } }
         }
     }
     CallNextHookEx(null_mut(), n, w, l)
@@ -604,7 +627,7 @@ unsafe extern "system" fn view(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if ST.is_null() || st().main.is_null() { return DefWindowProcW(h, m, w, l); } let s = st();
     match m {
-        WM_TIMER => { KillTimer(h, w); match w { T_LIST => refresh(), T_TIP => show_tip(), T_MOVE => step(), T_NOTE => { s.note = None; step(); } T_STATS => { SetTimer(h, T_STATS, 2000, None); if s.bars.iter().any(|b| !b.hidden) { let old = (s.mem.0, s.mem.1 >> 27, s.disk.1 >> 27); measure(); let mut v = vec![Act::Cpu]; if (old.0, old.1) != (s.mem.0, s.mem.1 >> 27) { v.push(Act::Mem); } if old.2 != s.disk.1 >> 27 { v.push(Act::Disk); } if s.net { let old = (s.flow.3, s.flow.4); traffic(); if old != (s.flow.3, s.flow.4) { v.push(Act::Net); } } arrange(Some(&v)); } } T_LOUD => { let (a, n) = core::mem::take(&mut s.loud); if n != 0 { shell::me(&format!("--loud \"{}\" {}", String::from_utf16_lossy(&a), (n + 100).clamp(0, 200))); } } T_HIDE => leave(), T_DESK => { desks::settle(); refresh(); } T_WORK => work(), T_SECS => second(), T_ALARM => alarm(), T_CLIP => clips::noticed(), T_CLOCK => { clock(); if s.shell { shell::intruder(h); work(); } if s.shell && FindWindowW(uz("FeatherDesktop").as_ptr(), null()).is_null() { shell::me("--desktop"); } } T_SCREENS => { s.fights = 0; unscreens(); screens(); SetTimer(h, T_WORK, 600, None); if !s.peek && !s.shell { windows_bars(false); } if s.shell { if let Some(b) = s.bars.first() { let r = frame(b); SetWindowPos(s.tray, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE); } } refresh(); } _ => {} } }
+        WM_TIMER => { KillTimer(h, w); match w { T_LIST => refresh(), T_TIP => show_tip(), T_MOVE => step(), T_NOTE => { s.note = None; step(); } T_STATS => { SetTimer(h, T_STATS, 2000, None); if s.bars.iter().any(|b| !b.hidden) { let old = (s.mem.0, s.mem.1 >> 27, s.disk.1 >> 27); measure(); let mut v = vec![Act::Cpu]; if (old.0, old.1) != (s.mem.0, s.mem.1 >> 27) { v.push(Act::Mem); } if old.2 != s.disk.1 >> 27 { v.push(Act::Disk); } if s.net { let old = (s.flow.3, s.flow.4); traffic(); if old != (s.flow.3, s.flow.4) { v.push(Act::Net); } } arrange(Some(&v)); } } T_LOUD => { let (a, n) = core::mem::take(&mut s.loud); if n != 0 { shell::me(&format!("--loud \"{}\" {}", String::from_utf16_lossy(&a), (n + 100).clamp(0, 200))); } } T_HIDE => leave(), T_DESK => { desks::settle(); refresh(); } T_WORK => work(), T_SECS => second(), T_ALARM => alarm(), T_CLIP => clips::noticed(), T_CLOCK => { clock(); if extras::places_on() { refresh(); } if s.shell { shell::intruder(h); work(); } if s.shell && FindWindowW(uz("FeatherDesktop").as_ptr(), null()).is_null() { shell::me("--desktop"); } } T_SCREENS => { s.fights = 0; unscreens(); screens(); extras::corners(); SetTimer(h, T_WORK, 600, None); if !s.peek && !s.shell { windows_bars(false); } if s.shell { if let Some(b) = s.bars.first() { let r = frame(b); SetWindowPos(s.tray, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE); } } refresh(); } _ => {} } }
         WM_DISPLAYCHANGE => { SetTimer(h, T_SCREENS, 700, None); }
         WM_TIMECHANGE => clock(),
         WM_SETTINGCHANGE => { if w == SPI_SETDESKWALLPAPER as usize { shell::me("--glass"); } if w == SPI_SETWORKAREA as usize && (s.top || s.hide) { SetTimer(h, T_WORK, 600, None); } let d = theme::system_dark(); if d != s.dark { s.dark = d; glass::reload(); layout(); } }
@@ -612,7 +635,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_ALARM => { s.focus = l != 0; if l != 0 { options(); } s.alarm = if w == 0 { 0 } else { windows_sys::Win32::System::SystemInformation::GetTickCount64() + w as u64 * 1000 }; SetTimer(h, T_ALARM, 10, None); }
         WM_COPYDATA => { let c = &*(l as *const windows_sys::Win32::System::DataExchange::COPYDATASTRUCT); if c.dwData == 0xFEA1 && s.music && c.cbData < 4000 { let t = if c.cbData < 4 { &[][..] } else { core::slice::from_raw_parts(c.lpData as *const u16, c.cbData as usize / 2) }; s.player = w as u32; s.playing = t.first() == Some(&1); s.song = t.get(1..).map_or(vec![], |t| t.to_vec()); layout(); SetTimer(h, T_MOVE, 10, None); return 1; } if c.dwData == crate::tools::LEVELS && c.cbData > 2 && c.cbData < 1000 { let t = core::slice::from_raw_parts(c.lpData as *const u16, c.cbData as usize / 2); let (l, n) = (t[0], t[1..].to_vec()); if l >= 30 { s.low.retain(|x| *x != n); } else if l <= 15 && !s.low.contains(&n) { note(0xE851, &format!("{}: {}% left", String::from_utf16_lossy(&n), l), None, 10_000); s.low.push(n); } return 1; } }
         WM_CLIPBOARDUPDATE => if s.clip { SetTimer(h, T_CLIP, 200, None); },
-        WM_OPTIONS => { let now = || { let s = st(); (s.hide, s.top, s.roomy, s.look.scale, s.mons.clone()) }; let (was, song, clip, secs) = (now(), s.music, s.clip, s.secs); options(); meters(); if s.net { traffic(); } if s.music && !song { shell::me("--song"); } if !s.clip && clip { clips::forget(); } if s.secs && !secs { second(); } glass::reload(); if now() != was { s.fights = 0; SetTimer(h, T_SCREENS, 10, None); } s.pill = pill_width(96) as f32; layout(); }
+        WM_OPTIONS => { let now = || { let s = st(); (s.hide, s.top, s.roomy, s.look.scale, s.mons.clone()) }; let (was, song, clip, secs) = (now(), s.music, s.clip, s.secs); options(); extras::options(h); if extras::places_on() { refresh(); } meters(); if s.net { traffic(); } if s.music && !song { shell::me("--song"); } if !s.clip && clip { clips::forget(); } if s.secs && !secs { second(); } glass::reload(); if now() != was { s.fights = 0; SetTimer(h, T_SCREENS, 10, None); } s.pill = pill_width(96) as f32; layout(); }
         WM_SAY if w == 3 => { if l < 0 { note(0xE74F, "No sound from this app", None, 1500); } else { note(0xE767, &format!("App {}%", l), Some(l as i32), 1500); } }
         WM_SAY if w == 4 || w == 6 => note(0xE8D2, if w == 4 { "Text copied" } else { "No text found there" }, None, 2800),
         WM_SAY => note(if w == 1 { 0xE722 } else { 0xEF3C }, if w == 1 { "Screenshot copied" } else { "Colour copied" }, None, 2500),
@@ -621,6 +644,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_QUERYENDSESSION => { desks::rescue(); return 1; }
         WM_CLOSE | WM_ENDSESSION => { desks::rescue(); windows_bars(true); if m == WM_CLOSE { close_popups(); if s.shell { DestroyWindow(s.tray); } unscreens(); DestroyWindow(h); } }
         WM_DESTROY => PostQuitMessage(0),
+        extras::WM_SAME => { let v = kin(); if let Some(i) = v.iter().position(|&x| x == GetForegroundWindow()) { let n = v.len(); activate(v[if w == 0 { (i + 1) % n } else { (i + n - 1) % n }]); } }
+        extras::WM_HAND if cfg!(feature = "hidden-desktop-tests") => return extras::hand(w as u32, POINT { x: l as i16 as i32, y: (l >> 16) as i16 as i32 }, true) as isize,
         WM_ICONS => layout(),
         // Take back what that Explorer changed: tray icons, desktop, work area, minimized windows.
         shell::WM_ALONE => if w != 0 { SendNotifyMessageW(HWND_BROADCAST, s.created, 0, 0); shell::metrics(); SetTimer(h, T_SCREENS, 300, None); },
@@ -639,6 +664,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 unsafe extern "system" fn event(_: HWINEVENTHOOK, e: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
     if obj != 0 || child != 0 || h.is_null() { return; } let s = st();
     if e == EVENT_SYSTEM_FOREGROUND { if s.peek && listed(h) { peek(false); } SetTimer(s.main, T_LIST, 40, None); } 
+    else if e == EVENT_SYSTEM_MOVESIZEEND { if extras::places_on() { SetTimer(s.main, T_LIST, 40, None); } }
     else if e == EVENT_OBJECT_SHOW { if is_tray(h) { if s.shell { shell::intruder(s.main); } if !s.peek && !s.shell && covered(h) { ShowWindowAsync(h, SW_HIDE); } } else if listed(h) { SetTimer(s.main, T_LIST, 40, None); } }
     else if s.tasks.iter().any(|t| t.h == h) { SetTimer(s.main, T_LIST, 40, None); }
 }
@@ -655,6 +681,6 @@ pub unsafe fn run(alone: bool) {
     if st().bars.is_empty() { return; }
     if alone { shell::metrics(); let r = frame(&st().bars[0]); st().tray = shell::host(h, &r); hotkeys(h); shell::me("--desktop"); } else { windows_bars(false); }
     SetWindowsHookExW(WH_KEYBOARD_LL, Some(keys), GetModuleHandleW(null()), 0); shell::me("--index"); shell::me("--glass"); clips::forget(); if panel::flag("night") { panel::night(true); } windows_sys::Win32::System::DataExchange::AddClipboardFormatListener(h); meters(); if st().music { shell::me("--song"); }
-    RegisterShellHookWindow(h); for (e, to) in [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE)] { SetWinEventHook(e, to, null_mut(), Some(event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS); }
-    clock(); second(); refresh(); let mut m: MSG = zeroed(); while GetMessageW(&mut m, null_mut(), 0, 0) > 0 { TranslateMessage(&m); DispatchMessageW(&m); }
+    RegisterShellHookWindow(h); for (e, to) in [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND), (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE)] { SetWinEventHook(e, to, null_mut(), Some(event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS); }
+    extras::options(h); clock(); second(); refresh(); let mut m: MSG = zeroed(); while GetMessageW(&mut m, null_mut(), 0, 0) > 0 { TranslateMessage(&m); DispatchMessageW(&m); }
 }
