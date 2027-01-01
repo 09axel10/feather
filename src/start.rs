@@ -79,7 +79,7 @@ pub unsafe fn index() {
 /// `group`: the Start menu folder it is in, as an index into `St::groups`.
 struct App { name: W, id: W, icon: usize, group: Option<usize> }
 #[derive(Clone, PartialEq)]
-enum Act { App(usize), File(W), Setting(usize), Run, Find, Sum, Group(usize), Timer(u32), Do(usize), Site(W), Secret }
+enum Act { App(usize), File(W), Setting(usize), Run, Find, Sum, Group(usize), Timer(u32), Do(usize), Site(W), Secret, Remind(i32, W) }
 /// `at`: which page of the menu is open (a folder), `list`: names below each other instead of tiles.
 struct St { raw: Vec<u8>, apps: Vec<App>, groups: Vec<W>, files: Vec<W>, items: Vec<(Act, W, W)>, f: Field, sel: usize, at: Option<usize>, list: bool, busy: bool, pos: f32, to: f32, me: W }
 const WM_INDEXED: u32 = WM_APP + 1;
@@ -137,6 +137,7 @@ impl St {
             else { v = s.apps.iter().enumerate().filter(|a| a.1.group.is_none()).map(|(i, a)| (Act::App(i), a.name.clone(), vec![])).chain(s.groups.iter().enumerate().map(|(i, g)| (Act::Group(i), g.clone(), vec![]))).collect(); v.sort_by(|a, b| fs::natcmp(&a.1, &b.1)); }
         } else {
             let mut hits: Vec<(i64, (Act, W, W))> = vec![]; if let Some(r) = crate::extra::answer(&String::from_utf16_lossy(&q)).or_else(|| sum(&q)).or_else(|| convert(&q)) { v.push((Act::Sum, r, u("Enter copies the result"))); }
+            if let Some((d, t)) = crate::extra::remind(&String::from_utf16_lossy(&s.f.text)) { let t = u(&t); v.push((Act::Remind(d, t.clone()), t, u(match d { 0 => "Remind me today", 1 => "Remind me tomorrow", _ => "Remind me in some days" }))); }
             if let Some(r) = crate::extra::secret(&String::from_utf16_lossy(&q)) { v.push((Act::Secret, r, u("Enter copies it"))); }
             if let Some(n) = timer(&q) { v.push((Act::Timer(n), if n == 0 { u("Stop the timer") } else { u(&format!("Start a timer for {}", spell(n))) }, u(if n == 0 { "" } else { "It runs in the pill" }))); }
             for (i, a) in s.apps.iter().enumerate() { let mut n = score(&q, &a.name); if n > 0 { if a.name.len() > 9 && is(&a.name[..9], "uninstall") { n -= 90; } hits.push((n, (Act::App(i), a.name.clone(), a.group.map_or(vec![], |g| s.groups[g].clone())))); } }
@@ -164,6 +165,7 @@ impl St {
             Act::Run => { helper::run(h, "exec", &[s.f.text.clone(), vec![]]); }
             Act::Find => { let mut l = cat(&[&[34], &exe(), &u("\" --seek \""), &s.f.text.iter().copied().filter(|&c| c != 34).collect::<W>(), &[34, 0]]); shell::launch(&mut l); }
             Act::Sum => crate::ui::clip_text(h, &s.items[0].1.clone()), Act::Secret => crate::ui::clip_words(h, &s.items[0].1.clone(), true),
+            Act::Remind(d, t) => crate::home::remind(d, t),
             Act::Do(i) => { shell::me(DO[i].2); } Act::Site(w) => open(w),
             Act::Timer(n) => { PostMessageW(FindWindowW(uz("FeatherBar").as_ptr(), null()), crate::bar::WM_ALARM, n as usize, 0); }
             Act::Group(g) => { s.open(Some(g)); return; }
@@ -243,7 +245,7 @@ impl View for St {
                 g.mid(SMALL, &t, &rc(r.left + p(7), r.bottom - p(32), r.right - p(7), r.bottom - p(8)), k.text);
             } else {
                 let c = rc(r.left, r.top + p(1), r.right, r.bottom - p(1)); g.row(&c, 12, id, sel); let z = rc(r.left + p(10), r.top + p(8), r.left + p(38), r.bottom - p(8));
-                match a { Act::App(n) => unsafe { let s = self.icon(n); g.c.pic(&s, PX, PX, &z, 0, 256); }, ref o => g.sym(18, match o { Act::Group(_) => 0xE8B7, Act::File(_) => 0xE8A5, Act::Setting(_) => 0xE713, Act::Find => 0xE721, Act::Sum => 0xE8EF, Act::Secret => 0xE72E, Act::Timer(_) => 0xE916, Act::Do(i) => DO[*i].1, Act::Site(_) => 0xE774, _ => 0xE768 }, &z, k.accent) }
+                match a { Act::App(n) => unsafe { let s = self.icon(n); g.c.pic(&s, PX, PX, &z, 0, 256); }, ref o => g.sym(18, match o { Act::Group(_) => 0xE8B7, Act::File(_) => 0xE8A5, Act::Setting(_) => 0xE713, Act::Find => 0xE721, Act::Sum => 0xE8EF, Act::Secret => 0xE72E, Act::Remind(..) => 0xE787, Act::Timer(_) => 0xE916, Act::Do(i) => DO[*i].1, Act::Site(_) => 0xE774, _ => 0xE768 }, &z, k.accent) }
                 let e = if sub.is_empty() { r.right - p(14) } else { r.left + (r.right - r.left) * 6 / 10 }; g.text(if a == Act::Sum { HEAD } else { BODY }, &t, &rc(r.left + p(50), r.top, e, r.bottom), k.text); g.right(SMALL, &sub, &rc(e + p(8), r.top, r.right - p(14), r.bottom), k.dim);
             }
         }

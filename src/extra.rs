@@ -22,6 +22,19 @@ fn date(t: &str, today: u64, back: bool) -> Option<u64> {
     // Up to eight years on, for 29 February.
     let y = stamp(today)?.wYear as u32; (0..9).filter_map(|i| at(if back { y - i } else { y + i }, m, d)).find(|&t| if back { t <= today } else { t >= today })
 }
+/// "remind me in 20 min to call", "remind tomorrow 9:30 dentist", "remind me to call at 3pm": days from now, and the time with the text.
+pub fn remind(q: &str) -> Option<(i32, String)> {
+    let mut w: Vec<&str> = q.split_whitespace().collect(); if w.len() < 2 || !w[0].eq_ignore_ascii_case("remind") { return None; } w.remove(0); let mut now: SYSTEMTIME = unsafe { zeroed() }; unsafe { GetLocalTime(&mut now); } let n = now.wHour as i32 * 60 + now.wMinute as i32;
+    let same = |a: &str, b: &[&str]| b.iter().any(|b| a.eq_ignore_ascii_case(b)); let split = |x: &str| { let e = x.find(|c: char| !c.is_ascii_digit()).unwrap_or(x.len()); (x[..e].parse::<i32>().ok().filter(|n| *n < 10_000), x[e..].to_lowercase()) }; let unit = |x: &str| match x { "m" | "min" | "mins" | "minute" | "minutes" => Some(1), "h" | "hr" | "hour" | "hours" => Some(60), "day" | "days" => Some(1440), _ => None };
+    let mut at = None; let mut day = 0;
+    for i in 0..w.len().saturating_sub(1) { if same(w[i], &["in"]) { let (Some(k), r) = split(w[i + 1]) else { continue }; let (m, used) = if r.is_empty() { (w.get(i + 2).and_then(|x| unit(&x.to_lowercase())), 3) } else { (unit(&r), 2) }; if let Some(m) = m { at = Some(n + k * m + if m < 1440 && now.wSecond > 0 { 1 } else { 0 }); w.drain(i..i + used); break; } } }
+    if at.is_none() {
+        if let Some(i) = w.iter().position(|x| same(x, &["tomorrow", "today"])) { day = if same(w[i], &["tomorrow"]) { 1 } else { -1 }; w.remove(i); }
+        let time = |x: &str, next: Option<&&str>| { let (Some(h), r) = split(x) else { return None }; let (m, r) = match r.strip_prefix(':') { Some(r) => { let (m, rest) = split(r); (m.filter(|m| *m < 60 && r.len() - rest.len() == 2)?, rest) } None => (-1, r) }; let (r, used) = if r.is_empty() && next.is_some_and(|x| same(x, &["am", "pm"])) { (next?.to_lowercase(), 2) } else { (r, 1) }; let h = match &*r { "am" if (1..=12).contains(&h) => h % 12, "pm" if (1..=12).contains(&h) => h % 12 + 12, "" if m >= 0 && h < 24 => h, _ => return None }; Some((h * 60 + m.max(0), used)) };
+        let (i, (t, used)) = (0..w.len()).find_map(|i| time(w[i], w.get(i + 1)).map(|t| (i, t)))?; w.drain(i..i + used); if i > 0 && same(w[i - 1], &["at"]) { w.remove(i - 1); } at = Some(t + if day == 1 || day == 0 && t <= n { 1440 } else { 0 }); if day == -1 && t <= n { return None; }
+    }
+    if w.first().is_some_and(|x| same(x, &["me"])) { w.remove(0); } if w.first().is_some_and(|x| same(x, &["to", "about"])) { w.remove(0); } let at = at?; Some((at / 1440, format!("{:02}:{:02} {}", at / 60 % 24, at % 60, if w.is_empty() { String::from("Reminder") } else { w.join(" ") })))
+}
 fn two(c: u32) -> u32 { c & 255 }
 /// Anything else that can be worked out from `q`, in small letters.
 pub fn answer(q: &str) -> Option<W> {

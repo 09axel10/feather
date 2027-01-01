@@ -75,6 +75,7 @@ pub fn entry(handle: usize) {
             "hash" => { hash(&a[0]); return; }
             "arcopen" | "arccopy" | "arcget" => ok = take(main, &verb, &a),
             "zip" => ok = zip(&a),
+            "zipedit" => ok = zip_edit(&a),
             "unzip" => ok = unzip(&a, false),
             "unziphere" => ok = unzip(&a, true),
             v if v.starts_with("pack ") => ok = pack(&a, &v[5..]),
@@ -329,6 +330,14 @@ unsafe fn lift(from: &[u16], to: &[u16]) {
         MoveFileW(lp(&join(from, &n)).as_ptr(), lp(&unique(to, s, &e)).as_ptr());
     }
     RemoveDirectoryW(lp(from).as_ptr());
+}
+/// ZIP files that Feather changes. Others that are ZIP files inside, such as programs, may be signed.
+pub fn can_change(f: &[u16]) -> bool { ["zip", "cbz"].iter().any(|e| is(ext(f), e)) }
+/// Archive, folder in it, what to do, and the names for that.
+unsafe fn zip_edit(a: &[W]) -> bool {
+    use crate::zip::{edit, Edit}; if a.len() < 4 { return false; } let sure = |t: &str| MessageBoxW(null_mut(), uz(t).as_ptr(), uz("Feather").as_ptr(), MB_OKCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND) == IDOK; let (n, name) = (a.len() - 3, String::from_utf16_lossy(base(&a[0])));
+    let e = match &*String::from_utf16_lossy(&a[2]) { "add" => Edit::Add(&a[3..]), "delete" => { if !sure(&format!("Delete {} item(s) from {}?\n\nThis can't be undone.", n, name)) { return false; } Edit::Delete(&a[3..]) } "rename" if n > 1 => Edit::Rename(&a[3], &a[4]), "folder" => Edit::Folder(&a[3]), _ => return false };
+    match edit(&a[0], &a[1], e, &mut |n| sure(&format!("{} file(s) with the same name are already in {}.\n\nReplace them? This can't be undone.", n, name))) { Ok(done) => done, Err(e) => { message(&format!("{} was not changed.\n\n{}", name, e)); false } }
 }
 pub fn is_zip(f: &[u16]) -> bool { ["zip", "jar", "apk", "cbz"].iter().any(|e| is(ext(f), e)) }
 /// The archive's name without its endings: "a.tar.gz" gives "a".

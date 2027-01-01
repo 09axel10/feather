@@ -40,6 +40,7 @@ fn place(a: &[W], i: usize) -> (i32, i32, i32) { let n = |i: usize, d: i32| a.ge
         Some(a) if is(a, "--loud") && args.len() > 2 => panel::loud(&args[1], num(&args[2]) as i32 - 100),
         Some(a) if is(a, "--shot") => shot::run(false, args.get(1).map_or(0, |n| num(n) as u32)),
         Some(a) if is(a, "--colour") => shot::run(true, 0),
+        #[cfg(feature = "hidden-desktop-tests")] Some(a) if is(a, "--zipedit") => { let a = &args[1..]; use zip::{edit, Edit}; let e = match &*String::from_utf16_lossy(&a[2]) { "add" => Edit::Add(&a[3..]), "delete" => Edit::Delete(&a[3..]), "rename" => Edit::Rename(&a[3], &a[4]), _ => Edit::Folder(&a[3]) }; let r = edit(&a[0], &a[1], e, &mut |_| env("FEATHER_NO").is_empty()); ExitProcess(match r { Ok(true) => 0, Ok(false) => 2, Err(e) => { fs::write(&join(&env("APPDATA"), &u("ziperr.txt")), e.as_bytes()); 3 } }); }
         Some(a) if is(a, "--tasks") => tasks::run(),
         Some(a) if is(a, "--space") => space::run(args.get(1).cloned()),
         Some(a) if is(a, "--list") && args.len() > 2 => arc::serve(num(&args[1]) as usize, &args[2]),

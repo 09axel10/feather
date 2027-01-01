@@ -15,7 +15,9 @@ unsafe fn date(d: Day, how: &str) -> W { let t = SYSTEMTIME { wYear: d.y as u16,
 /// The first time such as 13:00 or 9.30 in a text, in minutes.
 fn time_in(t: &[u16]) -> Option<i32> { for i in 1..t.len() { if t[i] != 58 && t[i] != 46 { continue; } let dig = |c: Option<&u16>| c.filter(|c| (48..58).contains(*c)).map(|c| *c as i32 - 48); let (Some(a), Some(c), Some(d)) = (dig(t.get(i - 1)), dig(t.get(i + 1)), dig(t.get(i + 2))) else { continue }; if dig(t.get(i + 3)).is_some() { continue; } let h = a + i.checked_sub(2).and_then(|j| dig(t.get(j))).map_or(0, |x| x * 10); if h < 24 && c < 6 { return Some(h * 60 + c * 10 + d); } } None }
 /// Called by the bar every minute: what is written down for exactly now.
-pub unsafe fn due() -> Option<W> { let t = now(); let n = t.wHour as i32 * 60 + t.wMinute as i32; let k = key(today()); ini::load("events.ini").into_iter().find(|e| e.0 == k && time_in(&e.1) == Some(n)).map(|e| e.1) }
+pub unsafe fn due() -> Option<W> { let t = now(); let n = t.wHour as i32 * 60 + t.wMinute as i32; let k = key(today()); ini::load("events.ini").into_iter().filter(|e| e.0 == k && time_in(&e.1) == Some(n)).map(|e| e.1).reduce(|a, b| cat(&[&a, &u(", "), &b])) }
+/// Writes down an event: days from now, and a text that begins with the time.
+pub unsafe fn remind(days: i32, t: W) { let mut v = ini::load("events.ini"); v.push((key(shift(today(), days)), t)); v.sort_by_key(|e| (e.0.clone(), time_in(&e.1).unwrap_or(0))); store("events.ini", &v); }
 /// Remembers a notification for the list; the newest 30 stay.
 pub fn keep(title: &[u16], text: &[u16]) { let one = |t: &[u16]| -> W { t.iter().map(|&c| if c < 32 { 32 } else { c }).collect() }; let mut v = ini::load("notes.ini"); v.insert(0, (String::from("n"), cat(&[&one(title), &[9], &one(text)]))); v.truncate(30); store("notes.ini", &v); }
 /// Files dropped on the bar.

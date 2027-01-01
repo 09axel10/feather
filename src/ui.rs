@@ -230,7 +230,10 @@ unsafe fn ask(t: &str) -> bool { MessageBoxW(app().h, uz(t).as_ptr(), uz("Feathe
 
 unsafe fn transfer(copy: bool, dest: W, files: Vec<W>) {
     if dest.is_empty() || files.is_empty() { return; }
-    if arc::inside(&dest).is_some() { note(&u(LOCKED)); return; }
+    if let Some((f, d)) = arc::inside(&dest) {
+        if !helper::can_change(&f) { note(&u(LOCKED)); return; } if arc::inside(&files[0]).is_some_and(|x| !x.1.is_empty()) { note(&u("Extract the files first, then put them into the other archive")); return; }
+        note(&u(&format!("Putting {} item(s) into the archive{}...", files.len(), if copy { "" } else { "; the originals stay" }))); let mut a = vec![f, d, u("add")]; a.extend(files); helper::run(app().h, "zipedit", &a); return;
+    }
     if let Some((f, d)) = arc::inside(&files[0]).filter(|x| !x.1.is_empty()) { let here = arc::inside(app().panes[app().act].path()).filter(|x| eqi(&x.0, &f)).map_or_else(|| parent(&d), |x| x.1); take("arcget", vec![dest, f, here], &files); return; }
     let files: Vec<W> = files.into_iter().filter(|f| !eqi(f, &dest) && (copy || !eqi(&parent(f), &dest))).collect(); if files.is_empty() { return; }
     if !copy {
@@ -375,7 +378,7 @@ unsafe fn prompt(title: &str, hint: &str, init: &[u16], files: &[W]) -> Option<W
 }
 
 // ---------------------------------------------------------------- commands
-const LOCKED: &str = "Nothing can be changed inside an archive. Extract it first.";
+const LOCKED: &str = "Only ZIP archives can be changed, and only by adding, deleting, renaming and new folders. Extract it first.";
 unsafe fn command(id: u32) {
     let a = app(); let p = a.act; let h = a.h;
     if let Some((f, d)) = arc::inside(a.panes[p].path()) { match id {
@@ -383,6 +386,15 @@ unsafe fn command(id: u32) {
         cmd::OTHERMOVE => return command(cmd::OTHERCOPY),
         cmd::UNZIPHERE => { let s = picked(p); let to = parent(&f); take("arcget", vec![to, f, d], &s); return; }
         cmd::SIZES => { note(&u("The sizes of folders in an archive are shown already")); return; }
+        cmd::PASTE if helper::can_change(&f) => { let (files, cut) = clip_get(h); if files.is_empty() { note(&u("There are no files on the clipboard")); } else { let to = a.panes[p].path().clone(); transfer(!cut, to, files); } return; }
+        cmd::DELETE | cmd::PURGE | cmd::RENAME | cmd::NEWDIR if helper::can_change(&f) => {
+            if a.panes[p].search { note(&u("Open the folder first")); return; } let n = f.len() + 1; let s: Vec<W> = picked(p).iter().filter(|x| x.len() > n).map(|x| x[n..].to_vec()).collect(); let mut v = vec![f, d.clone()];
+            if id == cmd::DELETE || id == cmd::PURGE { if s.is_empty() { return; } v.push(u("delete")); v.extend(s); }
+            else { let old = if id == cmd::RENAME { let [o] = &s[..] else { note(&u("Inside an archive, rename one at a time")); return }; Some(o.clone()) } else { None };
+                let Some(t) = prompt(if old.is_some() { "Rename" } else { "New folder" }, "Name in the archive", &old.as_ref().map_or(u("New folder"), |o| base(o).to_vec()), &[]) else { return }; let t = u(String::from_utf16_lossy(&t).trim().trim_end_matches('.')); if t.is_empty() { return; } if t.iter().any(|&c| c < 32 || [34, 42, 47, 58, 60, 62, 63, 92, 124].contains(&c)) { note(&u("A name can't have any of these: \\ / : * ? \" < > |")); return; }
+                a.made = t.clone(); if let Some(o) = old { v.push(u("rename")); let to = if d.is_empty() { t } else { join(&d, &t) }; if o == to { return; } v.push(o); v.push(to); } else { v.push(u("folder")); v.push(t); } }
+            note(&u("Changing the archive...")); helper::run(h, "zipedit", &v); return;
+        }
         cmd::NEWDIR | cmd::NEWFILE | cmd::CUT | cmd::PASTE | cmd::DELETE | cmd::PURGE | cmd::RENAME | cmd::GATHER | cmd::TIDY => { note(&u(LOCKED)); return; }
         cmd::PROPS | cmd::TERM | cmd::ZIP | cmd::UNZIP | cmd::HASH | cmd::PACK..=cmd::PACK5 | cmd::SPACE | cmd::SAME | cmd::PIN | cmd::INSIDE => { note(&u("That does not work inside an archive")); return; }
         _ => {}
@@ -520,7 +532,8 @@ unsafe fn context(p: usize, l: LPARAM) {
     if l == -1 { let mut r = rc(0, 0, 0, 0); if let Some(&i) = rows(p).first() { send(list, LVM_GETITEMRECT, i, &mut r as *mut _ as isize); } let mut pt = POINT { x: r.left + px(24), y: r.bottom }; ClientToScreen(list, &mut pt); x = pt.x; y = pt.y; }
     let mut v = vec![u(&format!("{}", x)), u(&format!("{}", y)), u(if a.dark { "1" } else { "0" })];
     if arc::inside(a.panes[p].path()).is_some() {
-        if s.is_empty() { return; } let m = CreatePopupMenu(); for (i, t) in [(cmd::OPEN, "Open"), (cmd::COPY, "Copy\tCtrl+C"), (cmd::UNZIPHERE, "Extract next to the archive"), (cmd::OTHERCOPY, "Extract to the other pane\tF7"), (0, ""), (cmd::COPYPATH, "Copy path\tCtrl+Shift+C")] { if i != cmd::OTHERCOPY || a.dual { add(m, i, t); } }
+        let can = arc::inside(a.panes[p].path()).is_some_and(|x| helper::can_change(&x.0)); if s.is_empty() && !can { return; } let m = CreatePopupMenu(); if can { if s.is_empty() { add(m, cmd::PASTE, "Paste\tCtrl+V"); add(m, cmd::NEWDIR, "New folder\tCtrl+Shift+N"); } else { add(m, cmd::DELETE, "Delete\tDel"); add(m, cmd::RENAME, "Rename\tF2"); add(m, 0, ""); } }
+        if !s.is_empty() { for (i, t) in [(cmd::OPEN, "Open"), (cmd::COPY, "Copy\tCtrl+C"), (cmd::UNZIPHERE, "Extract next to the archive"), (cmd::OTHERCOPY, "Extract to the other pane\tF7"), (0, ""), (cmd::COPYPATH, "Copy path\tCtrl+Shift+C")] { if i != cmd::OTHERCOPY || a.dual { add(m, i, t); } } }
         let id = TrackPopupMenuEx(m, TPM_RETURNCMD, x, y, a.h, null()); DestroyMenu(m); if id != 0 { command(id as u32); } return;
     }
     if s.is_empty() { let d = a.panes[p].path().clone(); if d.is_empty() { return; } v.push(d); helper::run(a.h, "bgmenu", &v); return; }
@@ -987,6 +1000,8 @@ pub unsafe fn run(open: Option<W>, find: Option<W>) {
     ShowWindow(h, if ok && w[4] != 0 { SW_SHOWMAXIMIZED } else { SW_SHOWDEFAULT }); SetFocus(a.panes[0].list);
     let mut m: MSG = zeroed();
     loop {
+        // The message to quit can get lost: a list being taken down, or a box that was open, may take it out of the queue.
+        if IsWindow(h) == 0 { return; }
         let mut hs: [HANDLE; 2] = [null_mut(); 2]; let mut who = [0; 2]; let mut n = 0; for p in 0..2 { if a.panes[p].watch != 0 && !a.panes[p].dirty { hs[n] = a.panes[p].watch as _; who[n] = p; n += 1; } }
         let r = MsgWaitForMultipleObjectsEx(n as u32, hs.as_ptr(), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         // While a refresh is pending the handle is not waited on, so a busy folder costs a few reloads a second at most.

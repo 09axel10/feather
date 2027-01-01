@@ -53,7 +53,8 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
 - Copy, cut, paste and drag and drop that work with Explorer and other programs; undo/redo for moves, renames and deletions
 - Rename in place, or several files at once by pattern (`Trip ###`, `old => new`), with the new names shown while you type
 - The real Windows right-click menu, plus open in tab, copy path, archives, SHA-256
-- Archives open like folders: look around, search, open files, copy them out. Nothing in the archive is changed
+- Archives open like folders: look around, search, open files, copy them out
+- ZIP files can be changed from inside: paste or drop files in, delete, rename, new folder. The new archive is written next to the old one and read back before it takes its place, which needs room for both. Unusual ZIP files, such as self-extracting ones, and all other formats stay read-only
 - Extracts zip, 7z, rar, tar, gz, bz2, xz, zst, cab, iso and more, with a password where needed; creates zip, 7z and tar.*
 - Find on all drives (Ctrl+Shift+F, or Win+F with the taskbar): reads the drives when asked, so there is no index and nothing runs in between
 - Find duplicate files: compares whole contents, always keeps one copy, and moves the others to the Recycle Bin. Hidden folders are left out
@@ -85,7 +86,7 @@ Settings: `%APPDATA%\Feather\wm.ini`.
 
 ## Taskbar and Start menu
 The taskbar is a row of floating islands: processor, memory, status and clock, a pill, your apps, free disk space, desktop. Its colours come from your
-wallpaper. Right-click the pill for options: which islands and monitors, one icon per program or per window, taskbar at the top, start with Windows, stop Explorer, go back.
+wallpaper. Right-click the pill for options: which islands and monitors, space around the taskbar, one icon per program or per window, taskbar at the top, start with Windows, stop Explorer, go back.
 Left click on an app switches or minimizes, middle click closes, right click pins, and dragging puts pins in another order. A pinned app and its open windows share one icon.
 Turn the mouse wheel over an app to change the volume of that app only. Win+Ctrl+T keeps the current window above all others, or lets it go.
 Right-click an app for what it offers itself, such as "New window", as on the Windows taskbar; the file manager lists the folders you used last.
@@ -94,10 +95,10 @@ The wheel over the desktop button goes to the next virtual desktop.
 The taskbar can hide until the mouse is at the edge of the screen; nothing runs while it waits.
 
 - **Pill**: click for the home panel with timer, to-do list, a shelf for files (drop them on the bar), notifications, calendar and your own events, and the playing song
-- **Start** (Win key): all apps as tiles in their folders, or as a list; search for apps, settings, files and commands; type a sum, or `5 km in miles`, to get the result; `timer 10` or `timer 1h 30` starts a timer. Also `time in tokyo`, `days until 25 dec`, `in 45 days`, `password 20`, `uuid`, `#ff8800`, `255 in hex`: Enter copies the answer. Passwords are made on this PC and kept out of the clipboard lists. Commands work too: `lock`, `sleep`, `restart`, `shut down` (asks first), `empty recycle bin`.
+- **Start** (Win key): all apps as tiles in their folders, or as a list; search for apps, settings, files and commands; type a sum, or `5 km in miles`, to get the result; `timer 10` or `timer 1h 30` starts a timer. Also `time in tokyo`, `days until 25 dec`, `in 45 days`, `password 20`, `uuid`, `#ff8800`, `255 in hex`: Enter copies the answer. Passwords are made on this PC and kept out of the clipboard lists. `remind me in 20 min to eat` or `remind me tomorrow 9:30 dentist` puts it in the calendar and tells you at that time, while the taskbar is running. Commands work too: `lock`, `sleep`, `restart`, `shut down` (asks first), `empty recycle bin`.
   A web address opens in your browser, as does a web search if you pick it (Google; `search=https://...%s` in `%APPDATA%\Feather\start.ini` sets another). Nothing typed is sent before that. The power button can also shut the PC down later
 - **Quick settings** (Win+A): Wi-Fi, Bluetooth, sound, power plan, brightness, volume, quiet mode, focus timer, dark mode, screenshot, colour picker, microphone mute, auto-hide, and "Stay awake", which keeps the PC and screen on until you turn it off or Feather restarts
-- **Screenshots**: a window, an area or everything, to the clipboard and Pictures\Screenshots. Hold Shift when you let go of the mouse to draw on it first: pen, box, arrow, or blocks that hide what is below
+- **Screenshots**: a window, an area or everything, to the clipboard and Pictures\Screenshots. Hold Shift when you let go of the mouse to draw on it first: pen, box, arrow, text, or blocks that hide what is below, in six colours
 - **Network speed** island: off at first; pill menu > Islands and functions
 - **Clipboard** (Win+V): what you copied, with search, previews, and entries to keep
 - **Alt+Tab**: live pictures of the open windows; 1 to 9 goes straight to one, letters leave only the windows with that in their title, Delete closes one
@@ -123,7 +124,7 @@ The same item puts Explorer back, as does `feather.exe --default-off` (`--defaul
 ## Not included
 Without Explorer (`--shell`): the Windows Settings app, app notifications, Task View and some Store apps may not work; classic control
 panels open instead. Joining a new Wi-Fi network needs Windows; saved ones work. Desktop icons are sorted, not placed by hand.
-Weather and other things that need the network. Creating RAR files, changing files inside an archive, encrypted 7z/rar, FTP, phone (MTP) browsing.
+Weather and other things that need the network. Creating RAR files, changing archives other than ZIP, encrypted 7z/rar, FTP, phone (MTP) browsing.
 A move that replaced or merged existing files is not undoable for those files.
 Undoing a deletion takes the files out of the Recycle Bin, so it can't help after a permanent deletion or once the bin is emptied. It never replaces a file that has the same name now.
 
