@@ -2,15 +2,11 @@
 //! user's own programs folder, so no administrator rights are needed and nothing outside this account changes.
 use crate::{rt::*, shell, shellreg, wm};
 use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*, System::{Com::*, LibraryLoader::*, Registry::*, Threading::*}, UI::{Controls::*, Shell::*, WindowsAndMessaging::*}};
-use windows_sys::core::GUID;
 
 const KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Feather";
 /// What people see; files, folders and settings keep the short name, so that older versions can be updated.
 const NAME: &str = "Feather By Bori3Design";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const LINK: GUID = guid(0x00021401, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
-const IID_LINK: GUID = guid(0x000214F9, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
-const IID_FILE: GUID = guid(0x0000010B, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
 
 fn dir() -> W { join(&env("LOCALAPPDATA"), &u("Programs\\Feather")) }
 /// Where the shortcut goes, and where versions before 0.3.0 put it.
@@ -39,12 +35,7 @@ unsafe fn ask(a: Ask) -> Option<(i32, bool)> {
 }
 unsafe fn fail(t: &str) -> ! { MessageBoxW(null_mut(), uz(t).as_ptr(), uz("Feather").as_ptr(), MB_OK | MB_ICONERROR | MB_SETFOREGROUND); ExitProcess(1) }
 
-unsafe fn make_shortcut(target: &[u16]) {
-    let mut l: P = null_mut(); if CoCreateInstance(&LINK, null_mut(), CLSCTX_INPROC_SERVER, &IID_LINK, &mut l) < 0 { return; }
-    let text = vt::<unsafe extern "system" fn(P, *const u16) -> i32>; (text(l, 20))(l, z(target).as_ptr()); (text(l, 7))(l, uz("Superlight file manager").as_ptr());
-    let mut f: P = null_mut(); if vt::<unsafe extern "system" fn(P, *const GUID, *mut P) -> i32>(l, 0)(l, &IID_FILE, &mut f) >= 0 { let [new, old] = shortcut(); if vt::<unsafe extern "system" fn(P, *const u16, i32) -> i32>(f, 6)(f, z(&new).as_ptr(), 1) >= 0 { DeleteFileW(z(&old).as_ptr()); } release(f); }
-    release(l);
-}
+unsafe fn make_shortcut(target: &[u16]) { let [new, old] = shortcut(); if crate::links::shortcut(&new, target, "Superlight file manager") { DeleteFileW(z(&old).as_ptr()); } }
 unsafe fn number(name: &str, v: u32) { RegSetKeyValueW(HKEY_CURRENT_USER, uz(KEY).as_ptr(), uz(name).as_ptr(), REG_DWORD, &v as *const _ as _, 4); }
 /// Copies the program into place. One that is running cannot be overwritten, but it can be renamed; the leftovers go next time.
 unsafe fn copy(to: &[u16]) -> bool {

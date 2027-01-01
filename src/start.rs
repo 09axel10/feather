@@ -87,8 +87,8 @@ const WM_FILES: u32 = WM_APP + 2;
 
 /// Name, Settings page, classic control panel used while Explorer is not running (Settings needs it).
 /// Things that can be typed: name, symbol, and what `--power` or `--...` does. Those that end what is open ask first.
-const DO: [(&str, u16, &str); 14] = [("Lock the PC", 0xE72E, "--power 1"), ("Sleep", 0xE708, "--power 2"), ("Hibernate", 0xE708, "--power 7"), ("Sign out", 0xF3B1, "--power 103"), ("Restart the PC", 0xE777, "--power 105"), ("Shut down the PC", 0xE7E8, "--power 106"), ("Cancel the planned shutdown", 0xE7E8, "--power 9"),
-    ("Empty Recycle Bin", 0xE74D, "--power 200"), ("Take a screenshot", 0xE722, "--shot"), ("Take a screenshot in 5 seconds", 0xE916, "--shot 5"), ("Pick a colour", 0xEF3C, "--colour"), ("Startup apps", 0xE7B5, "--boot"), ("Emoji and signs", 0xE76E, "--emoji"), ("Choose screens", 0xE7F4, "--screens")];
+const DO: [(&str, u16, &str); 15] = [("Lock the PC", 0xE72E, "--power 1"), ("Sleep", 0xE708, "--power 2"), ("Hibernate", 0xE708, "--power 7"), ("Sign out", 0xF3B1, "--power 103"), ("Restart the PC", 0xE777, "--power 105"), ("Shut down the PC", 0xE7E8, "--power 106"), ("Cancel the planned shutdown", 0xE7E8, "--power 9"),
+    ("Empty Recycle Bin", 0xE74D, "--power 200"), ("Take a screenshot", 0xE722, "--shot"), ("Take a screenshot in 5 seconds", 0xE916, "--shot 5"), ("Copy text from the screen", 0xE8D2, "--words"), ("Pick a colour", 0xEF3C, "--colour"), ("Startup apps", 0xE7B5, "--boot"), ("Emoji and signs", 0xE76E, "--emoji"), ("Choose screens", 0xE7F4, "--screens")];
 const SETTINGS: [(&str, &str, &str); 25] = [
     ("Settings", "ms-settings:", "control.exe"), ("Display and resolution", "ms-settings:display", "desk.cpl"), ("Sound", "ms-settings:sound", "mmsys.cpl"), ("Network and internet", "ms-settings:network-status", "ncpa.cpl"),
     ("Wi-Fi", "ms-settings:network-wifi", "ncpa.cpl"), ("Bluetooth and devices", "ms-settings:bluetooth", "devicepairingwizard.exe"), ("Printers", "ms-settings:printers", "control.exe|printers"), ("Mouse", "ms-settings:mousetouchpad", "main.cpl"),

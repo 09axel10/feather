@@ -296,11 +296,16 @@ unsafe fn paste() {
     let Some((name, ext)) = helper::pasted() else { note(&u("There is nothing on the clipboard that could be a file")); return }; let to = helper::unique(&dest, &u(name), ext); a.made = base(&to).to_vec(); helper::run(a.h, "pasteas", &[to]);
 }
 /// Files on the clipboard, and whether they were cut (then the clipboard is emptied: they can be moved only once).
-pub unsafe fn clip_get(h: HWND) -> (Vec<W>, bool) {
+pub unsafe fn clip_get(h: HWND) -> (Vec<W>, bool) { clip_read(h, true) }
+/// Without forgetting files that were cut.
+pub unsafe fn clip_look(h: HWND) -> (Vec<W>, bool) { clip_read(h, false) }
+unsafe fn clip_read(h: HWND, take: bool) -> (Vec<W>, bool) {
+    // The clipboard belongs to the user, so tests bring their files with them.
+    let t = env("FEATHER_FILES"); if cfg!(feature = "hidden-desktop-tests") && !t.is_empty() { return (t.split(|&c| c == 59).map(|f| f.to_vec()).collect(), false); }
     if OpenClipboard(h) == 0 { return (vec![], false); }
     let h = GetClipboardData(CF_HDROP as u32); let files = if h.is_null() { vec![] } else { dropped(h as _) };
     let e = GetClipboardData(effect_fmt()); let cut = !e.is_null() && { let q = GlobalLock(e) as *const u32; let c = !q.is_null() && *q & 2 != 0; GlobalUnlock(e); c };
-    if cut { EmptyClipboard(); } CloseClipboard(); (files, cut)
+    if cut && take { EmptyClipboard(); } CloseClipboard(); (files, cut)
 }
 unsafe fn create(dir: bool) {
     let a = app(); let p = a.act; let d = a.panes[p].path().clone(); if d.is_empty() { return; }
@@ -397,7 +402,7 @@ unsafe fn command(id: u32) {
                 a.made = t.clone(); if let Some(o) = old { v.push(u("rename")); let to = if d.is_empty() { t } else { join(&d, &t) }; if o == to { return; } v.push(o); v.push(to); } else { v.push(u("folder")); v.push(t); } }
             note(&u("Changing the archive...")); helper::run(h, "zipedit", &v); return;
         }
-        cmd::NEWDIR | cmd::NEWFILE | cmd::CUT | cmd::PASTE | cmd::DELETE | cmd::PURGE | cmd::RENAME | cmd::GATHER | cmd::TIDY | cmd::HOLLOW => { note(&u(LOCKED)); return; }
+        cmd::NEWDIR | cmd::NEWFILE | cmd::CUT | cmd::PASTE | cmd::PASTELNK | cmd::PASTELINK | cmd::DELETE | cmd::PURGE | cmd::RENAME | cmd::GATHER | cmd::TIDY | cmd::HOLLOW => { note(&u(LOCKED)); return; }
         cmd::PROPS | cmd::TERM | cmd::ZIP | cmd::UNZIP | cmd::HASH | cmd::PACK..=cmd::PACK5 | cmd::SPACE | cmd::SAME | cmd::PIN | cmd::INSIDE => { note(&u("That does not work inside an archive")); return; }
         _ => {}
     } }
@@ -421,7 +426,7 @@ unsafe fn command(id: u32) {
         cmd::CLOSETAB => close_tab(p, a.panes[p].cur),
         cmd::REOPEN => if let Some(t) = a.closed.pop() { new_tab(p, t, true) },
         cmd::NEXTTAB | cmd::PREVTAB => { let q = &mut a.panes[p]; let n = q.tabs.len(); if n > 1 { q.cur = (q.cur + if id == cmd::NEXTTAB { 1 } else { n - 1 }) % n; q.keep = None; show(p); } }
-        cmd::COPY => clip_files(false), cmd::CUT => clip_files(true), cmd::PASTE => paste(),
+        cmd::COPY => clip_files(false), cmd::CUT => clip_files(true), cmd::PASTE => paste(), cmd::PASTELNK | cmd::PASTELINK => { let d = a.panes[p].path().clone(); if d.is_empty() || a.panes[p].search { note(&u("Open the folder first")); return; } let (v, _) = clip_look(h); if v.is_empty() { note(&u("There are no files on the clipboard")); } else { let mut q = vec![d]; q.extend(v); helper::run(h, if id == cmd::PASTELINK { "link" } else { "lnk" }, &q); } }
         cmd::DELETE | cmd::PURGE => { let s = picked(p); if !s.is_empty() && !a.panes[p].path().is_empty() { if id == cmd::DELETE { a.undo.push(Undo::Delete(s.clone(), clock())); a.redo.clear(); } helper::run(h, if id == cmd::DELETE { "delete" } else { "purge" }, &s); } }
         cmd::RENAME => { let s = picked(p); if a.panes[p].path().is_empty() { } else if s.len() > 1 { bulk(s); } else if let Some(&r) = rows(p).first() { SetFocus(a.panes[p].list); send(a.panes[p].list, LVM_EDITLABELW, r, 0); } }
         cmd::SELALL => state(a.panes[p].list, -1, 2, 2),
@@ -523,7 +528,7 @@ unsafe fn compare() {
     for p in 0..2 { let q = &a.panes[p]; state(q.list, -1, 0, 2); for (r, &i) in q.l.view.iter().enumerate() { let e = &q.l.ents[i as usize]; let pick = match sides[1 - p].get(&low(q.l.name(e))) { None => true, Some(o) => if o.2 || e.attr & DIR != 0 { o.2 != (e.attr & DIR != 0) } else { e.time > o.1 + 20_000_000 || e.size != o.0 && e.time + 20_000_000 >= o.1 } }; if pick { state(q.list, r as i32, 2, 2); n[p] += 1; } } }
     note(&u(&if n == [0, 0] { String::from("Both folders hold the same files") } else { format!("Only here or newer: {} left, {} right. F7 copies the selected ones to the other side.", n[0], n[1]) }));
 }
-const KEYS: &str = "Enter\topen\t\tCtrl+Enter\topen in new tab\nBackspace / Alt+Up\tup\tAlt+Left, Right\tback, forward\nCtrl+T, W\tnew, close tab\tCtrl+Shift+T\treopen tab\nCtrl+Tab\tnext tab\t\tCtrl+N\tnew window\nCtrl+L\taddress bar\tCtrl+F\tfilter / search\nCtrl+D\tdual pane\tTab\tother pane\nF7, F8\tcopy, move to other pane\nShift+F7, F8\tcopy, move to any folder\nSpace\tpreview\t\tCtrl+H\thidden files\nF2\trename (several files: pattern)\nF6\tfolder sizes\tCtrl+Shift+D\tcompare panes\nCtrl+Shift+F\tfind on all drives\nCtrl+P\tgo to a folder or run a command\nCtrl+1, 2, 3\tviews\nDel, Shift+Del\tdelete, forever\tCtrl+Z, Y\tundo, redo\nCtrl+G\tput into a new folder\tCtrl+Shift+A\tselect by name\nCtrl+Shift+N\tnew folder\tCtrl+Shift+C\tcopy path\nAlt+Enter\tproperties\n\nFilter box: type to filter this folder, press Enter to search subfolders.\n* and ? work. Ctrl+J offers kinds, sizes and dates; typed: kind:picture  size:>10mb\nsize:1mb-5mb  date:week  date:2026-05  date:<2025  ext:jpg;png  not:copy  text:word (inside files).";
+const KEYS: &str = "Enter\topen\t\tCtrl+Enter\topen in new tab\nBackspace / Alt+Up\tup\tAlt+Left, Right\tback, forward\nCtrl+T, W\tnew, close tab\tCtrl+Shift+T\treopen tab\nCtrl+Tab\tnext tab\t\tCtrl+N\tnew window\nCtrl+L\taddress bar\tCtrl+F\tfilter / search\nCtrl+D\tdual pane\tTab\tother pane\nF7, F8\tcopy, move to other pane\nShift+F7, F8\tcopy, move to any folder\nSpace\tpreview\t\tCtrl+H\thidden files\nF2\trename (several files: pattern)\nF6\tfolder sizes\tCtrl+Shift+D\tcompare panes\nCtrl+Shift+F\tfind on all drives\nCtrl+P\tgo to a folder or run a command\nCtrl+1, 2, 3\tviews\nDel, Shift+Del\tdelete, forever\tCtrl+Z, Y\tundo, redo\nCtrl+Shift+V\tpaste as shortcut\nCtrl+G\tput into a new folder\tCtrl+Shift+A\tselect by name\nCtrl+Shift+N\tnew folder\tCtrl+Shift+C\tcopy path\nAlt+Enter\tproperties\n\nFilter box: type to filter this folder, press Enter to search subfolders.\n* and ? work. Ctrl+J offers kinds, sizes and dates; typed: kind:picture  size:>10mb\nsize:1mb-5mb  date:week  date:2026-05  date:<2025  ext:jpg;png  not:copy  text:word (inside files).";
 unsafe fn launch(l: &mut [u16]) { let mut si: STARTUPINFOW = zeroed(); si.cb = size_of::<STARTUPINFOW>() as u32; let mut pi: PROCESS_INFORMATION = zeroed(); if CreateProcessW(null(), l.as_mut_ptr(), null(), null(), 0, 0, null(), null(), &si, &mut pi) != 0 { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); } }
 unsafe fn main_menu() {
     let a = app(); let m = CreatePopupMenu(); let chk = |id: u32, on: bool| { if on { CheckMenuItem(m, id, MF_CHECKED); } };
@@ -565,7 +570,7 @@ unsafe fn key(m: &MSG) -> bool {
         (0x31, true, false, false) => cmd::DETAILS, (0x32, true, false, false) => cmd::LIST, (0x33, true, false, false) => cmd::ICONS, (0x44, true, true, false) => cmd::COMPARE, (0x46, true, true, false) => cmd::SEEK, (0x50, true, _, false) => cmd::GOTO, (VK_F6, ..) => cmd::SIZES,
         _ if !list => return false,
         (VK_RETURN, false, false, false) => cmd::OPEN, (VK_RETURN, true, false, false) => cmd::OPENTAB, (VK_RETURN, false, false, true) => cmd::PROPS, (VK_BACK, false, false, false) => cmd::UP,
-        (0x43, true, false, false) => cmd::COPY, (0x58, true, false, false) => cmd::CUT, (0x56, true, false, false) => cmd::PASTE, (0x41, true, false, false) => cmd::SELALL, (0x49, true, false, false) => cmd::INVERT, (0x4A, true, false, false) => cmd::NARROW, (0x41, true, true, false) => cmd::PICKBY, (0x47, true, false, false) => cmd::GATHER,
+        (0x43, true, false, false) => cmd::COPY, (0x58, true, false, false) => cmd::CUT, (0x56, true, false, false) => cmd::PASTE, (0x56, true, true, false) => cmd::PASTELNK, (0x41, true, false, false) => cmd::SELALL, (0x49, true, false, false) => cmd::INVERT, (0x4A, true, false, false) => cmd::NARROW, (0x41, true, true, false) => cmd::PICKBY, (0x47, true, false, false) => cmd::GATHER,
         (0x5A, true, false, false) => cmd::UNDO, (0x59, true, false, false) => cmd::REDO, (0x43, true, true, false) => cmd::COPYPATH, (VK_DELETE, false, false, false) => cmd::DELETE, (VK_DELETE, false, true, false) => cmd::PURGE,
         (VK_F2, ..) => cmd::RENAME, (VK_SPACE, false, false, false) => cmd::PREVIEW, (VK_TAB, false, _, false) => cmd::SWITCH, (VK_F7, _, true, _) => cmd::COPYTO, (VK_F8, _, true, _) => cmd::MOVETO, (VK_F7, ..) => cmd::OTHERCOPY, (VK_F8, ..) => cmd::OTHERMOVE,
         _ => return false,

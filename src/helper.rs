@@ -66,6 +66,7 @@ pub fn entry(handle: usize) {
                 return;
             }
             "pasteas" => { ok = paste_as(&a[0]); }
+            "lnk" | "link" if a.len() > 1 => { ok = crate::links::make(verb == "link", &a[0], &a[1..]); }
             "inuse" => { crate::tools::in_use(&a); return; }
             "shrink" => { match crate::tools::shrink(num(&a[0]) as i32, &a[1..]) { None => ok = false, Some((m, s)) => { let n = a.len() - 1; if m < n { message(&format!("{} of {} pictures made smaller.{}{}", m, n, if s > 0 { format!(" {} already small enough.", s) } else { String::new() }, if m + s < n { format!(" {} could not be read or saved.", n - m - s) } else { String::new() })); } } } }
             "purge" => ok = crate::copy::wipe(&a),
@@ -185,7 +186,7 @@ unsafe fn menu(main: HWND, background: bool, x: i32, y: i32, dark: bool, items: 
     if background {
         let id = pidl(&items[0]); let mut sf: P = null_mut(); cm = null_mut();
         if SHBindToObject(null_mut(), id, null_mut(), &IID_FOLDER, &mut sf) >= 0 { vt::<unsafe extern "system" fn(P, HWND, *const GUID, *mut P) -> i32>(sf, 8)(sf, h, &IID_MENU, &mut cm); }
-        add(hm, cmd::REFRESH, "Refresh\tF5"); add(hm, cmd::PASTE, "Paste\tCtrl+V"); add(hm, cmd::NEWDIR, "New folder\tCtrl+Shift+N"); add(hm, cmd::TERM, "Open in Terminal");
+        add(hm, cmd::REFRESH, "Refresh\tF5"); add(hm, cmd::PASTE, "Paste\tCtrl+V"); if windows_sys::Win32::System::DataExchange::IsClipboardFormatAvailable(windows_sys::Win32::System::Ole::CF_HDROP as u32) != 0 { add(hm, cmd::PASTELNK, "Paste as shortcut\tCtrl+Shift+V"); add(hm, cmd::PASTELINK, "Paste as link"); } add(hm, cmd::NEWDIR, "New folder\tCtrl+Shift+N"); add(hm, cmd::TERM, "Open in Terminal");
         let mut c = [0u16; 40]; let n = GetClassNameW(main, c.as_mut_ptr(), 40); let desk = is(&c[..n as usize], "featherdesktop"); if desk { add(hm, cmd::LINEUP, "Line up the icons"); } else { add(hm, cmd::SIZES, "Calculate folder sizes\tF6"); } add(hm, cmd::SPACE, "What takes the space here"); add(hm, cmd::SAME, "Find duplicate files here"); add(hm, cmd::HOLLOW, "Remove empty folders here..."); if !desk { add(hm, cmd::TIDY, "Sort files into folders..."); } add(hm, 0, "");
     } else if virt { cm = ui_object(h, items, &IID_MENU, false); } else {
         cm = ui_object(h, items, &IID_MENU, false);
@@ -208,7 +209,7 @@ unsafe fn menu(main: HWND, background: bool, x: i32, y: i32, dark: bool, items: 
         let mut v = [0u16; 64];
         vt::<unsafe extern "system" fn(P, usize, u32, *mut u32, *mut u16, u32) -> i32>(cm, 5)(cm, id as usize - 1, 4, null_mut(), v.as_mut_ptr(), 64);
         // The window handles these itself: undo keeps working, and the clipboard outlives this process.
-        let own = [("rename", cmd::RENAME), ("copy", cmd::COPY), ("cut", cmd::CUT), ("paste", cmd::PASTE), ("delete", cmd::DELETE)].iter().find(|o| is(cut(&v), o.0)).map(|o| o.1).filter(|_| !root && !items[0].starts_with(&[58, 58]));
+        let own = [("rename", cmd::RENAME), ("copy", cmd::COPY), ("cut", cmd::CUT), ("paste", cmd::PASTE), ("pastelink", cmd::PASTELNK), ("delete", cmd::DELETE)].iter().find(|o| is(cut(&v), o.0)).map(|o| o.1).filter(|_| !root && !items[0].starts_with(&[58, 58]));
         if let Some(c) = own { SetForegroundWindow(main); PostMessageW(main, WM_HELPER, c as usize, 0); }
         else {
             invoke(cm, h, (id as usize - 1) as *const u8, POINT { x, y });

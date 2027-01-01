@@ -68,6 +68,7 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
 - "What takes the space here": a map of the biggest folders
 - Remove empty folders (right-click the background, or `Ctrl+P`, then `empty folders`): lists them and asks first. Folders with any file in them, hidden folders, links, `.git` and `node_modules` are left alone
 - Put the selected files into a new folder (Ctrl+G), and select by name or pattern such as `*.jpg; *.png` (Ctrl+Shift+A)
+- Paste copied files as shortcuts (Ctrl+Shift+V), or as links: the same file in two places without using space twice, or a folder that opens another one. Nothing needs an administrator; a link to a file on another drive needs Windows' developer mode
 - Sort files into folders (`Ctrl+P`, then `sort files`): by kind, month, year or file ending; the selected files, or all that are shown. It asks first, never replaces a file, and Ctrl+Z brings them back
 - SHA-256 of a file (right-click). If you copied a checksum from a download page, it says whether the file matches (MD5, SHA-1, SHA-256, SHA-512)
 - Sets of tabs (`...` menu): save the open tabs under a name and open them again later. The mouse wheel over the tabs switches between them
@@ -93,7 +94,7 @@ Left click on an app switches or minimizes, middle click closes, right click pin
 Turn the mouse wheel over an app to change the volume of that app only. Win+Ctrl+T keeps the current window above all others, or lets it go.
 Right-click an app for what it offers itself, such as "New window", as on the Windows taskbar; the file manager lists the folders you used last.
 "Move to the other monitor" is there too. The clock can show seconds (right-click the pill); that draws it once a second, so it is off at first.
-The wheel over the desktop button goes to the next virtual desktop.
+The wheel over the desktop button goes to the next virtual desktop. Without Explorer, Feather has its own: see below.
 The taskbar can hide until the mouse is at the edge of the screen; nothing runs while it waits.
 
 - **Pill**: click for the home panel with timer, to-do list, a shelf for files (drop them on the bar), notifications, calendar and your own events, and the playing song
@@ -101,6 +102,8 @@ The taskbar can hide until the mouse is at the edge of the screen; nothing runs 
   A web address opens in your browser, as does a web search if you pick it (Google; `search=https://...%s` in `%APPDATA%\Feather\start.ini` sets another). Nothing typed is sent before that. The power button can also shut the PC down later
 - **Quick settings** (Win+A): Wi-Fi, Bluetooth, sound, power plan, brightness, volume, quiet mode, focus timer, dark mode, screenshot, colour picker, microphone mute, auto-hide, and "Stay awake", which keeps the PC and screen on until you turn it off or Feather restarts
 - **Screenshots**: a window, an area or everything, to the clipboard and Pictures\Screenshots. Hold Shift when you let go of the mouse to draw on it first: pen, box, arrow, text, or blocks that hide what is below, in six colours
+- **Copy text from the screen** (Win+Shift+T without Explorer, or "copy text" in Start): mark an area or click a window, and the text in it is on the clipboard. Windows' own recognition reads it, on this PC. If that is missing, Feather offers to have Windows install it
+- **Several desktops** (without Explorer, up to 9): Win+Ctrl+D for a new one, Win+Ctrl+Left and Right to change, with Shift to take the window along, Win+Ctrl+F4 to close one and keep its windows. Right-click the desktop button for the list, or an app to move it. Empty ones disappear by themselves. Windows that run as administrator stay visible on all
 - **What is playing**, in the pill, with buttons for previous, play or pause, and next. It stays while paused, for as long as the player is open. Scroll over it for the volume, click the title for more. Works with every player that tells Windows about its music, browsers too; off in pill menu > Islands and functions
 - **Startup apps**: what starts with Windows, with a switch for each (Task Manager > Startup apps, or type "startup" in Start). Nothing is deleted, and Windows' own Task Manager shows the same. Entries for all users need an administrator
 - **Win+.** emoji and signs with search by name; right-click collects several. **Win+P** chooses the screens. Both replace Windows' own only while Explorer is not running; they are in Start under "emoji" and "choose screens" too
@@ -130,7 +133,7 @@ changed, so a restart gives normal Windows (then Feather, if "Start with Windows
 The same item puts Explorer back, as does `feather.exe --default-off` (`--default-on` turns it on). Without the installer, turn it off before moving or deleting feather.exe.
 
 ## Not included
-Without Explorer (`--shell`): the Windows Settings app, app notifications, virtual desktops and some Store apps may not work; classic control
+Without Explorer (`--shell`): the Windows Settings app, app notifications and some Store apps may not work; classic control
 panels open instead. Joining a new Wi-Fi network needs Windows; saved ones work.
 Weather and other things that need the network. Creating RAR files, changing archives other than ZIP, encrypted 7z/rar, FTP, phone (MTP) browsing.
 A move that replaced or merged existing files is not undoable for those files.

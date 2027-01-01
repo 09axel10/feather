@@ -12,16 +12,16 @@ pub const BACK: usize = 17;
 pub const TOGGLE: usize = 20;
 type Get = unsafe extern "system" fn(P, *mut P) -> i32;
 unsafe fn f(n: &[u8]) -> Option<unsafe extern "system" fn() -> isize> { GetProcAddress(LoadLibraryExW(uz("combase.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32), n.as_ptr()) }
-unsafe fn get(p: P, slot: usize) -> P { let mut o = null_mut(); if p.is_null() || vt::<Get>(p, slot)(p, &mut o) < 0 { null_mut() } else { o } }
-unsafe fn string(p: P, slot: usize) -> W { let h = get(p, slot); if h.is_null() { return vec![]; } let mut n = 0u32; let Some(raw) = f(b"WindowsGetStringRawBuffer\0") else { return vec![] }; let t = core::mem::transmute::<_, unsafe extern "system" fn(P, *mut u32) -> *const u16>(raw)(h, &mut n); let r = core::slice::from_raw_parts(t, n as usize).to_vec(); if let Some(d) = f(b"WindowsDeleteString\0") { core::mem::transmute::<_, unsafe extern "system" fn(P) -> i32>(d)(h); } r }
+pub unsafe fn get(p: P, slot: usize) -> P { let mut o = null_mut(); if p.is_null() || vt::<Get>(p, slot)(p, &mut o) < 0 { null_mut() } else { o } }
+pub unsafe fn string(p: P, slot: usize) -> W { let h = get(p, slot); if h.is_null() { return vec![]; } let mut n = 0u32; let Some(raw) = f(b"WindowsGetStringRawBuffer\0") else { return vec![] }; let t = core::mem::transmute::<_, unsafe extern "system" fn(P, *mut u32) -> *const u16>(raw)(h, &mut n); let r = core::slice::from_raw_parts(t, n as usize).to_vec(); if let Some(d) = f(b"WindowsDeleteString\0") { core::mem::transmute::<_, unsafe extern "system" fn(P) -> i32>(d)(h); } r }
 /// Waits up to a second for something Windows does in the background, and returns its result.
-unsafe fn done(op: P) -> P { let r = if wait(op) { get(op, 8) } else { null_mut() }; release(op); r }
-unsafe fn wait(op: P) -> bool {
+pub unsafe fn done(op: P) -> P { let r = if wait(op) { get(op, 8) } else { null_mut() }; release(op); r }
+pub unsafe fn wait(op: P) -> bool {
     if op.is_null() { return false; } const INFO: GUID = guid(0x00000036, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]); let mut i: P = null_mut(); let mut st = 0i32;
     if vt::<unsafe extern "system" fn(P, *const GUID, *mut P) -> i32>(op, 0)(op, &INFO, &mut i) >= 0 { for _ in 0..200 { vt::<unsafe extern "system" fn(P, *mut i32) -> i32>(i, 7)(i, &mut st); if st != 0 { break; } Sleep(5); } release(i); }
     st == 1
 }
-unsafe fn factory(name: &str, iid: &GUID) -> Option<P> {
+pub unsafe fn factory(name: &str, iid: &GUID) -> Option<P> {
     core::mem::transmute::<_, unsafe extern "system" fn(i32) -> i32>(f(b"RoInitialize\0")?)(1); let n = uz(name); let mut h: P = null_mut();
     core::mem::transmute::<_, unsafe extern "system" fn(*const u16, u32, *mut P) -> i32>(f(b"WindowsCreateString\0")?)(n.as_ptr(), n.len() as u32 - 1, &mut h); let mut s: P = null_mut();
     core::mem::transmute::<_, unsafe extern "system" fn(P, *const GUID, *mut P) -> i32>(f(b"RoGetActivationFactory\0")?)(h, iid, &mut s); core::mem::transmute::<_, unsafe extern "system" fn(P) -> i32>(f(b"WindowsDeleteString\0")?)(h); if s.is_null() { None } else { Some(s) }
