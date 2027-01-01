@@ -1,4 +1,4 @@
-# Feather
+# Feather By Bori3Design
 
 A superlight file manager, taskbar, Start menu, desktop and tiling window manager for Windows 10/11 in one small Rust program.
 About 1 megabyte, a few megabytes of memory, no runtime, framework, services or network access.
@@ -14,7 +14,7 @@ Download **FeatherSetup.exe** from the [latest release](../../releases/latest) a
 - Replace Windows Explorer (experimental)
 
 The program is not code-signed, so Windows may show a warning for an unknown publisher. `SHA256SUMS.txt` in the release has the checksum.
-Running a newer FeatherSetup.exe updates it. For use without installing, take `feather.exe` instead.
+Running a newer FeatherSetup.exe updates it and keeps your settings. For use without installing, take `feather.exe` instead.
 
 Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--default` to open folders with Feather.
 

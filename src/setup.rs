@@ -5,15 +5,18 @@ use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*, System::{Com::*,
 use windows_sys::core::GUID;
 
 const KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Feather";
+/// What people see; files, folders and settings keep the short name, so that older versions can be updated.
+const NAME: &str = "Feather By Bori3Design";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const LINK: GUID = guid(0x00021401, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
 const IID_LINK: GUID = guid(0x000214F9, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
 const IID_FILE: GUID = guid(0x0000010B, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
 
 fn dir() -> W { join(&env("LOCALAPPDATA"), &u("Programs\\Feather")) }
-unsafe fn shortcut() -> W {
+/// Where the shortcut goes, and where versions before 0.3.0 put it.
+unsafe fn shortcut() -> [W; 2] {
     let mut b = [0u16; 260]; let programs = if cfg!(feature = "hidden-desktop-tests") || SHGetFolderPathW(null_mut(), CSIDL_PROGRAMS as i32, null_mut(), 0, b.as_mut_ptr()) < 0 { join(&env("APPDATA"), &u("Microsoft\\Windows\\Start Menu\\Programs")) } else { cut(&b).to_vec() };
-    join(&programs, &u("Feather.lnk"))
+    [join(&programs, &u(&format!("{}.lnk", NAME))), join(&programs, &u("Feather.lnk"))]
 }
 /// Tests must not touch the user's registry: they get an empty one of their own.
 unsafe fn sandbox() { if cfg!(feature = "hidden-desktop-tests") { let mut k: HKEY = null_mut(); if RegCreateKeyW(HKEY_CURRENT_USER, uz("Software\\FeatherSetupTest").as_ptr(), &mut k) != 0 || RegOverridePredefKey(HKEY_CURRENT_USER, k) != 0 { ExitProcess(9); } } }
@@ -39,7 +42,7 @@ unsafe fn fail(t: &str) -> ! { MessageBoxW(null_mut(), uz(t).as_ptr(), uz("Feath
 unsafe fn make_shortcut(target: &[u16]) {
     let mut l: P = null_mut(); if CoCreateInstance(&LINK, null_mut(), CLSCTX_INPROC_SERVER, &IID_LINK, &mut l) < 0 { return; }
     let text = vt::<unsafe extern "system" fn(P, *const u16) -> i32>; (text(l, 20))(l, z(target).as_ptr()); (text(l, 7))(l, uz("Superlight file manager").as_ptr());
-    let mut f: P = null_mut(); if vt::<unsafe extern "system" fn(P, *const GUID, *mut P) -> i32>(l, 0)(l, &IID_FILE, &mut f) >= 0 { vt::<unsafe extern "system" fn(P, *const u16, i32) -> i32>(f, 6)(f, z(&shortcut()).as_ptr(), 1); release(f); }
+    let mut f: P = null_mut(); if vt::<unsafe extern "system" fn(P, *const GUID, *mut P) -> i32>(l, 0)(l, &IID_FILE, &mut f) >= 0 { let [new, old] = shortcut(); if vt::<unsafe extern "system" fn(P, *const u16, i32) -> i32>(f, 6)(f, z(&new).as_ptr(), 1) >= 0 { DeleteFileW(z(&old).as_ptr()); } release(f); }
     release(l);
 }
 unsafe fn number(name: &str, v: u32) { RegSetKeyValueW(HKEY_CURRENT_USER, uz(KEY).as_ptr(), uz(name).as_ptr(), REG_DWORD, &v as *const _ as _, 4); }
@@ -55,8 +58,8 @@ unsafe fn copy(to: &[u16]) -> bool {
 unsafe fn put(mode: i32, default: bool) -> bool {
     let to = join(&dir(), &u("feather.exe")); if !copy(&to) { return false; } let quoted = |rest: &str| cat(&[&[34], &to, &u(&format!("\"{}", rest))]);
     make_shortcut(&to);
-    for (n, v) in [("DisplayName", u("Feather")), ("DisplayVersion", u(VERSION)), ("Publisher", u("Feather")), ("DisplayIcon", to.clone()), ("InstallLocation", dir()), ("UninstallString", quoted(" --uninstall")), ("QuietUninstallString", quoted(" --uninstall --quiet"))] { if !shellreg::set(KEY, Some(n), &v) { return false; } }
-    number("NoModify", 1); number("NoRepair", 1); number("EstimatedSize", 480);
+    for (n, v) in [("DisplayName", u(NAME)), ("DisplayVersion", u(VERSION)), ("Publisher", u("Bori3Design")), ("DisplayIcon", to.clone()), ("InstallLocation", dir()), ("UninstallString", quoted(" --uninstall")), ("QuietUninstallString", quoted(" --uninstall --quiet"))] { if !shellreg::set(KEY, Some(n), &v) { return false; } }
+    number("NoModify", 1); number("NoRepair", 1); number("EstimatedSize", 1140);
     // These entries hold the path of the program that writes them, so the installed copy does it.
     let mut line = cat(&[&quoted(&format!(" --configure {} {}", mode, default as i32)), &[0]]); let mut si: STARTUPINFOW = zeroed(); si.cb = size_of::<STARTUPINFOW>() as u32; let mut pi: PROCESS_INFORMATION = zeroed();
     if CreateProcessW(null(), line.as_mut_ptr(), null(), null(), 0, 0, null(), null(), &si, &mut pi) == 0 { return false; } WaitForSingleObject(pi.hProcess, 15_000); let mut code = 1; GetExitCodeProcess(pi.hProcess, &mut code); CloseHandle(pi.hThread); CloseHandle(pi.hProcess); code == 0
@@ -71,7 +74,7 @@ pub unsafe fn install(args: &[W]) {
     let update = shellreg::get(KEY, Some("DisplayVersion")).is_some(); let quiet = has("--quiet");
     if !quiet {
         if update { mode = shellreg::bar_mode(); default = shellreg::is_mine(); }
-        let Some((m, d)) = ask(Ask { title: if update { "Update Feather" } else { "Install Feather" }, text: "Feather is installed for your account only and needs no administrator rights. You can change all of this later.",
+        let Some((m, d)) = ask(Ask { title: if update { "Update Feather By Bori3Design" } else { "Install Feather By Bori3Design" }, text: "Feather is installed for your account only and needs no administrator rights. You can change all of this later.",
             radios: &["File manager only", "File manager, taskbar and Start menu\nStarts with Windows. Explorer keeps running underneath.", "Replace Windows Explorer (experimental)\nStarts with Windows, then stops Explorer. The Settings app, notifications and some Store apps may not work until you go back."], pick: mode,
             tick: "Open folders with Feather by default", ticked: default, ok: if update { "Update" } else { "Install" }, cancel: true }) else { return };
         (mode, default) = (m, d);
@@ -79,7 +82,7 @@ pub unsafe fn install(args: &[W]) {
     if !put(mode, default) { if quiet { ExitProcess(1); } fail("Feather could not be installed. Close Feather if it is open and try again."); }
     if quiet { return; } let running = !FindWindowW(uz("FeatherBar").as_ptr(), null()).is_null(); let to = join(&dir(), &u("feather.exe"));
     let text = if running { "Feather's taskbar is running and will use the new version the next time you sign in." } else if mode > 0 { "The taskbar starts the next time you sign in, or now if you choose Open.\n\nTo go back to Windows, right-click an empty part of the taskbar." } else { "You can find Feather in the Start menu." };
-    if ask(Ask { title: "Feather is installed", text, radios: &[], pick: 0, tick: "", ticked: false, ok: "Open Feather", cancel: true }).is_some() {
+    if ask(Ask { title: "Feather By Bori3Design is installed", text, radios: &[], pick: 0, tick: "", ticked: false, ok: "Open Feather", cancel: true }).is_some() {
         let go = |a: &str| { shell::launch(&mut cat(&[&[34], &to, &u(&format!("\" {}", a)), &[0]])); }; if mode > 0 && !running { go(if mode == 2 { "--shell" } else { "--bar" }); } else { go(""); }
     }
 }
@@ -91,12 +94,12 @@ unsafe extern "system" fn close(h: HWND, _: LPARAM) -> i32 { let mut b = [0u16; 
 pub unsafe fn uninstall(args: &[W]) {
     sandbox(); let me = exe(); if !eqi(&parent(&me), &dir()) { fail("This copy of Feather was not installed by its setup program. Delete the file to remove it."); }
     let quiet = args.iter().any(|a| is(a, "--quiet")); let mut wipe = false;
-    if !quiet { let Some((_, w)) = ask(Ask { title: "Uninstall Feather?", text: "Windows gets its own taskbar, Start menu and folder windows back.", radios: &[], pick: 0, tick: "Also delete my Feather settings", ticked: false, ok: "Uninstall", cancel: true }) else { return }; wipe = w; }
+    if !quiet { let Some((_, w)) = ask(Ask { title: "Uninstall Feather By Bori3Design?", text: "Windows gets its own taskbar, Start menu and folder windows back.", radios: &[], pick: 0, tick: "Also delete my Feather settings", ticked: false, ok: "Uninstall", cancel: true }) else { return }; wipe = w; }
     let has = |c: &str| { let h = FindWindowW(uz(c).as_ptr(), null()); !h.is_null() && owned(h) };
     if has("FeatherWM") { wm::stop(); } if has("FeatherBar") { shell::stop(); } EnumWindows(Some(close), 0);
     if shellreg::bar_autostart_mine() { shellreg::set_bar_autostart(false, false); } if shellreg::autostart_mine() { shellreg::set_autostart(false); } if shellreg::is_mine() { shellreg::set_default(false); }
-    DeleteFileW(z(&shortcut()).as_ptr()); RegDeleteTreeW(HKEY_CURRENT_USER, uz(KEY).as_ptr()); crate::helper::wipe(&join(&env("TEMP"), &u("Feather opened")));
-    if wipe { let d = join(&env("APPDATA"), &u("Feather")); for n in ["feather.ini", "bar.ini", "start.ini", "tags.ini", "wm.ini", "apps.bin", "folders.ini", "views.ini", "sets.ini", "log.txt"] { DeleteFileW(z(&join(&d, &u(n))).as_ptr()); } for n in crate::home::files() { DeleteFileW(z(&join(&d, &u(n))).as_ptr()); } DeleteFileW(z(&join(&d, &u("glass.bin"))).as_ptr()); crate::clips::wipe(); RemoveDirectoryW(z(&d).as_ptr()); }
+    for l in shortcut() { DeleteFileW(z(&l).as_ptr()); } RegDeleteTreeW(HKEY_CURRENT_USER, uz(KEY).as_ptr()); crate::helper::wipe(&join(&env("TEMP"), &u("Feather opened")));
+    if wipe { let d = join(&env("APPDATA"), &u("Feather")); for n in ["feather.ini", "bar.ini", "start.ini", "tags.ini", "wm.ini", "apps.bin", "folders.ini", "views.ini", "view.ini", "desk.ini", "sets.ini", "log.txt"] { DeleteFileW(z(&join(&d, &u(n))).as_ptr()); } for n in crate::home::files() { DeleteFileW(z(&join(&d, &u(n))).as_ptr()); } DeleteFileW(z(&join(&d, &u("glass.bin"))).as_ptr()); crate::clips::wipe(); RemoveDirectoryW(z(&d).as_ptr()); }
     // A running program cannot delete itself, so a hidden command prompt does, once everything has closed. Only an empty folder is removed.
     let d = parent(&me); let mut line = cat(&[&u("cmd.exe /d /c \"cd /d \""), &d, &u("\" && (for /l %i in (1,1,30) do @if exist feather.exe (del /f /q feather.exe feather.old*.exe >nul 2>nul & ping -n 2 127.0.0.1 >nul)) & cd .. & rmdir \""), &d, &u("\"\""), &[0]]);
     let tmp = z(&env("WINDIR")); let mut si: STARTUPINFOW = zeroed(); si.cb = size_of::<STARTUPINFOW>() as u32; let mut pi: PROCESS_INFORMATION = zeroed(); if CreateProcessW(null(), line.as_mut_ptr(), null(), null(), 0, CREATE_NO_WINDOW, null(), tmp.as_ptr(), &si, &mut pi) != 0 { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
