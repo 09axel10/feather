@@ -192,6 +192,7 @@ unsafe fn menu(main: HWND, background: bool, x: i32, y: i32, dark: bool, items: 
         cm = ui_object(h, items, &IID_MENU, false);
         if isdir && one { add(hm, cmd::OPENTAB, "Open in new tab"); add(hm, cmd::PIN, "Pin to / unpin from sidebar"); }
         if !root {
+            if one && !isdir && crate::edit::takes(&items[0]) { add(hm, cmd::EDIT, "Edit text\tCtrl+E"); }
             if one && !isdir { if is_archive(&items[0]) { add(hm, cmd::INSIDE, "Open like a folder"); add(hm, cmd::UNZIP, "Extract to folder"); add(hm, cmd::UNZIPHERE, "Extract here"); } add(hm, cmd::HASH, "SHA-256 checksum"); }
             add(hm, cmd::ZIP, "Compress to ZIP");
             let sub = CreatePopupMenu(); for (i, (t, _)) in crate::arc::WRITE.iter().enumerate() { add(sub, cmd::PACK + i as u32, t); } AppendMenuW(hm, MF_POPUP, sub as usize, uz("Compress to other format").as_ptr());

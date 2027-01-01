@@ -108,7 +108,7 @@ unsafe fn log(what: &str) {
 }
 /// Brings the Windows desktop and taskbar back, whatever state things are in.
 pub unsafe fn restore() {
-    crate::desks::rescue(); if !cfg!(feature = "hidden-desktop-tests") { unstick(); }
+    crate::desks::rescue(); unstick();
     let d = find("FeatherDesktop"); if !d.is_null() { PostMessageW(d, WM_CLOSE, 0, 0); gone("FeatherDesktop", 3000); }
     bar::windows_bars(true); bar::give_back(); if cfg!(feature = "hidden-desktop-tests") { crate::ini::save("restored.ini", &[("ok", u("1"))]); return; }
     // `--bar-stop` and the guard both get here, and Windows often restarts Explorer by itself. A start too many opens a stray folder window.

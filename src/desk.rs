@@ -116,6 +116,7 @@ unsafe fn command(id: u32) {
     let on = |verb: &str| { if !f.is_empty() { helper::run(h, verb, &f); } };
     match id {
         cmd::COPY | cmd::CUT => { ui::clip_put(h, &f, id == cmd::CUT); }
+        cmd::EDIT => for p in f.iter().filter(|p| crate::edit::takes(p)).take(9) { crate::edit::open(p); },
         cmd::PASTELNK | cmd::PASTELINK => { let (v, _) = ui::clip_look(h); if !v.is_empty() { let mut a = vec![d]; a.extend(v); helper::run(h, if id == cmd::PASTELINK { "link" } else { "lnk" }, &a); } }
         cmd::PASTE => { let (v, cut) = ui::clip_get(h); if !v.is_empty() { let mut a = vec![d]; a.extend(v); helper::run(h, if cut { "move" } else { "copy" }, &a); } }
         cmd::DELETE => on("delete"), cmd::PURGE => on("purge"), cmd::ZIP => on("zip"), cmd::UNZIP => on("unzip"), cmd::UNZIPHERE => on("unziphere"), cmd::HASH => on("hash"), cmd::PROPS => on("props"),

@@ -35,6 +35,7 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
     feather.exe --seek       find files and folders on all drives (a text to look for may follow)
     feather.exe --same       duplicate files in a folder
     feather.exe --view       show a picture (its path follows)
+    feather.exe --edit       text editor (the path of a file may follow)
     feather.exe --shot       screenshot of an area (a number after it: seconds to wait)
     feather.exe --wm         tiling window manager (tray icon)
     feather.exe --wm-stop    stop it, and bring back any hidden windows
@@ -74,6 +75,7 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
 - Sets of tabs (`...` menu): save the open tabs under a name and open them again later. The mouse wheel over the tabs switches between them
 - What is using this? (right-click): the programs that have a file open, and asks them to close if you want
 - Make smaller copies (right-click pictures): any number at once, turned upright, next to the originals
+- Text editor (Ctrl+E, or right-click > Edit text; "text editor" in Start): dark and light, find and replace, go to a line, undo of every step, zoom with Ctrl and the wheel. A file is saved the way it was: same encoding, line ends, rights and links. It tells you when another program changes the file, and refuses files that are not text. Up to 32 MB
 - Folder sizes (F6), hidden files, terminal here, empty Recycle Bin
 
 Files opened from an archive are read-only copies in `%TEMP%\Feather opened`. Those older than a day are removed the next time you open one.
@@ -111,7 +113,7 @@ The taskbar can hide until the mouse is at the edge of the screen; nothing runs 
 - **Clipboard** (Win+V): what you copied, with search, previews, and entries to keep
 - **Alt+Tab**: live pictures of the open windows; 1 to 9 goes straight to one, letters leave only the windows with that in their title, Delete closes one
 - **Place on the screen** (right-click an app; Win+Z without Explorer): halves, thirds, quarters and more, also for upright screens. Right-click a part, or Shift+Enter, and your other windows on that screen fill the rest
-- **All windows** (Win+Tab without Explorer): the same pictures as Alt+Tab, but they stay until you pick one
+- **All windows** (Win+Tab without Explorer): the same pictures as Alt+Tab, but they stay until you pick one. Your desktops are on top: click one to go there, or drag a window onto one
 - **Desktop** (without Explorer): drag icons where you want them, or onto a folder or the Recycle Bin. Right-click > Line up the icons sorts them again
 - **Bluetooth devices**: quick settings shows the lowest battery of those connected, and the pill warns once at 15%. Only for devices that tell Windows their level
 
@@ -124,6 +126,7 @@ With `--bar`, Explorer keeps running and `^` swaps in its taskbar for the tray i
 With the taskbar at the top or hidden, and Explorer still running, Feather gives your windows the strip that the hidden Windows taskbar keeps free.
 With `--shell`, Explorer is asked to exit and Feather shows the tray, notifications of tray programs, desktop, volume, Wi-Fi and
 calendar itself. A guard process starts Explorer again when Feather exits.
+If Explorer gets stuck while it closes, Feather ends it after a few seconds.
 If the taskbar crashes or hangs, the guard starts it again; if that happens within a minute of starting, it goes back to Windows instead.
 What happened is noted in `%APPDATA%\Feather\log.txt`, on this PC only. Windows' shell setting is never
 changed, so a restart gives normal Windows (then Feather, if "Start with Windows" is on).

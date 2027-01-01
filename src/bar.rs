@@ -367,7 +367,10 @@ unsafe fn show_desktop() {
     if open.is_empty() { for h in core::mem::take(&mut s.mins) { if IsIconic(h) != 0 && !desks::away(h) { ShowWindowAsync(h, SW_SHOWNOACTIVATE); } } } else { for &h in &open { ShowWindowAsync(h, SW_SHOWMINNOACTIVE); } s.mins = open.into_iter().rev().collect(); }
 }
 /// Goes to another desktop, with `h` if there is one.
-unsafe fn desk_to(n: usize, h: HWND) { if n < 1 || n > desks::MOST { return; } if n != desks::now() { close_popups(); switch::end(false); st().mins.clear(); desks::go(n, h); } desk_says(); }
+pub unsafe fn desk_to(n: usize, h: HWND) { if n < 1 || n > desks::MOST { return; } if n != desks::now() { close_popups(); switch::end(false); st().mins.clear(); desks::go(n, h); } desk_says(); }
+/// How many there are to choose from; none while Explorer runs, which has its own.
+pub unsafe fn desk_count() -> usize { if st().shell { desks::count() } else { 0 } }
+pub unsafe fn desk_give(h: HWND, n: usize) { desks::send(h, n); note(0xE7F4, &format!("Moved to desktop {}", n), None, 1800); SetTimer(st().main, T_LIST, 120, None); }
 unsafe fn desk_says() { let (n, c) = (desks::now(), desks::count()); note(0xE7F4, &if c > 1 { format!("Desktop {} of {}", n, c) } else { String::from("Desktop 1") }, None, 1400); SetTimer(st().main, T_DESK, desks::SETTLE as u32 + 100, None); SetTimer(st().main, T_LIST, 120, None); }
 /// A new, empty one comes after the last; an empty one that is left is gone again.
 unsafe fn desk_new(h: HWND) { let n = desks::count(); if n == desks::MOST { note(0xE7F4, "There are 9 desktops already", None, 1800); } else if h.is_null() && desks::open(n) == 0 { desk_to(n, h); } else { desk_to(n + 1, h); } }
@@ -509,7 +512,7 @@ unsafe fn menu(a: Act) {
         (4, _) => click(a),
         (5, _) => { shell::me("--tasks"); }
         (i, _) if (141..150).contains(&i) => desk_to(i as usize - 140, null_mut()),
-        (i, Act::Task(h)) if (151..160).contains(&i) || i == 162 => { let n = if i == 162 { desks::count() + 1 } else { i as usize - 150 }; for h in group(h) { desks::send(h, n); } note(0xE7F4, &format!("Moved to desktop {}", n), None, 1800); SetTimer(s.main, T_LIST, 120, None); }
+        (i, Act::Task(h)) if (151..160).contains(&i) || i == 162 => { let n = if i == 162 { desks::count() + 1 } else { i as usize - 150 }; for h in group(h) { desk_give(h, n); } }
         (160, _) => desk_new(null_mut()), (161, _) => desk_close(),
         (i, _) if (60..64).contains(&i) => { let k = u(ISLANDS[i as usize - 60].0); let mut v = s.off.clone(); if let Some(n) = v.iter().position(|o| *o == k) { v.remove(n); } else { v.push(k); } put(&["off"], v.into_iter().map(|o| ("off", o)).collect()); options(); meters(); layout(); }
         (64, _) => { set_flag("net", !s.net); traffic(); meters(); }
