@@ -40,7 +40,7 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
     feather.exe --wm-stop    stop it, and bring back any hidden windows
 
 ## File manager
-- Tabs, dual pane, sidebar with pins and drive usage, saved session. Drag a tab to move it; right-click it to copy it or close the others
+- Tabs, dual pane, sidebar with pins and drive usage, saved session. Drag a tab to move it, also to the other pane; right-click it to copy it or close the others
 - The path in parts: click one to go there, the arrow behind it for the folders in it, or drop files on it. Click the rest of the box (or Ctrl+L) to type
 - Themes: as Windows, dark, light, or coloured after your wallpaper (`...` menu)
 - Details, list and large-icon views; natural sort; folders refresh themselves
@@ -63,6 +63,8 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
 - Colour marks for files and folders (right-click > Colour)
 - Compare both panes (Ctrl+Shift+D): selects what the other side lacks or has in an older version
 - "What takes the space here": a map of the biggest folders
+- Put the selected files into a new folder (Ctrl+G), and select by name or pattern such as `*.jpg; *.png` (Ctrl+Shift+A)
+- SHA-256 of a file (right-click). If you copied a checksum from a download page, it says whether the file matches (MD5, SHA-1, SHA-256, SHA-512)
 - Sets of tabs (`...` menu): save the open tabs under a name and open them again later. The mouse wheel over the tabs switches between them
 - What is using this? (right-click): the programs that have a file open, and asks them to close if you want
 - Make smaller copies (right-click pictures): any number at once, turned upright, next to the originals
@@ -90,10 +92,11 @@ The wheel over the desktop button goes to the next virtual desktop.
 The taskbar can hide until the mouse is at the edge of the screen; nothing runs while it waits.
 
 - **Pill**: click for the home panel with timer, to-do list, a shelf for files (drop them on the bar), notifications, calendar and your own events, and the playing song
-- **Start** (Win key): all apps as tiles in their folders, or as a list; search for apps, settings, files and commands; type a sum, or `5 km in miles`, to get the result; `timer 10` or `timer 1h 30` starts a timer. The power button can also shut the PC down later
+- **Start** (Win key): all apps as tiles in their folders, or as a list; search for apps, settings, files and commands; type a sum, or `5 km in miles`, to get the result; `timer 10` or `timer 1h 30` starts a timer. Commands work too: `lock`, `sleep`, `restart`, `shut down` (asks first), `empty recycle bin`.
+  A web address opens in your browser, as does a web search if you pick it (Google; `search=https://...%s` in `%APPDATA%\Feather\start.ini` sets another). Nothing typed is sent before that. The power button can also shut the PC down later
 - **Quick settings** (Win+A): Wi-Fi, Bluetooth, sound, power plan, brightness, volume, quiet mode, focus timer, dark mode, screenshot, colour picker, microphone mute, auto-hide, and "Stay awake", which keeps the PC and screen on until you turn it off or Feather restarts
 - **Clipboard** (Win+V): what you copied, with search, previews, and entries to keep
-- **Alt+Tab**: live pictures of the open windows; 1 to 9 goes straight to one
+- **Alt+Tab**: live pictures of the open windows; 1 to 9 goes straight to one, letters leave only the windows with that in their title, Delete closes one
 - **Bluetooth devices**: quick settings shows the lowest battery of those connected, and the pill warns once at 15%. Only for devices that tell Windows their level
 
 The panels are separate processes that exist only while they are open.

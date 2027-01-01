@@ -35,6 +35,7 @@ fn place(a: &[W], i: usize) -> (i32, i32, i32) { let n = |i: usize, d: i32| a.ge
         Some(a) if is(a, "--levels") => tools::tell(),
         Some(a) if is(a, "--jumps") && args.len() > 2 => jump::serve(num(&args[1]) as usize, &args[2]),
         Some(a) if is(a, "--activate") && args.len() > 1 => jump::activate(&args[1], args.get(2).map_or(&[][..], |v| v)),
+        Some(a) if is(a, "--power") && args.len() > 1 => start::power_do(num(&args[1]) as u32),
         Some(a) if is(a, "--loud") && args.len() > 2 => panel::loud(&args[1], num(&args[2]) as i32 - 100),
         Some(a) if is(a, "--shot") => shot::run(false),
         Some(a) if is(a, "--colour") => shot::run(true),

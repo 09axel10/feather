@@ -195,7 +195,7 @@ unsafe fn menu(main: HWND, background: bool, x: i32, y: i32, dark: bool, items: 
         }
         if !root { if items.iter().all(|i| crate::view::shows(i)) { add(hm, cmd::SHRINK, "Make smaller copies..."); } add(hm, cmd::INUSE, "What is using this?"); }
         if !root { let sub = CreatePopupMenu(); for (i, t) in cmd::TAGS.iter().enumerate() { add(sub, cmd::TAG0 + i as u32, t); } AppendMenuW(hm, MF_POPUP, sub as usize, uz("Colour").as_ptr()); }
-        add(hm, cmd::COPYPATH, "Copy path\tCtrl+Shift+C"); add(hm, 0, "");
+        add(hm, cmd::COPYPATH, "Copy path\tCtrl+Shift+C"); if !root { add(hm, cmd::NAMES, "Copy name"); add(hm, cmd::GATHER, "Put into a new folder...\tCtrl+G"); } add(hm, 0, "");
     }
     // CMF_CANRENAME; Shift shows the extended verbs, as in Explorer.
     if !cm.is_null() { query_menu(cm, hm, if background { 0 } else { 0x10 } | if GetKeyState(16) < 0 { 0x100 } else { 0 }); CM3 = query(cm, &IID_MENU3); CM2 = query(cm, &IID_MENU2); }
@@ -372,15 +372,27 @@ unsafe fn mark(archive: &[u16], out: &[u16]) {
     let mut stack = vec![out.to_vec()];
     while let Some(d) = stack.pop() { fs::each(&d, |n, a, _, _, tag| { let p = join(&d, n); if a & fs::DIR != 0 { if !fs::is_link(a, tag) { stack.push(p); } } else { let h = CreateFileW(lp(&cat(&[&p, &z])).as_ptr(), GENERIC_WRITE, 0, null(), CREATE_ALWAYS, 0, null_mut()); if h != INVALID_HANDLE_VALUE { let mut w = 0; WriteFile(h, b.as_ptr(), b.len() as u32, &mut w, null_mut()); CloseHandle(h); } } true }); }
 }
+/// The first run of hexadecimal digits in the copied text that is as long as a checksum.
+unsafe fn copied_sum() -> Option<String> {
+    use windows_sys::Win32::System::DataExchange::*;
+    let t = if cfg!(feature = "hidden-desktop-tests") { env("FEATHER_SUM") } else { if OpenClipboard(null_mut()) == 0 { return None; } let h = GetClipboardData(13); let mut v = vec![]; if !h.is_null() { let p = GlobalLock(h) as *const u16; if !p.is_null() { let n = (GlobalSize(h) / 2).min(4096); v = cut(core::slice::from_raw_parts(p, n)).to_vec(); GlobalUnlock(h); } } CloseClipboard(); v };
+    String::from_utf16_lossy(&t).split(|c: char| !c.is_ascii_alphanumeric()).find(|w| matches!(w.len(), 32 | 40 | 64 | 128) && w.bytes().all(|b| b.is_ascii_hexdigit())).map(|w| w.to_lowercase())
+}
 unsafe fn hash(f: &[u16]) {
     let h = CreateFileW(lp(f).as_ptr(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, null(), OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, null_mut());
     if h == INVALID_HANDLE_VALUE { message("Could not open the file."); return; }
-    let mut hh = null_mut(); BCryptCreateHash(0x41 as _, &mut hh, null_mut(), 0, null(), 0, 0); // 0x41: BCRYPT_SHA256_ALG_HANDLE
+    // If a checksum is on the clipboard, for example from a download page, it is checked as well. The kind shows in its length.
+    let given = copied_sum(); let kinds: [(usize, usize, &str); 4] = [(0x21, 16, "MD5"), (0x31, 20, "SHA-1"), (0x41, 32, "SHA-256"), (0x61, 64, "SHA-512")]; let other = given.as_ref().and_then(|g| kinds.iter().find(|k| k.1 * 2 == g.len()));
+    let (mut hh, mut h2) = (null_mut(), null_mut()); BCryptCreateHash(0x41 as _, &mut hh, null_mut(), 0, null(), 0, 0); if let Some(k) = other { BCryptCreateHash(k.0 as _, &mut h2, null_mut(), 0, null(), 0, 0); }
     let mut b = vec![0u8; 1 << 20]; let mut n = 0; let mut ok = true;
-    loop { if ReadFile(h, b.as_mut_ptr(), b.len() as u32, &mut n, null_mut()) == 0 { ok = false; break; } if n == 0 { break; } BCryptHashData(hh, b.as_ptr(), n, 0); }
+    loop { if ReadFile(h, b.as_mut_ptr(), b.len() as u32, &mut n, null_mut()) == 0 { ok = false; break; } if n == 0 { break; } BCryptHashData(hh, b.as_ptr(), n, 0); if !h2.is_null() { BCryptHashData(h2, b.as_ptr(), n, 0); } }
     let mut d = [0u8; 32]; ok &= BCryptFinishHash(hh, d.as_mut_ptr(), 32, 0) >= 0;
     if !ok { message("Could not read the whole file."); return; }
     let mut t = format!("{}\n\nSHA-256:\n", String::from_utf16_lossy(base(f)));
     for x in d { t += &format!("{:02x}", x); }
+    if let (Some(k), Some(g)) = (other, given) {
+        let mut d = [0u8; 64]; if BCryptFinishHash(h2, d.as_mut_ptr(), k.1 as u32, 0) < 0 { message("Could not work out the checksum."); return; } let mine: String = d[..k.1].iter().map(|x| format!("{:02x}", x)).collect();
+        if mine == g { t += &format!("\n\nIt MATCHES the {} checksum you copied.", k.2); } else { t += &format!("\n\nIt does NOT MATCH the {} checksum you copied:\n{}", k.2, g); MessageBoxW(null_mut(), uz(&t).as_ptr(), uz("Feather").as_ptr(), MB_OK | MB_SETFOREGROUND | MB_ICONWARNING); return; }
+    }
     message(&(t + "\n\n(Ctrl+C copies this window)"));
 }

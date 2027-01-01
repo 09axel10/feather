@@ -79,13 +79,16 @@ pub unsafe fn index() {
 /// `group`: the Start menu folder it is in, as an index into `St::groups`.
 struct App { name: W, id: W, icon: usize, group: Option<usize> }
 #[derive(Clone, PartialEq)]
-enum Act { App(usize), File(W), Setting(usize), Run, Find, Sum, Group(usize), Timer(u32) }
+enum Act { App(usize), File(W), Setting(usize), Run, Find, Sum, Group(usize), Timer(u32), Do(usize), Site(W) }
 /// `at`: which page of the menu is open (a folder), `list`: names below each other instead of tiles.
 struct St { raw: Vec<u8>, apps: Vec<App>, groups: Vec<W>, files: Vec<W>, items: Vec<(Act, W, W)>, f: Field, sel: usize, at: Option<usize>, list: bool, busy: bool, pos: f32, to: f32, me: W }
 const WM_INDEXED: u32 = WM_APP + 1;
 const WM_FILES: u32 = WM_APP + 2;
 
 /// Name, Settings page, classic control panel used while Explorer is not running (Settings needs it).
+/// Things that can be typed: name, symbol, and what `--power` or `--...` does. Those that end what is open ask first.
+const DO: [(&str, u16, &str); 10] = [("Lock the PC", 0xE72E, "--power 1"), ("Sleep", 0xE708, "--power 2"), ("Hibernate", 0xE708, "--power 7"), ("Sign out", 0xF3B1, "--power 103"), ("Restart the PC", 0xE777, "--power 105"), ("Shut down the PC", 0xE7E8, "--power 106"), ("Cancel the planned shutdown", 0xE7E8, "--power 9"),
+    ("Empty Recycle Bin", 0xE74D, "--power 200"), ("Take a screenshot", 0xE722, "--shot"), ("Pick a colour", 0xEF3C, "--colour")];
 const SETTINGS: [(&str, &str, &str); 26] = [
     ("Settings", "ms-settings:", "control.exe"), ("Display and resolution", "ms-settings:display", "desk.cpl"), ("Sound", "ms-settings:sound", "mmsys.cpl"), ("Network and internet", "ms-settings:network-status", "ncpa.cpl"),
     ("Wi-Fi", "ms-settings:network-wifi", "ncpa.cpl"), ("Bluetooth and devices", "ms-settings:bluetooth", "devicepairingwizard.exe"), ("Printers", "ms-settings:printers", "control.exe|printers"), ("Mouse", "ms-settings:mousetouchpad", "main.cpl"),
@@ -137,8 +140,9 @@ impl St {
             if let Some(n) = timer(&q) { v.push((Act::Timer(n), if n == 0 { u("Stop the timer") } else { u(&format!("Start a timer for {}", spell(n))) }, u(if n == 0 { "" } else { "It runs in the pill" }))); }
             for (i, a) in s.apps.iter().enumerate() { let mut n = score(&q, &a.name); if n > 0 { if a.name.len() > 9 && is(&a.name[..9], "uninstall") { n -= 90; } hits.push((n, (Act::App(i), a.name.clone(), a.group.map_or(vec![], |g| s.groups[g].clone())))); } }
             for (i, a) in SETTINGS.iter().enumerate() { let n = score(&q, &u(a.0)); if n >= 200 { hits.push((n - 60, (Act::Setting(i), u(a.0), u("Settings")))); } }
+            for (i, a) in DO.iter().enumerate() { let tight = |t: &[u16]| t.iter().copied().filter(|&c| c != 32).collect::<W>(); let n = score(&q, &u(a.0)).max(score(&tight(&q), &tight(&u(a.0))).min(300)); if q.len() > 2 && n >= 200 && (i != 2 || windows_sys::Win32::System::Power::IsPwrHibernateAllowed()) { hits.push((n - 50, (Act::Do(i), u(a.0), u("Command")))); } }
             hits.sort_by_key(|x| -x.0); v.extend(hits.into_iter().take(12).map(|h| h.1)); let mut files: Vec<(i64, &W)> = s.files.iter().filter_map(|f| { let n = score(&q, base(f)); if n > 0 { Some((n * 1000 - f.len() as i64, f)) } else { None } }).collect(); files.sort_by_key(|x| -x.0);
-            v.extend(files.into_iter().take(8).map(|(_, f)| (Act::File(f.clone()), base(f).to_vec(), parent(f)))); let t = String::from_utf16_lossy(&s.f.text); v.push((Act::Find, u(&format!("Search all your files for \"{}\"", t)), vec![])); v.push((Act::Run, u(&format!("Run \"{}\"", t)), vec![]));
+            v.extend(files.into_iter().take(8).map(|(_, f)| (Act::File(f.clone()), base(f).to_vec(), parent(f)))); let t = String::from_utf16_lossy(&s.f.text); if let Some(w) = site(&t) { v.push((Act::Site(w.clone()), u(&format!("Open {}", String::from_utf16_lossy(&w))), u("In your browser"))); } v.push((Act::Find, u(&format!("Search all your files for \"{}\"", t)), vec![])); if site(&t).is_none() { v.push((Act::Site(search(&t)), u(&format!("Search the web for \"{}\"", t)), u("In your browser"))); } v.push((Act::Run, u(&format!("Run \"{}\"", t)), vec![]));
         }
         s.items = v; s.sel = 0; s.pos = 0.0; s.to = 0.0; sheet::again();
     }
@@ -159,6 +163,7 @@ impl St {
             Act::Run => { helper::run(h, "exec", &[s.f.text.clone(), vec![]]); }
             Act::Find => { let mut l = cat(&[&[34], &exe(), &u("\" --seek \""), &s.f.text.iter().copied().filter(|&c| c != 34).collect::<W>(), &[34, 0]]); shell::launch(&mut l); }
             Act::Sum => crate::ui::clip_text(h, &s.items[0].1.clone()),
+            Act::Do(i) => { shell::me(DO[i].2); } Act::Site(w) => open(w),
             Act::Timer(n) => { PostMessageW(FindWindowW(uz("FeatherBar").as_ptr(), null()), crate::bar::WM_ALARM, n as usize, 0); }
             Act::Group(g) => { s.open(Some(g)); return; }
         }
@@ -184,6 +189,17 @@ fn sum(q: &[u16]) -> Option<W> {
 /// A number with up to eight decimals.
 fn plain(v: f64) -> W {
     let neg = v < 0.0; let a = if neg { -v } else { v }; let mut i = a as u64; let mut f = ((a - i as f64) * 1e8 + 0.5) as u64; if f >= 100_000_000 { i += 1; f = 0; } let mut t = format!("{}{}", if neg && (i > 0 || f > 0) { "-" } else { "" }, i); if f > 0 { let d = format!("{:08}", f); t.push('.'); t.push_str(d.trim_end_matches('0')); } u(&t)
+}
+/// The address meant by "github.com/rust" or "https://...", if it looks like one and not like a file.
+fn site(t: &str) -> Option<W> {
+    let t = t.trim(); if t.contains(|c: char| c.is_whitespace() || c == '\\' || c == '"' || c == '@' || c.is_control()) { return None; } if (t.starts_with("https://") || t.starts_with("http://")) && t.len() > 10 { return Some(u(t)); }
+    let host = t.split(['/', '?', '#', ':']).next()?; let (name, end) = host.rsplit_once('.')?; let low = end.to_lowercase(); if name.is_empty() || name.starts_with('.') || end.len() < 2 || !end.bytes().all(|b| b.is_ascii_alphabetic()) || !name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '.') { return None; }
+    if ["exe", "msc", "cpl", "bat", "cmd", "lnk", "txt", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "jpg", "jpeg", "png", "gif", "mp", "zip", "rar", "msi", "dll", "ini", "log", "json", "xml", "html", "htm", "js", "css", "csv", "ps", "wav", "mkv", "avi", "iso", "psd", "svg", "webp", "blend"].contains(&low.as_str()) { return None; } Some(u(&format!("https://{}", t)))
+}
+/// Where a web search goes: `search=` in start.ini, with %s for the words, or Google. Nothing is sent before it is picked.
+fn search(t: &str) -> W {
+    let mut q = String::new(); for b in t.trim().bytes() { if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { q.push(b as char); } else { q += &format!("%{:02X}", b); } }
+    let own = crate::ini::load("start.ini").into_iter().find(|x| x.0 == "search").map(|x| String::from_utf16_lossy(&x.1)).filter(|x| x.starts_with("https://") && x.contains("%s")); u(&own.unwrap_or_else(|| "https://www.google.com/search?q=%s".into()).replace("%s", &q))
 }
 /// Seconds meant by "timer 10", "timer 1h 30m" or "timer 45 s"; 0 for "timer stop". A bare number is minutes.
 fn timer(q: &[u16]) -> Option<u32> {
@@ -226,7 +242,7 @@ impl View for St {
                 g.mid(SMALL, &t, &rc(r.left + p(7), r.bottom - p(32), r.right - p(7), r.bottom - p(8)), k.text);
             } else {
                 let c = rc(r.left, r.top + p(1), r.right, r.bottom - p(1)); g.row(&c, 12, id, sel); let z = rc(r.left + p(10), r.top + p(8), r.left + p(38), r.bottom - p(8));
-                match a { Act::App(n) => unsafe { let s = self.icon(n); g.c.pic(&s, PX, PX, &z, 0, 256); }, ref o => g.sym(18, match o { Act::Group(_) => 0xE8B7, Act::File(_) => 0xE8A5, Act::Setting(_) => 0xE713, Act::Find => 0xE721, Act::Sum => 0xE8EF, Act::Timer(_) => 0xE916, _ => 0xE768 }, &z, k.accent) }
+                match a { Act::App(n) => unsafe { let s = self.icon(n); g.c.pic(&s, PX, PX, &z, 0, 256); }, ref o => g.sym(18, match o { Act::Group(_) => 0xE8B7, Act::File(_) => 0xE8A5, Act::Setting(_) => 0xE713, Act::Find => 0xE721, Act::Sum => 0xE8EF, Act::Timer(_) => 0xE916, Act::Do(i) => DO[*i].1, Act::Site(_) => 0xE774, _ => 0xE768 }, &z, k.accent) }
                 let e = if sub.is_empty() { r.right - p(14) } else { r.left + (r.right - r.left) * 6 / 10 }; g.text(if a == Act::Sum { HEAD } else { BODY }, &t, &rc(r.left + p(50), r.top, e, r.bottom), k.text); g.right(SMALL, &sub, &rc(e + p(8), r.top, r.right - p(14), r.bottom), k.dim);
             }
         }
@@ -255,18 +271,30 @@ unsafe fn allow() {
     let mut t = null_mut(); OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut t); let mut p: TOKEN_PRIVILEGES = zeroed(); p.PrivilegeCount = 1; p.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
     LookupPrivilegeValueW(null(), uz("SeShutdownPrivilege").as_ptr(), &mut p.Privileges[0].Luid); AdjustTokenPrivileges(t, 0, &p, 0, null_mut(), null_mut()); CloseHandle(t);
 }
-unsafe fn leave(flags: u32) { allow(); ExitWindowsEx(flags, 0x8000_0000); }
+unsafe fn leave(flags: u32) { if TEST { return; } allow(); ExitWindowsEx(flags, 0x8000_0000); }
 /// Has Windows shut down in so many minutes, or not any more (0). Windows itself counts, so nothing of Feather has to run until then.
 unsafe fn later(min: u32) {
-    if cfg!(feature = "hidden-desktop-tests") { return; } allow(); let say = |t: &str, i: u32| { MessageBoxW(null_mut(), uz(t).as_ptr(), uz("Feather").as_ptr(), i | MB_SETFOREGROUND); };
-    if min == 0 { if AbortSystemShutdownW(null()) != 0 { say("The PC stays on. The planned shutdown is cancelled.", MB_ICONINFORMATION); } else { say("No shutdown was planned.", MB_ICONINFORMATION); } return; }
-    if InitiateSystemShutdownExW(null(), null(), min * 60, 0, 0, 0x8000_0000) != 0 { say(&format!("The PC shuts down in {}.\n\nTo cancel: Start > power button > Shut down later > Cancel.", spell(min * 60)), MB_ICONINFORMATION); } else { say("Windows did not accept this. A shutdown may be planned already.", MB_ICONWARNING); }
+    if !TEST { allow(); } let say = |t: &str, i: u32| { MessageBoxW(null_mut(), uz(t).as_ptr(), uz("Feather").as_ptr(), i | MB_SETFOREGROUND); };
+    if min == 0 { if !TEST && AbortSystemShutdownW(null()) != 0 { say("The PC stays on. The planned shutdown is cancelled.", MB_ICONINFORMATION); } else { say("No shutdown was planned.", MB_ICONINFORMATION); } return; }
+    if TEST || InitiateSystemShutdownExW(null(), null(), min * 60, 0, 0, 0x8000_0000) != 0 { say(&format!("The PC shuts down in {}.\n\nTo cancel: Start > power button > Shut down later > Cancel.", spell(min * 60)), MB_ICONINFORMATION); } else { say("Windows did not accept this. A shutdown may be planned already.", MB_ICONWARNING); }
 }
 pub unsafe fn power() {
     let m = CreatePopupMenu(); let deep = windows_sys::Win32::System::Power::IsPwrHibernateAllowed(); for (i, t) in [(1, "Lock"), (2, "Sleep"), (7, "Hibernate"), (3, "Sign out"), (4, ""), (5, "Restart"), (6, "Shut down")] { if i != 7 || deep { add(m, i, t); } }
     let sub = CreatePopupMenu(); for (i, t) in [(30, "In 30 minutes"), (60, "In 1 hour"), (120, "In 2 hours"), (180, "In 3 hours"), (8, ""), (9, "Cancel")] { add(sub, i, t); } AppendMenuW(m, MF_POPUP, sub as usize, uz("Shut down later").as_ptr());
     let mut p = zeroed(); GetCursorPos(&mut p); let id = TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_BOTTOMALIGN, p.x, p.y, sheet::window(), null()); DestroyMenu(m);
-    if id > 0 { ShowWindow(sheet::window(), SW_HIDE); } match id { 1 => { LockWorkStation(); } 2 | 7 => { SetSuspendState(id == 7, false, false); } 9 => later(0), 30..=180 => later(id as u32), 3 => leave(EWX_LOGOFF), 5 => leave(EWX_REBOOT | EWX_RESTARTAPPS), 6 => leave(EWX_POWEROFF | EWX_HYBRID_SHUTDOWN), _ => return } sheet::close();
+    if id > 0 { shell::me(&format!("--power {}", id)); sheet::close(); }
+}
+const TEST: bool = cfg!(feature = "hidden-desktop-tests");
+/// `--power <number>`: a process of its own, as the menu it was picked from ends at once. From 100 on it asks first.
+pub unsafe fn power_do(id: u32) {
+    let sure = |t: &str| MessageBoxW(null_mut(), uz(t).as_ptr(), uz("Feather").as_ptr(), MB_OKCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND) == IDOK;
+    match id {
+        1 => if !TEST { LockWorkStation(); }, 2 | 7 => if !TEST { SetSuspendState(id == 7, false, false); }, 9 => later(0), 30..=180 if id < 100 || id >= 120 => later(id),
+        3 => leave(EWX_LOGOFF), 5 => leave(EWX_REBOOT | EWX_RESTARTAPPS), 6 => leave(EWX_POWEROFF | EWX_HYBRID_SHUTDOWN),
+        103 => if sure("Sign out now? Your open programs are closed.") { leave(EWX_LOGOFF) }, 105 => if sure("Restart the PC now? Your open programs are closed.") { leave(EWX_REBOOT | EWX_RESTARTAPPS) }, 106 => if sure("Shut down the PC now? Your open programs are closed.") { leave(EWX_POWEROFF | EWX_HYBRID_SHUTDOWN) },
+        // Windows itself asks before it empties the bin.
+        200 => if TEST { sure("bin"); } else { SHEmptyRecycleBinW(null_mut(), null(), 0); }, _ => {}
+    }
 }
 use windows_sys::Win32::System::Shutdown::LockWorkStation;
 impl St { unsafe fn menu(&mut self, a: Act) {

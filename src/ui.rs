@@ -378,7 +378,7 @@ unsafe fn command(id: u32) {
         cmd::OTHERMOVE => return command(cmd::OTHERCOPY),
         cmd::UNZIPHERE => { let s = picked(p); let to = parent(&f); take("arcget", vec![to, f, d], &s); return; }
         cmd::SIZES => { note(&u("The sizes of folders in an archive are shown already")); return; }
-        cmd::NEWDIR | cmd::NEWFILE | cmd::CUT | cmd::PASTE | cmd::DELETE | cmd::PURGE | cmd::RENAME => { note(&u(LOCKED)); return; }
+        cmd::NEWDIR | cmd::NEWFILE | cmd::CUT | cmd::PASTE | cmd::DELETE | cmd::PURGE | cmd::RENAME | cmd::GATHER => { note(&u(LOCKED)); return; }
         cmd::PROPS | cmd::TERM | cmd::ZIP | cmd::UNZIP | cmd::HASH | cmd::PACK..=cmd::PACK5 | cmd::SPACE | cmd::SAME | cmd::PIN | cmd::INSIDE => { note(&u("That does not work inside an archive")); return; }
         _ => {}
     } }
@@ -414,6 +414,17 @@ unsafe fn command(id: u32) {
         cmd::ZIP | cmd::UNZIP => { let mut s = picked(p); if id == cmd::UNZIP { s.retain(|f| helper::is_archive(f)); } if !s.is_empty() { note(&u(if id == cmd::ZIP { "Compressing..." } else { "Extracting..." })); helper::run(h, if id == cmd::ZIP { "zip" } else { "unzip" }, &s); } }
         cmd::UNZIPHERE => { let mut s = picked(p); s.retain(|f| helper::is_archive(f)); if !s.is_empty() { note(&u("Extracting...")); helper::run(h, "unziphere", &s); } }
         cmd::PACK..=cmd::PACK5 => { let s = picked(p); if !s.is_empty() { note(&u("Compressing...")); helper::run(h, &format!("pack {}", crate::arc::WRITE[(id - cmd::PACK) as usize].1), &s); } }
+        cmd::NAMES => { let s = picked(p); if !s.is_empty() { clip_text(a.h, &s.iter().map(|f| base(f).to_vec()).collect::<Vec<W>>().join(&[13u16, 10][..])); note(&u(if s.len() == 1 { "Name copied" } else { "Names copied" })); } }
+        cmd::PICKBY => if let Some(t) = prompt("Select by name", "Part of the name, or a pattern such as *.jpg; *.png", &[], &[]) {
+            let pats: Vec<W> = low(&t).split(|&c| c == 59).map(|q| { let q = String::from_utf16_lossy(q); u(q.trim()) }).filter(|q| !q.is_empty()).collect(); if pats.is_empty() { return; } let l = a.panes[p].list; state(l, -1, 0, 2); let mut n = 0;
+            for r in 0..a.panes[p].l.view.len() { let g = &a.panes[p].l; let Some(e) = g.at(r) else { continue }; let name = base(g.name(e)).to_vec(); if pats.iter().any(|q| matches(q, &name)) { state(l, r as i32, if n == 0 { 3 } else { 2 }, if n == 0 { 3 } else { 2 }); if n == 0 { send(l, LVM_ENSUREVISIBLE, r, 0); } n += 1; } } SetFocus(l); status(); note(&u(&format!("Selected {}", n)));
+        },
+        cmd::GATHER => {
+            let s = picked(p); let d = a.panes[p].path().clone(); if s.is_empty() || d.is_empty() { return; } if a.panes[p].search { note(&u("Open the folder first: search results can be from several folders")); return; }
+            let first = base(&s[0]); let dot = first.iter().rposition(|&c| c == 46).filter(|&i| i > 0 && attrs(&s[0]) & DIR == 0).unwrap_or(first.len()); let init = if s.len() == 1 { first[..dot].to_vec() } else { u("New folder") };
+            let Some(t) = prompt("Put into a new folder", &format!("Name of the folder for {} item(s)", s.len()), &init, &[]) else { return }; let t = u(String::from_utf16_lossy(&t).trim()); if t.is_empty() { return; } if t.iter().any(|&c| c < 32 || [34, 42, 47, 58, 60, 62, 63, 92, 124].contains(&c)) || t.iter().all(|&c| c == 46) { note(&u("A name can't have any of these: \\ / : * ? \" < > |")); return; }
+            let to = join(&d, &t); if s.iter().any(|f| eqi(f, &to)) { note(&u("One of the selected items has that name")); return; } if !is_dir(&to) && CreateDirectoryW(lp(&to).as_ptr(), null()) == 0 { note(&error_text(GetLastError())); return; } a.made = t; transfer(false, to, s);
+        }
         cmd::HASH => { let s = picked(p); if s.len() == 1 { helper::run(h, "hash", &s); } }
         cmd::SIZES => { let q = &mut a.panes[p]; if q.path().is_empty() { return; } SIZEGEN[p].fetch_add(1, Relaxed); let jobs = q.l.view.iter().filter(|&&i| q.l.ents[i as usize].attr & (DIR | FILE_ATTRIBUTE_REPARSE_POINT) == DIR).map(|&i| (i, join(q.path(), q.l.name(&q.l.ents[i as usize])))).collect(); note(&u("Calculating folder sizes...")); fs::sizes(h as usize, p, jobs); }
         cmd::PIN => { let s = picked(p); let t = s.into_iter().next().filter(|f| is_dir(f)).unwrap_or_else(|| a.panes[p].path().clone()); if t.is_empty() { return; } if let Some(i) = a.pins.iter().position(|x| eqi(x, &t)) { a.pins.remove(i); } else { a.pins.push(t); } sidebar(); save(); }
@@ -467,7 +478,7 @@ unsafe fn compare() {
     for p in 0..2 { let q = &a.panes[p]; state(q.list, -1, 0, 2); for (r, &i) in q.l.view.iter().enumerate() { let e = &q.l.ents[i as usize]; let pick = match sides[1 - p].get(&low(q.l.name(e))) { None => true, Some(o) => if o.2 || e.attr & DIR != 0 { o.2 != (e.attr & DIR != 0) } else { e.time > o.1 + 20_000_000 || e.size != o.0 && e.time + 20_000_000 >= o.1 } }; if pick { state(q.list, r as i32, 2, 2); n[p] += 1; } } }
     note(&u(&if n == [0, 0] { String::from("Both folders hold the same files") } else { format!("Only here or newer: {} left, {} right. F7 copies the selected ones to the other side.", n[0], n[1]) }));
 }
-const KEYS: &str = "Enter\topen\t\tCtrl+Enter\topen in new tab\nBackspace / Alt+Up\tup\tAlt+Left, Right\tback, forward\nCtrl+T, W\tnew, close tab\tCtrl+Shift+T\treopen tab\nCtrl+Tab\tnext tab\t\tCtrl+N\tnew window\nCtrl+L\taddress bar\tCtrl+F\tfilter / search\nCtrl+D\tdual pane\tTab\tother pane\nF7, F8\tcopy, move to other pane\nSpace\tpreview\t\tCtrl+H\thidden files\nF2\trename (several files: pattern)\nF6\tfolder sizes\tCtrl+Shift+D\tcompare panes\nCtrl+Shift+F\tfind on all drives\nCtrl+P\tgo to a folder or run a command\nCtrl+1, 2, 3\tviews\nDel, Shift+Del\tdelete, forever\tCtrl+Z, Y\tundo, redo\nCtrl+Shift+N\tnew folder\tCtrl+Shift+C\tcopy path\nAlt+Enter\tproperties\n\nFilter box: type to filter this folder, press Enter to search subfolders.\n* and ? work. text:word looks inside files.";
+const KEYS: &str = "Enter\topen\t\tCtrl+Enter\topen in new tab\nBackspace / Alt+Up\tup\tAlt+Left, Right\tback, forward\nCtrl+T, W\tnew, close tab\tCtrl+Shift+T\treopen tab\nCtrl+Tab\tnext tab\t\tCtrl+N\tnew window\nCtrl+L\taddress bar\tCtrl+F\tfilter / search\nCtrl+D\tdual pane\tTab\tother pane\nF7, F8\tcopy, move to other pane\nSpace\tpreview\t\tCtrl+H\thidden files\nF2\trename (several files: pattern)\nF6\tfolder sizes\tCtrl+Shift+D\tcompare panes\nCtrl+Shift+F\tfind on all drives\nCtrl+P\tgo to a folder or run a command\nCtrl+1, 2, 3\tviews\nDel, Shift+Del\tdelete, forever\tCtrl+Z, Y\tundo, redo\nCtrl+G\tput into a new folder\tCtrl+Shift+A\tselect by name\nCtrl+Shift+N\tnew folder\tCtrl+Shift+C\tcopy path\nAlt+Enter\tproperties\n\nFilter box: type to filter this folder, press Enter to search subfolders.\n* and ? work. text:word looks inside files.";
 unsafe fn launch(l: &mut [u16]) { let mut si: STARTUPINFOW = zeroed(); si.cb = size_of::<STARTUPINFOW>() as u32; let mut pi: PROCESS_INFORMATION = zeroed(); if CreateProcessW(null(), l.as_mut_ptr(), null(), null(), 0, 0, null(), null(), &si, &mut pi) != 0 { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); } }
 unsafe fn main_menu() {
     let a = app(); let m = CreatePopupMenu(); let chk = |id: u32, on: bool| { if on { CheckMenuItem(m, id, MF_CHECKED); } };
@@ -508,7 +519,7 @@ unsafe fn key(m: &MSG) -> bool {
         (0x31, true, false, false) => cmd::DETAILS, (0x32, true, false, false) => cmd::LIST, (0x33, true, false, false) => cmd::ICONS, (0x44, true, true, false) => cmd::COMPARE, (0x46, true, true, false) => cmd::SEEK, (0x50, true, _, false) => cmd::GOTO, (VK_F6, ..) => cmd::SIZES,
         _ if !list => return false,
         (VK_RETURN, false, false, false) => cmd::OPEN, (VK_RETURN, true, false, false) => cmd::OPENTAB, (VK_RETURN, false, false, true) => cmd::PROPS, (VK_BACK, false, false, false) => cmd::UP,
-        (0x43, true, false, false) => cmd::COPY, (0x58, true, false, false) => cmd::CUT, (0x56, true, false, false) => cmd::PASTE, (0x41, true, false, false) => cmd::SELALL, (0x49, true, false, false) => cmd::INVERT,
+        (0x43, true, false, false) => cmd::COPY, (0x58, true, false, false) => cmd::CUT, (0x56, true, false, false) => cmd::PASTE, (0x41, true, false, false) => cmd::SELALL, (0x49, true, false, false) => cmd::INVERT, (0x41, true, true, false) => cmd::PICKBY, (0x47, true, false, false) => cmd::GATHER,
         (0x5A, true, false, false) => cmd::UNDO, (0x59, true, false, false) => cmd::REDO, (0x43, true, true, false) => cmd::COPYPATH, (VK_DELETE, false, false, false) => cmd::DELETE, (VK_DELETE, false, true, false) => cmd::PURGE,
         (VK_F2, ..) => cmd::RENAME, (VK_SPACE, false, false, false) => cmd::PREVIEW, (VK_TAB, false, _, false) => cmd::SWITCH, (VK_F7, ..) => cmd::OTHERCOPY, (VK_F8, ..) => cmd::OTHERMOVE,
         _ => return false,
@@ -883,7 +894,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_CONTEXTMENU => { let p = if w == a.panes[0].list as usize { 0 } else if w == a.panes[1].list as usize { 1 } else { return DefWindowProcW(h, m, w, l) }; context(p, l); }
         // A tab that is held changes places with the one the mouse is over.
         WM_MOUSEMOVE if a.pull.is_some() => { let p = a.pull.unwrap(); if w & 1 == 0 { a.pull = None; ReleaseCapture(); } else if let Act::Tab(q, j) | Act::Close(q, j) = hit(x, y) { let g = &mut a.panes[p]; if q == p && j != g.cur { let t = g.tabs.remove(g.cur); g.tabs.insert(j, t); g.cur = j; a.hover = Act::Tab(p, j); layout(); } } }
-        WM_LBUTTONUP if a.pull.is_some() => { a.pull = None; ReleaseCapture(); }
+        WM_LBUTTONUP if a.pull.is_some() => {
+            let p = a.pull.take().unwrap(); ReleaseCapture();
+            // Let go over the tabs of the other side: it goes there, unless it is the last one here.
+            if let Act::Tab(q, j) | Act::Close(q, j) = hit(x, y) { if q != p && a.panes[p].tabs.len() > 1 { let g = &mut a.panes[p]; let t = g.tabs.remove(g.cur); g.cur = g.cur.min(g.tabs.len() - 1); g.keep = None; show(p); let g = &mut a.panes[q]; g.tabs.insert(j, t); g.cur = j; g.keep = None; activate(q); show(q); } }
+        }
         WM_MOUSEMOVE => { if !a.drag.is_empty() { drag_move(); } else { let n = hit(x, y); if n != a.hover { a.hover = n; InvalidateRect(h, null(), 0); } if !a.track { a.track = true; let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 }; TrackMouseEvent(&mut t); } } }
         WM_MOUSELEAVE => { a.track = false; a.hover = Act::None; InvalidateRect(h, null(), 0); }
         WM_CAPTURECHANGED => { a.pull = None; if !a.drag.is_empty() { a.drag.clear(); drag_end(); status(); } }
