@@ -54,6 +54,7 @@ const WM_PINS: u32 = WM_APP + 23;
 /// From the panels: the settings changed. / Say something short in the pill.
 pub const WM_OPTIONS: u32 = WM_APP + 28;
 const WM_SET: u32 = WM_APP + 47;
+const WM_HELP: u32 = WM_APP + 46;
 pub const WM_SAY: u32 = WM_APP + 29;
 const WM_CLIPS: u32 = WM_APP + 25;
 const WM_QUICK: u32 = WM_APP + 26;
@@ -515,7 +516,7 @@ unsafe extern "system" fn keys(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             if v == VK_OEM_3 && k.flags & LLKHF_ALTDOWN != 0 && extras::same() && !switch::stays() && GetAsyncKeyState(VK_CONTROL as i32) >= 0 && kin().len() > 1 { PostMessageW(st().main, extras::WM_SAME, (GetAsyncKeyState(VK_SHIFT as i32) < 0) as usize, 0); blank(); return 1; }
             let win = ALONE || GetAsyncKeyState(VK_LWIN as i32) < 0 || GetAsyncKeyState(VK_RWIN as i32) < 0; ALONE = false; let free = [VK_CONTROL, VK_MENU, VK_SHIFT].iter().all(|&k| GetAsyncKeyState(k as i32) >= 0);
             // Win + V, A, N and F open Feather's own panels. The unused key keeps Start closed when Win is let go.
-            if win && free { let m = match v { 86 if st().clip => WM_CLIPS, 65 => WM_QUICK, 78 => WM_HOME, 70 => WM_SEEK, 73 if st().look.keys => WM_SET, VK_TAB if st().shell => switch::WM_VIEW, 90 if st().shell => WM_SNAP, _ => 0 }; if m != 0 { PostMessageW(st().main, m, 0, 0); blank(); return 1; } }
+            if win && free { let m = match v { 86 if st().clip => WM_CLIPS, 65 => WM_QUICK, 78 => WM_HOME, 70 => WM_SEEK, 73 if st().look.keys => WM_SET, VK_F1 => WM_HELP, VK_TAB if st().shell => switch::WM_VIEW, 90 if st().shell => WM_SNAP, _ => 0 }; if m != 0 { PostMessageW(st().main, m, 0, 0); blank(); return 1; } }
         }
     }
     CallNextHookEx(null_mut(), n, w, l)
@@ -639,7 +640,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_SAY if w == 3 => { if l < 0 { note(0xE74F, "No sound from this app", None, 1500); } else { note(0xE767, &format!("App {}%", l), Some(l as i32), 1500); } }
         WM_SAY if w == 4 || w == 6 => note(0xE8D2, if w == 4 { "Text copied" } else { "No text found there" }, None, 2800),
         WM_SAY => note(if w == 1 { 0xE722 } else { 0xEF3C }, if w == 1 { "Screenshot copied" } else { "Colour copied" }, None, 2500),
-        WM_CLIPS => show_clips(), WM_QUICK => show_panel("quick"), WM_HOME => show_panel("home"), WM_SEEK => { shell::me("--seek"); } WM_SET => { shell::me("--settings"); } WM_SNAP => snaps(GetForegroundWindow()), switch::WM_VIEW => { close_popups(); tip::hide(); switch::view(); } switch::WM_STEP => switch::step(w as i32, l as i32), switch::WM_KEY => switch::key(w as u16), switch::WM_END => switch::end(true),
+        WM_CLIPS => show_clips(), WM_QUICK => show_panel("quick"), WM_HOME => show_panel("home"), WM_SEEK => { shell::me("--seek"); } WM_SET => { shell::me("--settings"); } WM_HELP => { shell::me("--settings help"); } WM_SNAP => snaps(GetForegroundWindow()), switch::WM_VIEW => { close_popups(); tip::hide(); switch::view(); } switch::WM_STEP => switch::step(w as i32, l as i32), switch::WM_KEY => switch::key(w as u16), switch::WM_END => switch::end(true),
         // Programs may have to ask whether to save: their windows must be there for that.
         WM_QUERYENDSESSION => { desks::rescue(); return 1; }
         WM_CLOSE | WM_ENDSESSION => { desks::rescue(); windows_bars(true); if m == WM_CLOSE { close_popups(); if s.shell { DestroyWindow(s.tray); } unscreens(); DestroyWindow(h); } }

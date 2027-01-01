@@ -1,9 +1,38 @@
 # Feather By Bori3Design
 
 A superlight file manager, taskbar, Start menu, desktop and tiling window manager for Windows 10/11 in one small Rust program.
-About 1 megabyte, a few megabytes of memory, no runtime, framework, services or network access.
+About 1.5 megabytes, a few megabytes of memory, no runtime, framework, services or network access.
+
+![The Start menu, the file manager and the taskbar](docs/desktop.webp)
 
 **Early version.** It has been tested on one Windows 11 PC. The file manager is the safest part to start with; replacing Explorer is experimental.
+
+## Pictures
+Taken from the running program with demo files, then placed on a plain background.
+
+![Taskbar](docs/taskbar.webp)
+
+| Start menu, and a sum typed into it | Home panel and quick settings |
+| --- | --- |
+| ![Start menu](docs/start.webp) | ![Panels](docs/panels.webp) |
+| **Two folders side by side** | **Preview** |
+| ![Two folders](docs/files-two.webp) | ![Preview](docs/files-preview.webp) |
+| **All shortcuts, one Win+F1 away** | **Emoji, and finding files on all drives** |
+| ![All shortcuts](docs/settings-help.webp) | ![Emoji and search](docs/emoji-search.webp) |
+
+<details><summary><b>The settings window, page by page</b></summary>
+
+| | |
+| --- | --- |
+| ![Taskbar look](docs/settings-look.webp) | ![Taskbar parts](docs/settings-parts.webp) |
+| ![Taskbar apps](docs/settings-pins.webp) | ![Taskbar behaviour](docs/settings-behave.webp) |
+| ![Shortcuts and corners](docs/settings-keys.webp) | ![Files and tiling](docs/settings-files.webp) |
+| ![Background and effects](docs/settings-personal.webp) | ![Mouse and keyboard](docs/settings-input.webp) |
+| ![Power](docs/settings-power.webp) | ![Accessibility](docs/settings-access.webp) |
+
+There are more pages for display, sound, network, Bluetooth, apps, storage, time and language, privacy, and about this PC.
+
+</details>
 
 ## Install
 Download **FeatherSetup.exe** from the [latest release](../../releases/latest) and run it. It installs for your account only
@@ -35,7 +64,7 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
     feather.exe --seek       find files and folders on all drives (a text to look for may follow)
     feather.exe --same       duplicate files in a folder
     feather.exe --view       show a picture (its path follows)
-    feather.exe --settings   all settings (a page may follow: look, parts, pins, behave, keys, display, sound, ...)
+    feather.exe --settings   all settings (a page may follow: look, parts, pins, behave, keys, help, display, sound, ...)
     feather.exe --edit       text editor (the path of a file may follow)
     feather.exe --shot       screenshot of an area (a number after it: seconds to wait)
     feather.exe --wm         tiling window manager (tray icon)
@@ -107,6 +136,7 @@ The taskbar can hide until the mouse is at the edge of the screen; nothing runs 
   - *Taskbar*: six ready-made styles (islands, classic strip, dock, compact, clear, blocks); size, icon size, room, round corners, see-through, light or dark, accent colour; which parts are shown and in which order; pinned apps and their order; clock and date; the home pill's text; hiding, screens, previews, keys, starting with Windows
   - *Windows*: screens (resolution, rate, scale, HDR, turning, arranging, night light; goes back by itself after 15 seconds unless you keep it), sound devices and the level of each app, Wi-Fi with passwords for new networks, proxy, Bluetooth, background, effects, mouse, keyboard, power, installed apps, drives, time zone, formats, privacy, accessibility, about this PC
   - What only an administrator can change, and what has no public way in (Windows Update, VPN, new languages, PIN), opens the matching window of Windows. A few of those need Explorer
+- **All shortcuts** (Win+F1, or Settings): every key and mouse move in one list, your own keys first. The search box at the top finds one by what it does or by its key
 - **Shortcuts and corners** (Settings): rest the mouse in a corner of the screen to open Start, show the desktop, lock the PC and more; off until you choose something, and quiet during full-screen games and films. Give Feather's tools and any program a key of their own with Ctrl+Alt. On keyboards with AltGr, Windows treats that key as Ctrl+Alt, so avoid letters you type with it
 - **Moving windows**: hold Win and drag anywhere in a window; the right button changes its size. Let go at the top edge for full size, at a side for half. The mouse is only followed while Win is held
 - **Alt and the key above Tab** goes to the next window of the same program. Win+Home (without Explorer) minimizes all other windows, and brings them back

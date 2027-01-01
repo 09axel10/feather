@@ -18,6 +18,7 @@ pub fn colors(dark: bool, tint: bool) -> Colors {
 pub unsafe fn caption(h: HWND, c: u32) { DwmSetWindowAttribute(h, DWMWA_CAPTION_COLOR as u32, &c as *const _ as _, 4); }
 
 pub fn system_dark() -> bool {
+    if demo() { return env("FEATHER_LIGHT").is_empty(); }
     unsafe {
         let mut v = 1u32; let mut n = 4;
         RegGetValueW(HKEY_CURRENT_USER, uz("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize").as_ptr(), uz("AppsUseLightTheme").as_ptr(), RRF_RT_REG_DWORD, null_mut(), &mut v as *mut _ as _, &mut n);

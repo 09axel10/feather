@@ -4,8 +4,9 @@ use crate::{bar, glass::{self, pal, rc}, helper::{self, add}, ini, rt::*, sheet:
 use windows_sys::Win32::{System::Registry::*, UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*}};
 
 pub type Do = Box<dyn Fn(i64)>;
+/// `Keys`: a shortcut, drawn as keys.
 /// What a row offers. `Move`: a switch, and arrows that give 2 (up) and 3 (down). `Hue`: -1 wallpaper, -2 Windows, else 0-359.
-pub enum Kind { Head, Text(W), Switch(bool), Pick(Vec<String>, usize), Slide(i32, i32, i32, &'static str), Go(String), Move(bool), Hue(i64) }
+pub enum Kind { Head, Text(W), Switch(bool), Pick(Vec<String>, usize), Slide(i32, i32, i32, &'static str), Go(String), Move(bool), Hue(i64), Keys(String) }
 pub struct Row { pub name: String, pub sub: String, pub kind: Kind, pub act: Option<Do> }
 pub type Rows = Vec<Row>;
 pub fn row(name: &str, sub: &str, kind: Kind, f: impl Fn(i64) + 'static) -> Row { Row { name: String::from(name), sub: String::from(sub), kind, act: Some(Box::new(f)) } }
@@ -119,7 +120,7 @@ fn files() -> Rows { unsafe {
     fn set(i: usize, v: i64) { let old = ini::load("feather.ini"); let mut o: Vec<i64> = old.iter().find(|x| x.0 == "options").map(|x| x.1.split(|&c| c == 44).map(num).collect()).unwrap_or_default(); while o.len() < 8 { o.push(0); } o[i] = v; let mut kv: Vec<(&str, W)> = old.iter().filter(|x| x.0 != "options").map(|x| (x.0.as_str(), x.1.clone())).collect(); kv.push(("options", u(&o.iter().map(|x| format!("{}", x)).collect::<Vec<_>>().join(",")))); ini::save("feather.ini", &kv); }
     let mut v = vec![head("File manager"), sw("Folders open in Feather", "From the desktop, Start and other programs", shellreg::is_default(), |v| { shellreg::set_default(v); })];
     if open { v.push(text("Hidden files, view and colours", "While the file manager is open, these are in its own menu", &u("Open now"))); } else { v.extend([sw("Show hidden files", "", at(2) != 0, |v| set(2, v as i64)), sw("Two folders side by side", "", at(0) != 0, |v| set(0, v as i64)), sw("Preview next to the files", "", at(1) != 0, |v| set(1, v as i64)), sw("Small pictures of photos", "", at(5) == 0, |v| set(5, !v as i64))]); }
-    v.extend([reg("File endings in other programs", "Shows .txt, .jpg and so on", ADV, "HideFileExt", false, true), head("Windows side by side"), sw("Tiling", "Feather arranges all windows; its icon in the tray has the keys", !FindWindowW(uz("FeatherWM").as_ptr(), null()).is_null(), |v| { shell::me(if v { "--wm" } else { "--wm-stop" }); sheet::timer(5, 700); }), sw("Start tiling with Windows", "", shellreg::autostart(), shellreg::set_autostart)]);
+    v.extend([reg("File endings in other programs", "Shows .txt, .jpg and so on", ADV, "HideFileExt", false, true), head("Windows side by side"), sw("Tiling", "Feather arranges all windows; All shortcuts lists the keys", !FindWindowW(uz("FeatherWM").as_ptr(), null()).is_null(), |v| { shell::me(if v { "--wm" } else { "--wm-stop" }); sheet::timer(5, 700); }), sw("Start tiling with Windows", "", shellreg::autostart(), shellreg::set_autostart)]);
     let w = ini::load("wm.ini"); let g = w.iter().find(|x| x.0 == "gap").map_or(8, |x| num(&x.1)) as i32; let m = w.iter().find(|x| x.0 == "mod").map_or(0, |x| if is(&x.1, "winalt") { 1 } else if is(&x.1, "ctrlalt") { 2 } else { 0 });
     unsafe fn wm(k: &str, v: W) { let old = ini::load("wm.ini"); let run = !FindWindowW(uz("FeatherWM").as_ptr(), null()).is_null(); if run { crate::wm::stop(); for _ in 0..40 { if FindWindowW(uz("FeatherWM").as_ptr(), null()).is_null() { break; } windows_sys::Win32::System::Threading::Sleep(50); } } let mut kv: Vec<(&str, W)> = old.iter().filter(|x| x.0 != k).map(|x| (x.0.as_str(), x.1.clone())).collect(); kv.push((k, v)); ini::save("wm.ini", &kv); if run { shell::me("--wm"); } }
     v.extend([row("Room between windows", "", Kind::Slide(g.clamp(0, 60), 0, 60, ""), |v| { wm("gap", u(&format!("{}", v))) }), pick("Keys for it", "", &["Alt", "Win+Alt", "Ctrl+Alt"], m, |v| { wm("mod", u(["alt", "winalt", "ctrlalt"][v as usize])) }),
@@ -130,16 +131,21 @@ pub const ADV: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\A
 // ------------------------------------------------------------------------------------------------ the window
 /// Short name for `--settings`, title, symbol, rows, and words the search finds the page by.
 pub type Page = (&'static str, &'static str, u16, fn() -> Rows);
-const PAGES: [Page; 19] = [("look", "Taskbar look", 0xE790, look), ("parts", "Taskbar parts", 0xE8FD, parts), ("pins", "Taskbar apps", 0xE718, pins), ("behave", "Taskbar behaviour", 0xE713, behave), ("keys", "Shortcuts and corners", 0xE765, keys), ("files", "Files and tiling", 0xE8B7, files),
+const PAGES: [Page; 20] = [("look", "Taskbar look", 0xE790, look), ("parts", "Taskbar parts", 0xE8FD, parts), ("pins", "Taskbar apps", 0xE718, pins), ("behave", "Taskbar behaviour", 0xE713, behave), ("keys", "Shortcuts and corners", 0xE765, keys), ("help", "All shortcuts", 0xE897, crate::help::page), ("files", "Files and tiling", 0xE8B7, files),
     ("display", "Display", 0xE7F4, winset::display), ("sound", "Sound", 0xE767, winset::sound), ("network", "Network", 0xE701, winset::network), ("bluetooth", "Bluetooth and devices", 0xE702, winset::devices), ("personal", "Background and effects", 0xE771, winset::personal), ("input", "Mouse and keyboard", 0xE962, winset::input), ("power", "Power", 0xE83F, winset::power),
     ("apps", "Apps", 0xE71D, winset::apps), ("storage", "Storage", 0xEDA2, winset::storage), ("time", "Time and language", 0xE775, winset::time), ("privacy", "Privacy and security", 0xE72E, winset::privacy), ("access", "Accessibility", 0xE776, winset::access), ("about", "About and accounts", 0xE946, winset::about)];
-const OURS: usize = 6;
+const OURS: usize = 7;
 const SIDE: i32 = 226;
 const WIDE: i32 = 920;
-const TALL: i32 = 688;
+const TALL: i32 = 716;
 const TOP: i32 = 62;
 /// `all`: rows of every page while searching. `pull`: the slider being moved and where to. `at`: the row the keyboard is on.
 struct Set { page: usize, rows: Rows, all: Vec<(usize, Row)>, f: Field, pos: f32, to: f32, pull: Option<(usize, i32)>, at: usize, keys: bool }
+/// The parts of a shortcut: keys, and what stands between them.
+fn caps(t: &str) -> Vec<(bool, String)> { let mut v = vec![]; for (i, a) in t.split(" / ").enumerate() { if i > 0 { v.push((false, String::from("/"))); } for (j, k) in a.split('+').enumerate() { if j > 0 { v.push((false, String::from("+"))); } v.push((true, String::from(k))); } } v }
+fn cap_wide(g: &Ui, c: &(bool, String)) -> i32 { let p = sheet::rounded; let w = g.wide(if c.0 { BOLD } else { BODY }, &u(&c.1)); if c.0 { (w + p(16)).max(p(28)) } else { w + p(10) } }
+fn keys_wide(g: &Ui, t: &str) -> i32 { caps(t).iter().map(|c| cap_wide(g, c)).sum() }
+fn draw_keys(g: &mut Ui, t: &str, mut x: i32, m: i32) { let k = pal(); let y = g.r(0, m - 13, 0, m + 13); for c in caps(t) { let w = cap_wide(g, &c); let q = rc(x, y.top, x + w, y.bottom); if c.0 { g.fill(&q, 7, k.ink, k.card + 16); g.mid(BOLD, &u(&c.1), &q, k.text); } else { g.mid(BODY, &u(&c.1), &q, k.dim); } x += w; } }
 fn high(r: &Row) -> i32 { match r.kind { Kind::Head => 42, _ if r.sub.is_empty() => 46, _ => 58 } }
 impl Set {
     fn list(&self) -> Vec<&Row> { if self.f.text.is_empty() { self.rows.iter().collect() } else { self.all.iter().map(|x| &x.1).collect() } }
@@ -147,11 +153,11 @@ impl Set {
     fn most(&self) -> i32 { (self.long() - (TALL - TOP - 12)).max(0) }
     fn load(&mut self) {
         unsafe { glass::reload(); } self.rows = PAGES[self.page].3(); let q = low(&self.f.text); self.all.clear();
-        if !q.is_empty() { let words: Vec<&[u16]> = q.split(|&c| c == 32).filter(|w| !w.is_empty()).collect(); for (i, p) in PAGES.iter().enumerate() { let mut under = String::new(); for r in p.3() { if matches!(r.kind, Kind::Head) { under = r.name; continue; } let hay = low(&u(&format!("{} {} {} {}", p.1, under, r.name, r.sub))); if words.iter().all(|w| hay.windows(w.len()).any(|x| x == *w)) { let sub = if r.sub.is_empty() { String::from(p.1) } else { format!("{}: {}", p.1, r.sub) }; self.all.push((i, Row { sub, ..r })); } } } }
+        if !q.is_empty() { let words: Vec<&[u16]> = q.split(|&c| c == 32).filter(|w| !w.is_empty()).collect(); for (i, p) in PAGES.iter().enumerate() { let mut under = String::new(); for r in p.3() { if matches!(r.kind, Kind::Head) { under = r.name; continue; } let hay = low(&u(&format!("{} {} {} {}", p.1, under, r.name, r.sub) )); let hay = if let Kind::Keys(k) = &r.kind { cat(&[&hay, &[32], &low(&u(k))]) } else { hay }; if words.iter().all(|w| hay.windows(w.len()).any(|x| x == *w)) { let sub = if r.sub.is_empty() { String::from(p.1) } else { format!("{}: {}", p.1, r.sub) }; self.all.push((i, Row { sub, ..r })); } } } }
         self.to = self.to.min(self.most() as f32); self.at = self.at.min(self.list().len().saturating_sub(1)); self.trace(); sheet::moving();
     }
     /// For the tests: what each row shows.
-    fn trace(&self) { if cfg!(feature = "hidden-desktop-tests") { let t: String = self.list().iter().enumerate().map(|(i, r)| format!("{}|{}|{}\n", i, r.name, match &r.kind { Kind::Head => String::from("#"), Kind::Text(t) => String::from_utf16_lossy(t), Kind::Switch(b) | Kind::Move(b) => format!("{}", *b as u8), Kind::Pick(v, n) => v.get(*n).cloned().unwrap_or_default(), Kind::Slide(v, ..) => format!("{}", v), Kind::Go(t) => t.clone(), Kind::Hue(h) => format!("{}", h) })).collect(); let (p, t) = (join(&join(&env("APPDATA"), &u("Feather")), &u("rows.txt")), format!("{}\n{}", PAGES[self.page].0, t)); for _ in 0..40 { if crate::fs::write(&p, t.as_bytes()) { break; } unsafe { windows_sys::Win32::System::Threading::Sleep(10); } } } }
+    fn trace(&self) { if cfg!(feature = "hidden-desktop-tests") { let t: String = self.list().iter().enumerate().map(|(i, r)| format!("{}|{}|{}\n", i, r.name, match &r.kind { Kind::Head => String::from("#"), Kind::Text(t) => String::from_utf16_lossy(t), Kind::Switch(b) | Kind::Move(b) => format!("{}", *b as u8), Kind::Pick(v, n) => v.get(*n).cloned().unwrap_or_default(), Kind::Slide(v, ..) => format!("{}", v), Kind::Go(t) => t.clone(), Kind::Hue(h) => format!("{}", h), Kind::Keys(k) => k.clone() })).collect(); let (p, t) = (join(&join(&env("APPDATA"), &u("Feather")), &u("rows.txt")), format!("{}\n{}", PAGES[self.page].0, t)); for _ in 0..40 { if crate::fs::write(&p, t.as_bytes()) { break; } unsafe { windows_sys::Win32::System::Threading::Sleep(10); } } } }
     fn turn(&mut self, i: usize, v: i64) { if let Some(f) = self.list().get(i).and_then(|r| r.act.as_ref()) { f(v); } self.load(); sheet::again(); }
     fn go(&mut self, p: usize) { self.page = p.min(PAGES.len() - 1); self.f.take(); self.pos = 0.0; self.to = 0.0; self.at = 0; winset::enter(PAGES[self.page].0); self.load(); sheet::again(); }
     /// Opens the list of a row with choices.
@@ -171,14 +177,14 @@ impl View for Set {
     fn size(&mut self) -> (i32, i32) { (WIDE, TALL) }
     fn draw(&mut self, g: &mut Ui) {
         let k = pal(); let p = sheet::rounded; g.field(&self.f, "Search all settings", 0xE721, &g.r(14, 14, SIDE, 48)); let found = !self.f.text.is_empty();
-        for (i, q) in PAGES.iter().enumerate() { let y = 62 + i as i32 * 31 + if i >= OURS { 22 } else { 0 }; if i == OURS { g.text(SMALL, &u("Windows"), &g.r(26, y - 21, SIDE, y), k.dim); } let r = g.r(14, y, SIDE, y + 30); let on = !found && i == self.page; g.row(&r, 10, 10 + i as u32, on); g.sym(14, q.2, &rc(r.left + p(6), r.top, r.left + p(34), r.bottom), if on { k.accent } else { k.dim }); g.text(if on { BOLD } else { BODY }, &u(q.1), &rc(r.left + p(40), r.top, r.right, r.bottom), k.text); }
+        for (i, q) in PAGES.iter().enumerate() { let y = 60 + i as i32 * 31 + if i >= OURS { 22 } else { 0 }; if i == OURS { g.text(SMALL, &u("Windows"), &g.r(26, y - 21, SIDE, y), k.dim); } let r = g.r(14, y, SIDE, y + 30); let on = !found && i == self.page; g.row(&r, 10, 10 + i as u32, on); g.sym(14, q.2, &rc(r.left + p(6), r.top, r.left + p(34), r.bottom), if on { k.accent } else { k.dim }); g.text(if on { BOLD } else { BODY }, &u(q.1), &rc(r.left + p(40), r.top, r.right, r.bottom), k.text); }
         g.text((18, 600), &u(if found { "Found" } else { PAGES[self.page].1 }), &g.r(SIDE + 30, 14, 800, 50), k.text); g.button(13, 0xE711, &g.r(WIDE - 50, 14, WIDE - 14, 50), 1);
         let v = g.r(SIDE + 14, TOP, WIDE - 8, TALL - 12); g.clip(Some(v)); let mut y = TOP - self.pos as i32; let list = self.list(); if list.is_empty() { g.text(BODY, &u("Nothing found"), &g.r(SIDE + 30, TOP, 700, TOP + 40), k.dim); }
         for (i, r) in list.iter().enumerate() {
             let h = high(r); let t = y; y += h; if t + h < TOP || t > TALL { continue; } let id = 1000 + i as u32 * 8; let (l, e) = (SIDE + 18, WIDE - 22);
             if let Kind::Head = r.kind { g.text(BOLD, &u(&r.name), &g.r(l + 12, t + 12, e, t + h), k.accent); continue; }
             let c = g.r(l, t + 2, e, t + h - 2); let whole = matches!(r.kind, Kind::Switch(_) | Kind::Pick(..) | Kind::Go(_)); g.card(&c, 12, if whole { id } else { 0 }); if self.keys && i == self.at { unsafe { g.c.ring(&c, p(12), p(2) as f32, k.accent, 256); } }
-            let room = match &r.kind { Kind::Text(w) => 400 - (g.wide(BODY, w) * 100 / p(100)).clamp(0, 330), Kind::Go(_) => 480, Kind::Hue(_) => 250, Kind::Slide(..) => 340, _ => 400 }; let m = t + h / 2; let x = l + 16;
+            let room = match &r.kind { Kind::Text(w) => 400 - (g.wide(BODY, w) * 100 / p(100)).clamp(0, 330), Kind::Go(_) => 480, Kind::Hue(_) => 250, Kind::Keys(k) => 560 - (keys_wide(g, k) * 100 / p(100)).min(300), Kind::Slide(..) => 340, _ => 400 }; let m = t + h / 2; let x = l + 16;
             if r.sub.is_empty() { g.text(BODY, &u(&r.name), &g.r(x, t, x + room, t + h), k.text); } else { g.text(BODY, &u(&r.name), &g.r(x, t + 8, x + room, t + 31), k.text); g.text(SMALL, &u(&r.sub), &g.r(x, t + 28, x + room, t + 50), k.dim); }
             let knob = |g: &mut Ui, on: bool, x: i32| { let q = g.r(x, m - 11, x + 42, m + 11); g.fill(&q, 11, if on { k.accent } else { k.ink }, if on { 256 } else { 50 }); let s = if on { x + 23 } else { x + 3 }; let q = g.r(s, m - 8, s + 16, m + 8); g.fill(&q, 8, if on { k.on } else { k.text }, 256); };
             match &r.kind {
@@ -186,6 +192,7 @@ impl View for Set {
                 Kind::Move(on) => { if id % 8 == 0 && r.name != "Apps" { let q = g.r(e - 62, m - 15, e - 12, m + 15); g.hit(q, id); knob(g, *on, e - 58); } for (n, s, x) in [(1, 0xE70E, e - 136), (2, 0xE70D, e - 104)] { let q = g.r(x, m - 15, x + 30, m + 15); g.button(11, s, &q, id + n); } }
                 Kind::Pick(v, n) => { let t = u(v.get(*n).map_or("Choose", |s| s)); let q = g.r(e - 290, t_top(m), e - 40, t_top(m) + 30); g.right(BODY, &t, &q, k.text); let q = g.r(e - 36, m - 15, e - 10, m + 15); g.sym(10, 0xE70D, &q, k.dim); }
                 Kind::Go(t) => { let t = u(t); let w = (g.wide(BOLD, &t) * 100 / p(100)).max(40); let q = g.r(e - w - 40, m - 15, e - 12, m + 15); g.fill(&q, 40, k.ink, k.card + 12); g.mid(BOLD, &t, &q, k.text); }
+                Kind::Keys(t) => { let w = keys_wide(g, t); let right = g.r(0, 0, e - 14, 0).right; draw_keys(g, t, right - w, m); }
                 Kind::Text(t) => { let q = g.r(l + 200, t_top(m), e - 16, t_top(m) + 30); g.right(BODY, t, &q, k.dim); }
                 Kind::Slide(v, lo, hi, unit) => { let v = match self.pull { Some((n, v)) if n == i => v, _ => *v }; let q = g.r(e - 300, m - 12, e - 70, m + 12); g.fill(&g.r(e - 288, m - 3, e - 82, m + 3), 3, k.ink, 50); let x = e - 288 + 206 * (v - lo) / (hi - lo).max(1); g.fill(&g.r(e - 288, m - 3, x, m + 3), 3, k.accent, 256); g.fill(&g.r(x - 8, m - 8, x + 8, m + 8), 8, k.accent, 256); g.hit(q, id); g.right(BODY, &u(&format!("{}{}", v, unit)), &g.r(e - 70, m - 14, e - 14, m + 14), k.text); }
                 Kind::Hue(now) => { for (n, (t, w, x)) in [("Wallpaper", 84, e - 410), ("Windows", 76, e - 322)].into_iter().enumerate() { let q = g.r(x, m - 14, x + w, m + 14); let on = *now == -1 - n as i64; if on { g.fill(&q, 40, k.accent, 256); } else { g.fill(&q, 40, k.ink, k.card); } g.mid(SMALL, &u(t), &q, if on { k.on } else { k.text }); g.hit(q, id + 1 + n as u32); }

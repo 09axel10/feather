@@ -57,6 +57,7 @@ pub unsafe fn picture_in(path: &[u16], stream: P, w: i32, h: i32, cover: bool) -
 }
 /// The wallpaper Windows shows, or the copy it keeps when the original is gone.
 pub unsafe fn wallpaper() -> W {
+    if demo() { return env("FEATHER_DEMO"); }
     let mut b = [0u16; 512]; SystemParametersInfoW(SPI_GETDESKWALLPAPER, 512, b.as_mut_ptr() as _, 0); if b[0] == 0 { return vec![]; }
     if GetFileAttributesW(b.as_ptr()) == INVALID_FILE_ATTRIBUTES { join(&env("APPDATA"), &u("Microsoft\\Windows\\Themes\\TranscodedWallpaper")) } else { cut(&b).to_vec() }
 }

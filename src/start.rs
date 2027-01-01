@@ -59,7 +59,7 @@ pub unsafe fn index() {
         let mut k: *mut ITEMIDLIST = null_mut(); if vt::<unsafe extern "system" fn(P, u32, *mut *mut ITEMIDLIST, *mut u32) -> i32>(en, 3)(en, 1, &mut k, null_mut()) != 0 { break; }
         let get = |flags: u32| { let mut r: STRRET = zeroed(); let mut b = [0u16; 512]; if vt::<unsafe extern "system" fn(P, *const ITEMIDLIST, u32, *mut STRRET) -> i32>(sf, 11)(sf, k, flags, &mut r) >= 0 { StrRetToBufW(&mut r, k, b.as_mut_ptr(), 512); } cut(&b).to_vec() };
         let (name, id) = (get(0), get(0x8001));
-        if !name.is_empty() && !id.is_empty() {
+        if !name.is_empty() && !id.is_empty() && (!demo() || ["Calculator", "Notepad", "Paint", "Settings", "Clock", "Camera", "Photos", "Character Map", "Control Panel", "File Explorer", "Microsoft Edge", "Snipping Tool", "Task Manager", "Windows PowerShell", "Media Player", "Calendar", "Weather", "Magnifier", "On-Screen Keyboard", "Narrator", "Registry Editor", "Microsoft Store", "Voice Recorder", "Sound Recorder", "Command Prompt", "Event Viewer", "Services", "System Information", "Remote Desktop Connection", "Get Help", "Sticky Notes", "Steps Recorder", "Terminal", "Feedback Hub", "Resource Monitor", "Disk Cleanup"].iter().any(|n| is(&low(&name), &n.to_lowercase()))) {
             let mut px = vec![0u8; ICON]; let abs = ILCombine(root, k); let b = bitmap(abs, PX, 4); ILFree(abs);
             if !b.is_null() { let mut i = info(PX); GetDIBits(dc, b, 0, PX as u32, px.as_mut_ptr() as _, &mut i, DIB_RGB_COLORS); DeleteObject(b as _); }
             all.push((name, id, px, vec![]));
@@ -89,14 +89,14 @@ const WM_FILES: u32 = WM_APP + 2;
 /// Things that can be typed: name, symbol, and what `--power` or `--...` does. Those that end what is open ask first.
 const DO: [(&str, u16, &str); 16] = [("Lock the PC", 0xE72E, "--power 1"), ("Sleep", 0xE708, "--power 2"), ("Hibernate", 0xE708, "--power 7"), ("Sign out", 0xF3B1, "--power 103"), ("Restart the PC", 0xE777, "--power 105"), ("Shut down the PC", 0xE7E8, "--power 106"), ("Cancel the planned shutdown", 0xE7E8, "--power 9"),
     ("Empty Recycle Bin", 0xE74D, "--power 200"), ("Take a screenshot", 0xE722, "--shot"), ("Take a screenshot in 5 seconds", 0xE916, "--shot 5"), ("Copy text from the screen", 0xE8D2, "--words"), ("Pick a colour", 0xEF3C, "--colour"), ("Text editor", 0xE70F, "--edit"), ("Startup apps", 0xE7B5, "--boot"), ("Emoji and signs", 0xE76E, "--emoji"), ("Choose screens", 0xE7F4, "--screens")];
-const SETTINGS: [(&str, &str, &str); 30] = [
+const SETTINGS: [(&str, &str, &str); 31] = [
     ("Settings", "settings:", "settings:"), ("Display and resolution", "settings:display", "settings:display"), ("Sound", "settings:sound", "settings:sound"), ("Network and internet", "settings:network", "settings:network"),
     ("Wi-Fi", "settings:network", "settings:network"), ("Bluetooth and devices", "settings:bluetooth", "settings:bluetooth"), ("Printers", "ms-settings:printers", "control.exe|printers"), ("Mouse", "settings:input", "settings:input"),
     ("Keyboard", "settings:input", "settings:input"), ("Personalization, wallpaper", "settings:personal", "settings:personal"), ("Installed apps, uninstall", "settings:apps", "settings:apps"), ("Default apps", "ms-settings:defaultapps", "control.exe|/name Microsoft.DefaultPrograms"),
     ("Power and sleep", "settings:power", "settings:power"), ("Storage", "settings:storage", "settings:storage"), ("Windows Update", "ms-settings:windowsupdate", "ms-settings:windowsupdate"),
     ("Date and time", "settings:time", "settings:time"), ("Language and region", "settings:time", "settings:time"), ("Accounts, sign-in", "settings:about", "settings:about"), ("Accessibility", "settings:access", "settings:access"),
     ("About this PC, system", "settings:about", "settings:about"), ("Device Manager", "devmgmt.msc", "devmgmt.msc"), ("Task Manager", "taskmgr.exe", "taskmgr.exe"), ("Control Panel", "control.exe", "control.exe"), ("Firewall", "firewall.cpl", "firewall.cpl"), ("Disk Management", "diskmgmt.msc", "diskmgmt.msc"),
-    ("Taskbar apps, pin and unpin", "settings:pins", "settings:pins"), ("Shortcut keys and screen corners", "settings:keys", "settings:keys"), ("Taskbar look, size and colours", "settings:look", "settings:look"), ("Taskbar parts, clock", "settings:parts", "settings:parts"), ("Privacy and security", "settings:privacy", "settings:privacy"),
+    ("Taskbar apps, pin and unpin", "settings:pins", "settings:pins"), ("All shortcuts, keyboard help", "settings:help", "settings:help"), ("Shortcut keys and screen corners", "settings:keys", "settings:keys"), ("Taskbar look, size and colours", "settings:look", "settings:look"), ("Taskbar parts, clock", "settings:parts", "settings:parts"), ("Privacy and security", "settings:privacy", "settings:privacy"),
 ];
 const PLACES: [(&str, u16); 4] = [("Documents", 0xE8A5), ("Downloads", 0xE896), ("Pictures", 0xE8B9), ("", 0xE713)];
 
@@ -324,7 +324,7 @@ fn scan(h: usize) {
 /// `x`, `y`, `w`: the Start button on the screen.
 pub unsafe fn run(x: i32, y: i32, w: i32) {
     sheet::run("FeatherStart", x, y, w, false, || {
-        let mut b = [0u16; 260]; let mut n = 260; GetUserNameW(b.as_mut_ptr(), &mut n); let list = crate::ini::load("start.ini").iter().any(|k| k.0 == "list" && is(&k.1, "1"));
+        let mut b = [0u16; 260]; let mut n = 260; GetUserNameW(b.as_mut_ptr(), &mut n); if demo() { b = [0; 260]; b[..4].copy_from_slice(&u("Demo")); } let list = crate::ini::load("start.ini").iter().any(|k| k.0 == "list" && is(&k.1, "1"));
         let mut s = St { raw: vec![], apps: vec![], groups: vec![], files: vec![], items: vec![], f: Field::default(), sel: 0, at: None, list, busy: false, pos: 0.0, to: 0.0, me: cut(&b).to_vec() }; s.load(); s.build();
         // Pick up newly installed apps for next time (at once when there is no list yet).
         shell::me("--index"); Box::new(s)

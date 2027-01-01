@@ -169,7 +169,7 @@ pub struct Order { pub hidden: bool, pub col: u8, pub desc: bool }
 pub fn drives() -> Listing {
     let mut l = Listing::default();
     unsafe {
-        let m = GetLogicalDrives();
+        let m = if demo() { 4 } else { GetLogicalDrives() };
         for i in 0..26u16 { if m >> i & 1 == 1 {
             let root = [65 + i, 58, 92, 0]; let (mut free, mut total) = (0u64, 0u64);
             GetDiskFreeSpaceExW(root.as_ptr(), &mut free, &mut total, null_mut());

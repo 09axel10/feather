@@ -687,14 +687,14 @@ unsafe fn status() {
 unsafe fn sidebar() {
     let a = app(); let mut v = vec![Side { label: u("This PC"), path: vec![], glyph: 0xE977, used: -1, pin: false }];
     let ids = [(FOLDERID_Desktop, 0xE7F4), (FOLDERID_Downloads, 0xE896), (FOLDERID_Documents, 0xE8A5), (FOLDERID_Pictures, 0xE8B9), (FOLDERID_Music, 0xE8D6), (FOLDERID_Videos, 0xE714), (FOLDERID_Profile, 0xE77B)];
-    for (id, g) in ids { let mut q = null_mut(); if SHGetKnownFolderPath(&id, KF_FLAG_DONT_VERIFY as u32, null_mut(), &mut q) >= 0 { let path = from_ptr(q); v.push(Side { label: base(&path).to_vec(), path, glyph: g, used: -1, pin: false }); } CoTaskMemFree(q as _); }
+    for (id, g) in ids { let mut q = null_mut(); if SHGetKnownFolderPath(&id, KF_FLAG_DONT_VERIFY as u32, null_mut(), &mut q) >= 0 { let path = from_ptr(q); v.push(Side { label: if demo() && g == 0xE77B { u("Demo") } else { base(&path).to_vec() }, path, glyph: g, used: -1, pin: false }); } CoTaskMemFree(q as _); }
     for q in &a.pins { v.push(Side { label: title(q), path: q.clone(), glyph: 0xE718, used: -1, pin: true }); }
     let d = fs::drives(); for e in &d.ents { let n = d.name(e); v.push(Side { label: drive_label(n), path: n.to_vec(), glyph: 0xEDA2, used: if e.size == 0 { 0 } else { ((e.size - e.time.min(e.size)) as u128 * 100 / e.size as u128) as i32 }, pin: false }); }
     a.side = v; layout();
 }
 unsafe fn drive_label(root: &[u16]) -> W {
     let mut b = [0u16; 64]; let r = z(root); let ty = GetDriveTypeW(r.as_ptr());
-    if ty != 4 { GetVolumeInformationW(r.as_ptr(), b.as_mut_ptr(), 64, null_mut(), null_mut(), null_mut(), null_mut(), 0); }
+    if ty != 4 && !demo() { GetVolumeInformationW(r.as_ptr(), b.as_mut_ptr(), 64, null_mut(), null_mut(), null_mut(), null_mut(), 0); }
     let n = cut(&b); cat(&[&if n.is_empty() { u(match ty { 2 => "Removable", 4 => "Network", 5 => "Disc", _ => "Local Disk" }) } else { n.to_vec() }, &u(" ("), &root[..2], &[41]])
 }
 

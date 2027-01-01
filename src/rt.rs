@@ -147,6 +147,8 @@ pub fn lp(p: &[u16]) -> W {
     if p.starts_with(&[BS, BS]) { return z(&cat(&[&u("\\\\?\\UNC\\"), &p[2..]])); }
     z(&cat(&[&u("\\\\?\\"), p]))
 }
+/// For the pictures in the README: test builds can run without showing this PC's names, apps and drives.
+pub fn demo() -> bool { cfg!(feature = "hidden-desktop-tests") && !env("FEATHER_DEMO").is_empty() }
 pub fn env(name: &str) -> W { unsafe { let mut b = [0u16; 512]; let n = windows_sys::Win32::System::Environment::GetEnvironmentVariableW(uz(name).as_ptr(), b.as_mut_ptr(), 512); b[..(n as usize).min(511)].to_vec() } }
 pub fn exe() -> W { unsafe { let mut b = [0u16; 1024]; let n = windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW(null_mut(), b.as_mut_ptr(), 1024); b[..n as usize].to_vec() } }
 
