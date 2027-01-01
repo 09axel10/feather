@@ -87,13 +87,13 @@ const WM_FILES: u32 = WM_APP + 2;
 
 /// Name, Settings page, classic control panel used while Explorer is not running (Settings needs it).
 /// Things that can be typed: name, symbol, and what `--power` or `--...` does. Those that end what is open ask first.
-const DO: [(&str, u16, &str); 11] = [("Lock the PC", 0xE72E, "--power 1"), ("Sleep", 0xE708, "--power 2"), ("Hibernate", 0xE708, "--power 7"), ("Sign out", 0xF3B1, "--power 103"), ("Restart the PC", 0xE777, "--power 105"), ("Shut down the PC", 0xE7E8, "--power 106"), ("Cancel the planned shutdown", 0xE7E8, "--power 9"),
-    ("Empty Recycle Bin", 0xE74D, "--power 200"), ("Take a screenshot", 0xE722, "--shot"), ("Take a screenshot in 5 seconds", 0xE916, "--shot 5"), ("Pick a colour", 0xEF3C, "--colour")];
-const SETTINGS: [(&str, &str, &str); 26] = [
+const DO: [(&str, u16, &str); 14] = [("Lock the PC", 0xE72E, "--power 1"), ("Sleep", 0xE708, "--power 2"), ("Hibernate", 0xE708, "--power 7"), ("Sign out", 0xF3B1, "--power 103"), ("Restart the PC", 0xE777, "--power 105"), ("Shut down the PC", 0xE7E8, "--power 106"), ("Cancel the planned shutdown", 0xE7E8, "--power 9"),
+    ("Empty Recycle Bin", 0xE74D, "--power 200"), ("Take a screenshot", 0xE722, "--shot"), ("Take a screenshot in 5 seconds", 0xE916, "--shot 5"), ("Pick a colour", 0xEF3C, "--colour"), ("Startup apps", 0xE7B5, "--boot"), ("Emoji and signs", 0xE76E, "--emoji"), ("Choose screens", 0xE7F4, "--screens")];
+const SETTINGS: [(&str, &str, &str); 25] = [
     ("Settings", "ms-settings:", "control.exe"), ("Display and resolution", "ms-settings:display", "desk.cpl"), ("Sound", "ms-settings:sound", "mmsys.cpl"), ("Network and internet", "ms-settings:network-status", "ncpa.cpl"),
     ("Wi-Fi", "ms-settings:network-wifi", "ncpa.cpl"), ("Bluetooth and devices", "ms-settings:bluetooth", "devicepairingwizard.exe"), ("Printers", "ms-settings:printers", "control.exe|printers"), ("Mouse", "ms-settings:mousetouchpad", "main.cpl"),
     ("Keyboard", "ms-settings:keyboard", "control.exe|keyboard"), ("Personalization, wallpaper", "ms-settings:personalization-background", "desk.cpl"), ("Installed apps, uninstall", "ms-settings:appsfeatures", "appwiz.cpl"), ("Default apps", "ms-settings:defaultapps", "control.exe|/name Microsoft.DefaultPrograms"),
-    ("Startup apps", "ms-settings:startupapps", "taskmgr.exe|/0 /startup"), ("Power and sleep", "ms-settings:powersleep", "powercfg.cpl"), ("Storage", "ms-settings:storagesense", "cleanmgr.exe"), ("Windows Update", "ms-settings:windowsupdate", "ms-settings:windowsupdate"),
+    ("Power and sleep", "ms-settings:powersleep", "powercfg.cpl"), ("Storage", "ms-settings:storagesense", "cleanmgr.exe"), ("Windows Update", "ms-settings:windowsupdate", "ms-settings:windowsupdate"),
     ("Date and time", "ms-settings:dateandtime", "timedate.cpl"), ("Language and region", "ms-settings:regionlanguage", "intl.cpl"), ("Accounts, sign-in", "ms-settings:yourinfo", "netplwiz.exe"), ("Accessibility", "ms-settings:easeofaccess", "control.exe|/name Microsoft.EaseOfAccessCenter"),
     ("About this PC, system", "ms-settings:about", "sysdm.cpl"), ("Device Manager", "devmgmt.msc", "devmgmt.msc"), ("Task Manager", "taskmgr.exe", "taskmgr.exe"), ("Control Panel", "control.exe", "control.exe"), ("Firewall", "firewall.cpl", "firewall.cpl"), ("Disk Management", "diskmgmt.msc", "diskmgmt.msc"),
 ];
@@ -166,7 +166,7 @@ impl St {
             Act::Find => { let mut l = cat(&[&[34], &exe(), &u("\" --seek \""), &s.f.text.iter().copied().filter(|&c| c != 34).collect::<W>(), &[34, 0]]); shell::launch(&mut l); }
             Act::Sum => crate::ui::clip_text(h, &s.items[0].1.clone()), Act::Secret => crate::ui::clip_words(h, &s.items[0].1.clone(), true),
             Act::Remind(d, t) => crate::home::remind(d, t),
-            Act::Do(i) => { shell::me(DO[i].2); } Act::Site(w) => open(w),
+            Act::Do(i) => { let p = match DO[i].2 { "--emoji" | "--screens" => crate::bar::bottom(null_mut()), _ => String::new() }; shell::me(&format!("{}{}", DO[i].2, p)); } Act::Site(w) => open(w),
             Act::Timer(n) => { PostMessageW(FindWindowW(uz("FeatherBar").as_ptr(), null()), crate::bar::WM_ALARM, n as usize, 0); }
             Act::Group(g) => { s.open(Some(g)); return; }
         }

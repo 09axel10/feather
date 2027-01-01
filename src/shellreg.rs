@@ -46,8 +46,8 @@ pub fn bar_autostart_mine() -> bool { unsafe { mine(get(RUN, Some("FeatherBar"))
 pub fn autostart_mine() -> bool { unsafe { mine(get(RUN, Some("FeatherWM"))) } }
 /// What starts with Windows: 0 = nothing, 1 = the taskbar, 2 = everything, without Explorer.
 pub fn bar_mode() -> i32 { unsafe { get(RUN, Some("FeatherBar")).map_or(0, |v| if v.ends_with(&u("--shell")) { 2 } else { 1 }) } }
-pub fn bar_autostart() -> bool { unsafe { get(RUN, Some("FeatherBar")).is_some() } }
+pub fn bar_autostart() -> bool { unsafe { get(RUN, Some("FeatherBar")).is_some() && crate::boot::mine("FeatherBar") } }
 pub fn wallpaper_style() -> i64 { unsafe { get("Control Panel\\Desktop", Some("WallpaperStyle")).map_or(10, |v| num(&v)) } }
-pub fn set_bar_autostart(on: bool, shell: bool) { unsafe { if on { set(RUN, Some("FeatherBar"), &cat(&[&[34], &exe(), &u(if shell { "\" --shell" } else { "\" --bar" })])); } else { RegDeleteKeyValueW(HKEY_CURRENT_USER, uz(RUN).as_ptr(), uz("FeatherBar").as_ptr()); } } }
-pub fn autostart() -> bool { unsafe { get(RUN, Some("FeatherWM")).is_some() } }
-pub fn set_autostart(on: bool) { unsafe { if on { set(RUN, Some("FeatherWM"), &cat(&[&[34], &exe(), &u("\" --wm")])); } else { RegDeleteKeyValueW(HKEY_CURRENT_USER, uz(RUN).as_ptr(), uz("FeatherWM").as_ptr()); } } }
+pub fn set_bar_autostart(on: bool, shell: bool) { unsafe { if on { crate::boot::allow("FeatherBar"); set(RUN, Some("FeatherBar"), &cat(&[&[34], &exe(), &u(if shell { "\" --shell" } else { "\" --bar" })])); } else { RegDeleteKeyValueW(HKEY_CURRENT_USER, uz(RUN).as_ptr(), uz("FeatherBar").as_ptr()); } } }
+pub fn autostart() -> bool { unsafe { get(RUN, Some("FeatherWM")).is_some() && crate::boot::mine("FeatherWM") } }
+pub fn set_autostart(on: bool) { unsafe { if on { crate::boot::allow("FeatherWM"); set(RUN, Some("FeatherWM"), &cat(&[&[34], &exe(), &u("\" --wm")])); } else { RegDeleteKeyValueW(HKEY_CURRENT_USER, uz(RUN).as_ptr(), uz("FeatherWM").as_ptr()); } } }

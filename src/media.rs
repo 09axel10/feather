@@ -3,6 +3,7 @@
 use crate::{glass, rt::*};
 use windows_sys::Win32::{Foundation::*, System::{DataExchange::COPYDATASTRUCT, LibraryLoader::*, SystemInformation::*, Threading::*}, UI::WindowsAndMessaging::*};
 use windows_sys::core::GUID;
+use core::sync::atomic::{AtomicPtr, Ordering};
 
 /// Times in milliseconds. `art`: the cover, premultiplied.
 #[derive(Default)] pub struct Song { pub title: W, pub artist: W, pub playing: bool, pub at: i64, pub len: i64, pub art: Option<(i32, i32, Vec<u32>)> }
@@ -38,8 +39,10 @@ pub unsafe fn radios(set: Option<(i32, bool)>) -> Vec<(i32, bool)> {
 /// Runs `run` on the player Windows considers the current one.
 unsafe fn player<R>(run: impl FnOnce(P) -> R) -> Option<R> {
     const STATICS: GUID = guid(0x2050c4ee, 0x11a0, 0x57de, [0xae, 0xd7, 0xc9, 0x7c, 0x70, 0x33, 0x82, 0x45]);
-    let s = factory("Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager", &STATICS)?;
-    let m = done(get(s, 6)); release(s); let p = get(m, 6); let r = if p.is_null() { None } else { Some(run(p)) }; release(p); release(m); r
+    // The list of players is kept as long as it answers: asking Windows for it anew is most of the work. Two threads may fetch it at once, which only costs a moment.
+    static KEPT: AtomicPtr<c_void> = AtomicPtr::new(null_mut()); let init = core::mem::transmute::<_, unsafe extern "system" fn(i32) -> i32>(f(b"RoInitialize\0")?); init(1);
+    let mut m = KEPT.swap(null_mut(), Ordering::AcqRel); if m.is_null() { let s = factory("Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager", &STATICS)?; m = done(get(s, 6)); release(s); if m.is_null() { return None; } }
+    let mut p = null_mut(); let ok = vt::<Get>(m, 6)(m, &mut p) >= 0; let r = if p.is_null() { None } else { Some(run(p)) }; release(p); if ok { m = KEPT.swap(m, Ordering::AcqRel); } release(m); r
 }
 pub unsafe fn song(art: bool) -> Option<Song> {
     player(|p| {
@@ -53,14 +56,25 @@ unsafe fn cover(o: P) -> Option<(i32, i32, Vec<u32>)> {
     const STREAM: GUID = guid(0x0000000c, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]); let g = GetProcAddress(LoadLibraryExW(uz("shcore.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32), b"CreateStreamOverRandomAccessStream\0".as_ptr())?;
     let mut s: P = null_mut(); if core::mem::transmute::<_, unsafe extern "system" fn(P, *const GUID, *mut P) -> i32>(g)(o, &STREAM, &mut s) < 0 { return None; } let r = glass::picture_in(&[], s, 184, 184, true); release(s); r
 }
-pub unsafe fn press(what: usize) { player(|p| { let o = get(p, what); wait(o); release(o); }); }
+/// The tests have a player of their own, a file: they must not touch what the user is listening to.
+const TEST: bool = cfg!(feature = "hidden-desktop-tests");
+fn pretend() -> Option<Song> { let mut s = Song::default(); for (k, v) in crate::ini::load("player.ini") { match &*k { "title" => s.title = v, "artist" => s.artist = v, "playing" => s.playing = is(&v, "1"), _ => {} } } if s.title.is_empty() { None } else { Some(s) } }
+pub unsafe fn press(what: usize) {
+    if TEST { static mut N: u32 = 0; N += 1; crate::ini::save("presses.ini", &[("n", u(&format!("{}", N)))]); if let Some(s) = pretend() { let on = if what == TOGGLE { !s.playing } else { s.playing }; crate::ini::save("player.ini", &[("title", s.title), ("artist", s.artist), ("playing", u(if on { "1" } else { "0" })), ("last", u(&format!("{}", what)))]); } return; }
+    player(|p| { let o = get(p, what); wait(o); release(o); }); }
 pub unsafe fn seek(ms: i64) { player(|p| { let mut o: P = null_mut(); vt::<unsafe extern "system" fn(P, i64, *mut P) -> i32>(p, 24)(p, ms * 10_000, &mut o); wait(o); release(o); }); }
-/// `--song`: tells the taskbar about the music until the taskbar is gone or does not want to know any more.
+/// `--song`: tells the taskbar what is playing, or paused, until the taskbar is gone or does not want to know any more. The first letter is 1
+/// while it plays and 2 while it is paused. The taskbar gets this thread's number as well, and posts the button that was pressed to it.
 pub unsafe fn watch() {
-    let me = CreateMutexW(null(), 1, uz("FeatherSong").as_ptr()); if me.is_null() || GetLastError() == ERROR_ALREADY_EXISTS { return; } let mut last: Option<W> = None;
+    let me = CreateMutexW(null(), 1, uz("FeatherSong").as_ptr()); if (me.is_null() || GetLastError() == ERROR_ALREADY_EXISTS) && !TEST { return; } let mut last: Option<W> = None; let mut told: HWND = null_mut();
+    let mut m: MSG = zeroed(); PeekMessageW(&mut m, null_mut(), 0, 0, PM_NOREMOVE);
     loop {
-        let bar = FindWindowW(uz("FeatherBar").as_ptr(), null()); if bar.is_null() { return; } let s = song(false).filter(|s| s.playing); let on = s.is_some(); let t = s.map_or(vec![], |s| if s.artist.is_empty() { s.title } else { cat(&[&s.title, &u(" \u{00b7} "), &s.artist]) });
-        if last.as_ref() != Some(&t) { let c = COPYDATASTRUCT { dwData: 0xFEA1, cbData: t.len() as u32 * 2, lpData: t.as_ptr() as _ }; let mut r = 0; if SendMessageTimeoutW(bar, WM_COPYDATA, 0, &c as *const _ as isize, SMTO_ABORTIFHUNG, 2000, &mut r) != 0 && r == 0 { return; } last = Some(t); }
-        Sleep(if on { 2000 } else { 5000 });
+        let bar = FindWindowW(uz("FeatherBar").as_ptr(), null()); if bar.is_null() { return; }
+        // A taskbar that has just been started again knows nothing yet.
+        if bar != told { told = bar; last = None; } let s = if TEST { pretend() } else { song(false) }; let on = s.is_some(); let t = s.map_or(vec![], |s| { let n = [if s.playing { 1 } else { 2 }]; if s.artist.is_empty() { cat(&[&n, &s.title]) } else { cat(&[&n, &s.title, &u(" \u{00b7} "), &s.artist]) } });
+        if last.as_ref() != Some(&t) { let c = COPYDATASTRUCT { dwData: 0xFEA1, cbData: t.len() as u32 * 2, lpData: t.as_ptr() as _ }; let mut r = 0; if SendMessageTimeoutW(bar, WM_COPYDATA, GetCurrentThreadId() as usize, &c as *const _ as isize, SMTO_ABORTIFHUNG, 2000, &mut r) != 0 && r == 0 { return; } last = Some(t); }
+        // A button wakes it at once; the player needs a moment to say what has changed.
+        MsgWaitForMultipleObjects(0, null(), 0, if TEST { 500 } else if on { 2000 } else { 5000 }, QS_POSTMESSAGE);
+        while PeekMessageW(&mut m, null_mut(), 0, 0, PM_REMOVE) != 0 { if m.message == WM_APP && [NEXT, BACK, TOGGLE].contains(&m.wParam) { press(m.wParam); Sleep(150); last = None; } }
     }
 }

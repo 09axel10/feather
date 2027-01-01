@@ -197,7 +197,7 @@ unsafe fn menu(main: HWND, background: bool, x: i32, y: i32, dark: bool, items: 
         }
         if !root { if items.iter().all(|i| crate::view::shows(i)) { add(hm, cmd::SHRINK, "Make smaller copies..."); } add(hm, cmd::INUSE, "What is using this?"); }
         if !root { let sub = CreatePopupMenu(); for (i, t) in cmd::TAGS.iter().enumerate() { add(sub, cmd::TAG0 + i as u32, t); } AppendMenuW(hm, MF_POPUP, sub as usize, uz("Colour").as_ptr()); }
-        add(hm, cmd::COPYPATH, "Copy path\tCtrl+Shift+C"); if !root { add(hm, cmd::NAMES, "Copy name"); add(hm, cmd::GATHER, "Put into a new folder...\tCtrl+G"); } add(hm, 0, "");
+        add(hm, cmd::COPYPATH, "Copy path\tCtrl+Shift+C"); if !root { add(hm, cmd::NAMES, "Copy name"); add(hm, cmd::GATHER, "Put into a new folder...\tCtrl+G"); add(hm, cmd::COPYTO, "Copy to a folder...\tShift+F7"); add(hm, cmd::MOVETO, "Move to a folder...\tShift+F8"); } add(hm, 0, "");
     }
     // CMF_CANRENAME; Shift shows the extended verbs, as in Explorer.
     if !cm.is_null() { query_menu(cm, hm, if background { 0 } else { 0x10 } | if GetKeyState(16) < 0 { 0x100 } else { 0 }); CM3 = query(cm, &IID_MENU3); CM2 = query(cm, &IID_MENU2); }

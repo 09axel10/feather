@@ -31,7 +31,7 @@ struct App {
     font: HFONT, bold: HFONT, glyph: HFONT, dpi: i32, side: Vec<Side>, pins: Vec<W>, scroll: i32, hits: Vec<Hit>, hover: Act, status: W, note: W,
     undo: Vec<Undo>, redo: Vec<Undo>, closed: Vec<W>, exts: BTreeMap<W, (i32, u16)>, types: Vec<W>, drag: Vec<W>, dropto: Option<W>, hilite: (usize, i32),
     bmp: HBITMAP, pgen: u32, pfile: W, fieldbr: HBRUSH, bgbr: HBRUSH, track: bool, ole: bool, single: bool, photos: bool, tags: BTreeMap<W, u8>,
-    big: HIMAGELIST, blank: HIMAGELIST, pics: BTreeMap<W, Pic>, want: Vec<(W, W, u64)>, turn: u32, fetching: bool, visited: Vec<W>,
+    big: HIMAGELIST, blank: HIMAGELIST, pics: BTreeMap<W, Pic>, want: Vec<(W, W, u64)>, turn: u32, fetching: bool, visited: Vec<W>, going: (bool, Vec<W>),
     k: Colors, small: HIMAGELIST, tall: HIMAGELIST, base: Look, folders: BTreeMap<W, Look>, made: W,
     /// The parts of the path in the address bar (name, folder), whether it is being typed in instead, and the pane whose tab is being dragged.
     crumbs: Vec<(W, W)>, typing: bool, pull: Option<usize>,
@@ -212,6 +212,8 @@ unsafe fn found(b: Box<Found>) {
 unsafe fn rows(p: usize) -> Vec<usize> { let l = app().panes[p].list; let mut v = vec![]; let mut i = -1isize; loop { i = send(l, LVM_GETNEXTITEM, i as usize, LVNI_SELECTED as isize); if i < 0 { return v; } v.push(i as usize); } }
 fn full(p: usize, row: usize) -> Option<W> { let pane = &app().panes[p]; pane.l.at(row).map(|e| join(pane.path(), pane.l.name(e))) }
 unsafe fn picked(p: usize) -> Vec<W> { rows(p).into_iter().filter_map(|r| full(p, r)).collect() }
+/// The box for folders and commands, or for the folder that `files` go to (see `goto::run`).
+unsafe fn go_box(files: usize) { let a = app(); crate::goto::remember(core::mem::take(&mut a.visited)); let mut r: RECT = zeroed(); GetWindowRect(a.h, &mut r); crate::shell::me(&format!("--go {} {} {} {} {}", a.h as usize, r.left, r.top + px(62), r.right - r.left, files)); }
 unsafe fn note(t: &[u16]) { app().note = t.to_vec(); let r = bar(); InvalidateRect(app().h, &r, 0); }
 unsafe fn open_sel(tab: bool) {
     let p = app().act; let s: Vec<(W, bool)> = rows(p).into_iter().filter_map(|r| full(p, r).map(|f| (f, app().panes[p].l.at(r).is_some_and(|e| e.attr & DIR != 0)))).collect(); let mut files = vec![]; let one = s.len() == 1; let within = arc::inside(app().panes[p].path());
@@ -383,7 +385,7 @@ unsafe fn command(id: u32) {
     let a = app(); let p = a.act; let h = a.h;
     if let Some((f, d)) = arc::inside(a.panes[p].path()) { match id {
         cmd::COPY => { let s = picked(p); if !s.is_empty() { take("arccopy", vec![f, d], &s); } return; }
-        cmd::OTHERMOVE => return command(cmd::OTHERCOPY),
+        cmd::OTHERMOVE => return command(cmd::OTHERCOPY), cmd::MOVETO => return command(cmd::COPYTO),
         cmd::UNZIPHERE => { let s = picked(p); let to = parent(&f); take("arcget", vec![to, f, d], &s); return; }
         cmd::SIZES => { note(&u("The sizes of folders in an archive are shown already")); return; }
         cmd::PASTE if helper::can_change(&f) => { let (files, cut) = clip_get(h); if files.is_empty() { note(&u("There are no files on the clipboard")); } else { let to = a.panes[p].path().clone(); transfer(!cut, to, files); } return; }
@@ -468,7 +470,8 @@ unsafe fn command(id: u32) {
         cmd::HASH => { let s = picked(p); if s.len() == 1 { helper::run(h, "hash", &s); } }
         cmd::SIZES => { let q = &mut a.panes[p]; if q.path().is_empty() { return; } SIZEGEN[p].fetch_add(1, Relaxed); let jobs = q.l.view.iter().filter(|&&i| q.l.ents[i as usize].attr & (DIR | FILE_ATTRIBUTE_REPARSE_POINT) == DIR).map(|&i| (i, join(q.path(), q.l.name(&q.l.ents[i as usize])))).collect(); note(&u("Calculating folder sizes...")); fs::sizes(h as usize, p, jobs); }
         cmd::PIN => { let s = picked(p); let t = s.into_iter().next().filter(|f| is_dir(f)).unwrap_or_else(|| a.panes[p].path().clone()); if t.is_empty() { return; } if let Some(i) = a.pins.iter().position(|x| eqi(x, &t)) { a.pins.remove(i); } else { a.pins.push(t); } sidebar(); save(); }
-        cmd::OTHERCOPY | cmd::OTHERMOVE => if a.dual { let d = a.panes[1 - p].path().clone(); let s = picked(p); transfer(id == cmd::OTHERCOPY, d, s); } else { note(&u("Turn on dual pane first (Ctrl+D)")); },
+        cmd::OTHERCOPY | cmd::OTHERMOVE => if a.dual { let d = a.panes[1 - p].path().clone(); let s = picked(p); transfer(id == cmd::OTHERCOPY, d, s); } else { command(if id == cmd::OTHERCOPY { cmd::COPYTO } else { cmd::MOVETO }); },
+        cmd::COPYTO | cmd::MOVETO => { let s = picked(p); if s.is_empty() { note(&u("Select something first")); return; } let n = s.len() * 2 + (id == cmd::MOVETO) as usize; a.going = (id == cmd::COPYTO, s); go_box(n); }
         cmd::SWITCH => if a.dual { activate(1 - p) },
         cmd::ADDR => { fields(); typing(true); SHAutoComplete(a.addr, SHACF_FILESYS_DIRS); SetFocus(a.addr); send(a.addr, EM_SETSEL, 0, -1); }
         cmd::FIND => { SetFocus(a.find); send(a.find, EM_SETSEL, 0, -1); }
@@ -485,7 +488,8 @@ unsafe fn command(id: u32) {
         cmd::SPACE => { let s = picked(p); let t = s.into_iter().next().filter(|f| is_dir(f)).unwrap_or_else(|| a.panes[p].path().clone()); let mut l = cat(&[&[34], &exe(), &u("\" --space \""), &t, &u(if t.last() == Some(&92) { "\\\"" } else { "\"" }), &[0]]); launch(&mut l); }
         cmd::SAME => { let s = picked(p); let t = s.into_iter().next().filter(|f| is_dir(f)).unwrap_or_else(|| a.panes[p].path().clone()); let mut l = cat(&[&[34], &exe(), &u("\" --same \""), &t, &u(if t.last() == Some(&92) { "\\\"" } else { "\"" }), &[0]]); launch(&mut l); }
         cmd::HOLLOW => { let d = a.panes[p].path().clone(); if !d.is_empty() && !a.panes[p].search { helper::run(h, "hollow", &[d]); } }
-        cmd::GOTO => { crate::goto::remember(core::mem::take(&mut a.visited)); let mut r: RECT = zeroed(); GetWindowRect(h, &mut r); let mut l = cat(&[&[34], &exe(), &u(&format!("\" --go {} {} {} {}", h as usize, r.left, r.top + px(62), r.right - r.left)), &[0]]); launch(&mut l); }
+        cmd::GOTO => go_box(0),
+        cmd::BOOT => { crate::shell::me("--boot"); }
         cmd::INUSE => { let s = picked(p); if !s.is_empty() { helper::run(h, "inuse", &s); } }
         cmd::SHRINK => { let mut s = picked(p); s.retain(|f| crate::view::shows(f)); if s.is_empty() { return; } if let Some(t) = prompt("Make smaller copies", "Longest side in pixels. The originals stay as they are", &u("1600"), &[]) { let n = num(&t); if !(16..=20000).contains(&n) { note(&u("Type a number from 16 to 20000")); return; } note(&u(&format!("Making {} smaller picture(s)...", s.len()))); let mut v = vec![u(&format!("{}", n))]; v.extend(s); helper::run(h, "shrink", &v); } }
         cmd::SETS => sets(),
@@ -519,7 +523,7 @@ unsafe fn compare() {
     for p in 0..2 { let q = &a.panes[p]; state(q.list, -1, 0, 2); for (r, &i) in q.l.view.iter().enumerate() { let e = &q.l.ents[i as usize]; let pick = match sides[1 - p].get(&low(q.l.name(e))) { None => true, Some(o) => if o.2 || e.attr & DIR != 0 { o.2 != (e.attr & DIR != 0) } else { e.time > o.1 + 20_000_000 || e.size != o.0 && e.time + 20_000_000 >= o.1 } }; if pick { state(q.list, r as i32, 2, 2); n[p] += 1; } } }
     note(&u(&if n == [0, 0] { String::from("Both folders hold the same files") } else { format!("Only here or newer: {} left, {} right. F7 copies the selected ones to the other side.", n[0], n[1]) }));
 }
-const KEYS: &str = "Enter\topen\t\tCtrl+Enter\topen in new tab\nBackspace / Alt+Up\tup\tAlt+Left, Right\tback, forward\nCtrl+T, W\tnew, close tab\tCtrl+Shift+T\treopen tab\nCtrl+Tab\tnext tab\t\tCtrl+N\tnew window\nCtrl+L\taddress bar\tCtrl+F\tfilter / search\nCtrl+D\tdual pane\tTab\tother pane\nF7, F8\tcopy, move to other pane\nSpace\tpreview\t\tCtrl+H\thidden files\nF2\trename (several files: pattern)\nF6\tfolder sizes\tCtrl+Shift+D\tcompare panes\nCtrl+Shift+F\tfind on all drives\nCtrl+P\tgo to a folder or run a command\nCtrl+1, 2, 3\tviews\nDel, Shift+Del\tdelete, forever\tCtrl+Z, Y\tundo, redo\nCtrl+G\tput into a new folder\tCtrl+Shift+A\tselect by name\nCtrl+Shift+N\tnew folder\tCtrl+Shift+C\tcopy path\nAlt+Enter\tproperties\n\nFilter box: type to filter this folder, press Enter to search subfolders.\n* and ? work. Ctrl+J offers kinds, sizes and dates; typed: kind:picture  size:>10mb\nsize:1mb-5mb  date:week  date:2026-05  date:<2025  ext:jpg;png  not:copy  text:word (inside files).";
+const KEYS: &str = "Enter\topen\t\tCtrl+Enter\topen in new tab\nBackspace / Alt+Up\tup\tAlt+Left, Right\tback, forward\nCtrl+T, W\tnew, close tab\tCtrl+Shift+T\treopen tab\nCtrl+Tab\tnext tab\t\tCtrl+N\tnew window\nCtrl+L\taddress bar\tCtrl+F\tfilter / search\nCtrl+D\tdual pane\tTab\tother pane\nF7, F8\tcopy, move to other pane\nShift+F7, F8\tcopy, move to any folder\nSpace\tpreview\t\tCtrl+H\thidden files\nF2\trename (several files: pattern)\nF6\tfolder sizes\tCtrl+Shift+D\tcompare panes\nCtrl+Shift+F\tfind on all drives\nCtrl+P\tgo to a folder or run a command\nCtrl+1, 2, 3\tviews\nDel, Shift+Del\tdelete, forever\tCtrl+Z, Y\tundo, redo\nCtrl+G\tput into a new folder\tCtrl+Shift+A\tselect by name\nCtrl+Shift+N\tnew folder\tCtrl+Shift+C\tcopy path\nAlt+Enter\tproperties\n\nFilter box: type to filter this folder, press Enter to search subfolders.\n* and ? work. Ctrl+J offers kinds, sizes and dates; typed: kind:picture  size:>10mb\nsize:1mb-5mb  date:week  date:2026-05  date:<2025  ext:jpg;png  not:copy  text:word (inside files).";
 unsafe fn launch(l: &mut [u16]) { let mut si: STARTUPINFOW = zeroed(); si.cb = size_of::<STARTUPINFOW>() as u32; let mut pi: PROCESS_INFORMATION = zeroed(); if CreateProcessW(null(), l.as_mut_ptr(), null(), null(), 0, 0, null(), null(), &si, &mut pi) != 0 { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); } }
 unsafe fn main_menu() {
     let a = app(); let m = CreatePopupMenu(); let chk = |id: u32, on: bool| { if on { CheckMenuItem(m, id, MF_CHECKED); } };
@@ -534,7 +538,7 @@ unsafe fn context(p: usize, l: LPARAM) {
     let mut v = vec![u(&format!("{}", x)), u(&format!("{}", y)), u(if a.dark { "1" } else { "0" })];
     if arc::inside(a.panes[p].path()).is_some() {
         let can = arc::inside(a.panes[p].path()).is_some_and(|x| helper::can_change(&x.0)); if s.is_empty() && !can { return; } let m = CreatePopupMenu(); if can { if s.is_empty() { add(m, cmd::PASTE, "Paste\tCtrl+V"); add(m, cmd::NEWDIR, "New folder\tCtrl+Shift+N"); } else { add(m, cmd::DELETE, "Delete\tDel"); add(m, cmd::RENAME, "Rename\tF2"); add(m, 0, ""); } }
-        if !s.is_empty() { for (i, t) in [(cmd::OPEN, "Open"), (cmd::COPY, "Copy\tCtrl+C"), (cmd::UNZIPHERE, "Extract next to the archive"), (cmd::OTHERCOPY, "Extract to the other pane\tF7"), (0, ""), (cmd::COPYPATH, "Copy path\tCtrl+Shift+C")] { if i != cmd::OTHERCOPY || a.dual { add(m, i, t); } } }
+        if !s.is_empty() { for (i, t) in [(cmd::OPEN, "Open"), (cmd::COPY, "Copy\tCtrl+C"), (cmd::UNZIPHERE, "Extract next to the archive"), (cmd::OTHERCOPY, "Extract to the other pane\tF7"), (cmd::COPYTO, "Extract to a folder...\tShift+F7"), (0, ""), (cmd::COPYPATH, "Copy path\tCtrl+Shift+C")] { if i != cmd::OTHERCOPY || a.dual { add(m, i, t); } } }
         let id = TrackPopupMenuEx(m, TPM_RETURNCMD, x, y, a.h, null()); DestroyMenu(m); if id != 0 { command(id as u32); } return;
     }
     if s.is_empty() { let d = a.panes[p].path().clone(); if d.is_empty() { return; } v.push(d); helper::run(a.h, "bgmenu", &v); return; }
@@ -563,7 +567,7 @@ unsafe fn key(m: &MSG) -> bool {
         (VK_RETURN, false, false, false) => cmd::OPEN, (VK_RETURN, true, false, false) => cmd::OPENTAB, (VK_RETURN, false, false, true) => cmd::PROPS, (VK_BACK, false, false, false) => cmd::UP,
         (0x43, true, false, false) => cmd::COPY, (0x58, true, false, false) => cmd::CUT, (0x56, true, false, false) => cmd::PASTE, (0x41, true, false, false) => cmd::SELALL, (0x49, true, false, false) => cmd::INVERT, (0x4A, true, false, false) => cmd::NARROW, (0x41, true, true, false) => cmd::PICKBY, (0x47, true, false, false) => cmd::GATHER,
         (0x5A, true, false, false) => cmd::UNDO, (0x59, true, false, false) => cmd::REDO, (0x43, true, true, false) => cmd::COPYPATH, (VK_DELETE, false, false, false) => cmd::DELETE, (VK_DELETE, false, true, false) => cmd::PURGE,
-        (VK_F2, ..) => cmd::RENAME, (VK_SPACE, false, false, false) => cmd::PREVIEW, (VK_TAB, false, _, false) => cmd::SWITCH, (VK_F7, ..) => cmd::OTHERCOPY, (VK_F8, ..) => cmd::OTHERMOVE,
+        (VK_F2, ..) => cmd::RENAME, (VK_SPACE, false, false, false) => cmd::PREVIEW, (VK_TAB, false, _, false) => cmd::SWITCH, (VK_F7, _, true, _) => cmd::COPYTO, (VK_F8, _, true, _) => cmd::MOVETO, (VK_F7, ..) => cmd::OTHERCOPY, (VK_F8, ..) => cmd::OTHERMOVE,
         _ => return false,
     };
     command(id); true
@@ -932,7 +936,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_COMMAND if l == a.find as isize && w >> 16 == EN_CHANGE as usize && GetFocus() == a.find => { SetTimer(h, T_FILTER, 80, None); }
         WM_TIMER => { KillTimer(h, w); match w { T_RELOAD | 2 => { let p = w - T_RELOAD; if a.panes[p].dirty { if GetCapture().is_null() && send(a.panes[p].list, LVM_GETEDITCONTROL, 0, 0) == 0 { reload(p, true) } else { SetTimer(h, w, 500, None); } } } T_SEL => { status(); prev_soon(); } T_FILTER => { let p = a.act; let was = a.panes[p].search; a.panes[p].filter = get_text(a.find); a.panes[p].search = false; if was { reload(p, false) } else { arrange(p) } } T_PREV => preview(), T_PICS => if !a.fetching { fetch_pics(); }, _ => {} } }
         WM_PICS => got_pics(*Box::from_raw(l as *mut Pics)),
-        WM_COPYDATA => { let c = &*(l as *const COPYDATASTRUCT); if (c.dwData == crate::goto::GO || c.dwData == crate::goto::GO + 1) && c.cbData > 0 && c.cbData < 65536 { let t = core::slice::from_raw_parts(c.lpData as *const u16, c.cbData as usize / 2).to_vec(); let p = a.act; if c.dwData == crate::goto::GO { navigate(p, t); } else { new_tab(p, t, true); } SetFocus(a.panes[p].list); return 1; } }
+        WM_COPYDATA => { let c = &*(l as *const COPYDATASTRUCT); if (crate::goto::GO..=crate::goto::GO + 2).contains(&c.dwData) && c.cbData > 0 && c.cbData < 65536 { let t = core::slice::from_raw_parts(c.lpData as *const u16, c.cbData as usize / 2).to_vec(); let p = a.act; if c.dwData == crate::goto::GO + 2 { let (copy, s) = core::mem::take(&mut a.going); a.visited.push(t.clone()); if exists(&t) { transfer(copy, t, s); } } else if c.dwData == crate::goto::GO { navigate(p, t); } else { new_tab(p, t, true); } SetFocus(a.panes[p].list); return 1; } }
         WM_CONTEXTMENU => { let p = if w == a.panes[0].list as usize { 0 } else if w == a.panes[1].list as usize { 1 } else { return DefWindowProcW(h, m, w, l) }; context(p, l); }
         // A tab that is held changes places with the one the mouse is over.
         WM_MOUSEMOVE if a.pull.is_some() => { let p = a.pull.unwrap(); if w & 1 == 0 { a.pull = None; ReleaseCapture(); } else if let Act::Tab(q, j) | Act::Close(q, j) = hit(x, y) { let g = &mut a.panes[p]; if q == p && j != g.cur { let t = g.tabs.remove(g.cur); g.tabs.insert(j, t); g.cur = j; a.hover = Act::Tab(p, j); layout(); } } }
@@ -977,7 +981,7 @@ pub unsafe fn run(open: Option<W>, find: Option<W>) {
     let opt = ints("options"); let o = |i: usize| if i == 0 && open.is_some() { 0 } else { opt.get(i).copied().unwrap_or(0) };
     APP = Box::into_raw(Box::new(App { h: null_mut(), addr: null_mut(), find: null_mut(), text: null_mut(), panes: [pane(), pane()], act: 0, dual: o(0) != 0, preview: o(1) != 0, hidden: o(2) != 0, view: o(3).clamp(0, 2) as u8, dark: false, theme: o(4).clamp(0, 3) as u8,
         font: null_mut(), bold: null_mut(), glyph: null_mut(), dpi: 96, side: vec![], pins: vec![], scroll: 0, hits: vec![], hover: Act::None, status: vec![], note: vec![], undo: vec![], redo: vec![], closed: vec![], exts: BTreeMap::new(), types: vec![], drag: vec![], dropto: None, hilite: (0, -1),
-        bmp: null_mut(), pgen: 0, pfile: vec![], fieldbr: null_mut(), bgbr: null_mut(), track: false, tags: load_tags(), ole: false, single: open.is_some(), photos: o(5) == 0, big: 0, blank: 0, pics: BTreeMap::new(), want: vec![], turn: 0, fetching: false, visited: vec![],
+        bmp: null_mut(), pgen: 0, pfile: vec![], fieldbr: null_mut(), bgbr: null_mut(), track: false, tags: load_tags(), ole: false, single: open.is_some(), photos: o(5) == 0, big: 0, blank: 0, pics: BTreeMap::new(), want: vec![], turn: 0, fetching: false, visited: vec![], going: (false, vec![]),
         k: theme::DARK, small: 0, tall: 0, base: (o(3).clamp(0, 2) as u8, o(6).clamp(0, 3) as u8, o(7) != 0), folders: ini::load("views.ini").into_iter().map(|(k, v)| (v, read_look(&k))).collect(), made: vec![], crumbs: vec![], typing: false, pull: None }));
     let a = app(); let w = ints("window"); let ok = w.len() == 5 && w[2] - w[0] > 300 && !MonitorFromRect(&rc(w[0], w[1], w[2], w[3]), MONITOR_DEFAULTTONULL).is_null();
     let (x, y, cx, cy) = if ok { (w[0], w[1], w[2] - w[0], w[3] - w[1]) } else { (CW_USEDEFAULT, 0, 1100, 680) };

@@ -3,7 +3,7 @@
 use crate::{cmd, fs, glass::{pal, rc}, ini, rt::*, sheet::{self, Field, Ui, View, BODY, BOLD, SMALL}};
 use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*, System::DataExchange::*, UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*}};
 
-/// WM_COPYDATA: go to this folder; the next number opens it in a new tab.
+/// WM_COPYDATA: go to this folder; the next number opens it in a new tab, the third is the folder chosen for waiting files.
 pub const GO: usize = 0xFEA2;
 pub const FILE: &str = "folders.ini";
 const KEEP: usize = 200;
@@ -29,7 +29,7 @@ pub fn fuzzy(q: &[u16], t: &[u16]) -> Option<i32> {
 }
 #[derive(Clone)] enum What { Cmd(u32), Dir(W), Forget }
 #[derive(Clone)] struct Row { text: W, side: W, glyph: u16, what: What, base: i32 }
-struct Go { to: usize, all: Vec<Row>, show: Vec<Row>, f: Field, sel: usize, pos: f32, goal: f32 }
+struct Go { to: usize, files: usize, all: Vec<Row>, show: Vec<Row>, f: Field, sel: usize, pos: f32, goal: f32 }
 const H: i32 = 40;
 const VIEW: i32 = 400;
 impl Go {
@@ -46,7 +46,7 @@ impl Go {
         match &r.what {
             What::Forget => { DeleteFileW(z(&join(&join(&env("APPDATA"), &u("Feather")), &u(FILE))).as_ptr()); }
             What::Cmd(id) => { SetForegroundWindow(h); PostMessageW(h, WM_COMMAND, *id as usize, 0); }
-            What::Dir(d) => { SetForegroundWindow(h); let c = COPYDATASTRUCT { dwData: GO + tab as usize, cbData: d.len() as u32 * 2, lpData: d.as_ptr() as _ }; SendMessageTimeoutW(h, WM_COPYDATA, sheet::window() as usize, &c as *const _ as isize, SMTO_ABORTIFHUNG, 3000, null_mut()); }
+            What::Dir(d) => { SetForegroundWindow(h); let c = COPYDATASTRUCT { dwData: GO + if self.files > 0 { 2 } else { tab as usize }, cbData: d.len() as u32 * 2, lpData: d.as_ptr() as _ }; SendMessageTimeoutW(h, WM_COPYDATA, sheet::window() as usize, &c as *const _ as isize, SMTO_ABORTIFHUNG, 3000, null_mut()); }
         } sheet::close();
     } }
     fn max(&self) -> f32 { (self.show.len() as i32 * H - VIEW).max(0) as f32 }
@@ -54,14 +54,14 @@ impl Go {
 impl View for Go {
     fn size(&mut self) -> (i32, i32) { (600, 512) }
     fn draw(&mut self, g: &mut Ui) {
-        let k = pal(); let p = sheet::rounded; g.field(&self.f, "Go to a folder or run a command", 0xE721, &g.r(16, 16, 584, 54)); let v = g.r(12, 64, 588, 64 + VIEW); let off = p(self.pos as i32); g.clip(Some(v));
+        let k = pal(); let p = sheet::rounded; g.field(&self.f, match self.files { 0 => "Go to a folder or run a command", n if n & 1 == 1 => "Move to which folder?", _ => "Copy to which folder?" }, 0xE721, &g.r(16, 16, 584, 54)); let v = g.r(12, 64, 588, 64 + VIEW); let off = p(self.pos as i32); g.clip(Some(v));
         for (i, r) in self.show.iter().enumerate() {
             let mut q = g.r(12, 64 + i as i32 * H, 580, 64 + i as i32 * H + H - 2); q.top -= off; q.bottom -= off; if q.bottom < v.top || q.top > v.bottom { continue; } let sel = i == self.sel; g.row(&q, 10, 1000 + i as u32, sel); if sel { g.fill(&rc(q.left, q.top + p(11), q.left + p(3), q.bottom - p(11)), 2, k.accent, 256); }
             let dir = matches!(r.what, What::Dir(_)); g.sym(15, r.glyph, &rc(q.left + p(6), q.top, q.left + p(40), q.bottom), if dir { k.accent } else { k.dim }); let w = g.wide(BOLD, &r.text).min(p(300)); g.text(BOLD, &r.text, &rc(q.left + p(46), q.top, q.left + p(50) + w, q.bottom), k.text);
             let s = rc(q.left + p(62) + w, q.top, q.right - p(12), q.bottom); if dir { g.text(SMALL, &r.side, &s, k.dim); } else { g.right(SMALL, &r.side, &s, k.dim); }
         }
         g.clip(None); g.thumb(&g.r(12, 64, 592, 64 + VIEW), p(self.show.len() as i32 * H), off); if self.show.is_empty() { g.mid(BODY, &u("Nothing fits"), &g.r(40, 220, 560, 260), k.dim); }
-        g.text(SMALL, &u("Enter goes there, Ctrl+Enter opens a new tab"), &g.r(24, 470, 576, 504), k.dim);
+        g.text(SMALL, &if self.files > 0 { u(&format!("{} item{}. Type a few letters or a whole path, then Enter", self.files / 2, if self.files / 2 == 1 { "" } else { "s" })) } else { u("Enter goes there, Ctrl+Enter opens a new tab") }, &g.r(24, 470, 576, 504), k.dim);
     }
     fn click(&mut self, id: u32, right: bool) { if id >= 1000 { self.act(id as usize - 1000, right); } }
     fn key(&mut self, k: u16) -> bool { let n = self.show.len() as i32; match k {
@@ -71,15 +71,15 @@ impl View for Go {
     fn wheel(&mut self, _: u32, d: i32) { self.goal = (self.goal - d as f32 * 120.0).clamp(0.0, self.max()); sheet::moving(); }
     fn tick(&mut self) -> bool { sheet::ease(&mut self.pos, self.goal) }
 }
-/// `--go <window> <x> <y> <width>`
-pub unsafe fn run(to: usize, x: i32, y: i32, w: i32) {
+/// `--go <window> <x> <y> <width> <files>`. `files`: 0, or how many are to be put into the folder, times 2, plus 1 to move them.
+pub unsafe fn run(to: usize, x: i32, y: i32, w: i32, files: usize) {
     sheet::run("FeatherGo", x, y, w, false, || {
         let mut all: Vec<Row> = vec![]; let mut dir = |p: W, base_: i32, glyph: u16| { if !p.is_empty() && !all.iter().any(|r| matches!(&r.what, What::Dir(d) if eqi(d, &p))) { all.push(Row { text: base(&p).to_vec(), side: p.clone(), glyph, what: What::Dir(p), base: base_ }); } };
         let seen = ini::load(FILE); let some = !seen.is_empty(); for (i, (n, p)) in seen.into_iter().enumerate() { dir(p, n.parse::<i32>().unwrap_or(0).min(30) * 8 + 60 - i.min(60) as i32, 0xE8B7); }
         for (k, v) in ini::load("feather.ini") { if k == "pin" { dir(v, 80, 0xE718); } }
         let me = env("USERPROFILE"); for n in ["Desktop", "Downloads", "Documents", "Pictures", "Music", "Videos"] { let p = join(&me, &u(n)); if GetFileAttributesW(z(&p).as_ptr()) != u32::MAX { dir(p, 40, 0xE8B7); } } dir(me, 30, 0xE77B);
         let d = fs::drives(); for e in &d.ents { dir(d.name(e).to_vec(), 20, 0xEDA2); }
-        for (id, t) in cmd::ITEMS { if id != 0 && id != cmd::GOTO { let (a, b) = t.split_once('\t').unwrap_or((t, "")); all.push(Row { text: u(a), side: u(b), glyph: 0xE756, what: What::Cmd(id), base: 0 }); } }
-        if some { all.push(Row { text: u("Forget the folders I visited"), side: vec![], glyph: 0xE74D, what: What::Forget, base: -100 }); }
-        let mut g = Go { to, all, show: vec![], f: Field::default(), sel: 0, pos: 0.0, goal: 0.0 }; g.find(); Box::new(g) });
+        for (id, t) in cmd::ITEMS { if files == 0 && id != 0 && id != cmd::GOTO { let (a, b) = t.split_once('\t').unwrap_or((t, "")); all.push(Row { text: u(a), side: u(b), glyph: 0xE756, what: What::Cmd(id), base: 0 }); } }
+        if some && files == 0 { all.push(Row { text: u("Forget the folders I visited"), side: vec![], glyph: 0xE74D, what: What::Forget, base: -100 }); }
+        let mut g = Go { to, files, all, show: vec![], f: Field::default(), sel: 0, pos: 0.0, goal: 0.0 }; g.find(); Box::new(g) });
 }

@@ -47,6 +47,7 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
 - Each folder remembers its view and sorting (`%APPDATA%\Feather\views.ini`). `...` menu > Use this view for all folders sets one for all and forgets the rest
 - Paste a copied picture or text into a folder and it becomes a file
 - Large icons show what is in pictures, videos, music covers and PDFs, as far as Windows can. They are made by a process that ends again
+- Copy or move to any folder by typing a few letters of its name (Shift+F7, Shift+F8; without a second pane F7 and F8 do the same). Ctrl+Z takes a move back
 - Go to or run (Ctrl+P): type a few letters of a folder you have been in, or of any command. `hopo` finds `Holiday Photos`
 - Filter as you type; Enter searches subfolders on several threads; `*` `?` wildcards; `text:word` looks inside files
 - Show only some files (Ctrl+J), or type it: `kind:picture`, `size:>10mb`, `size:1mb-5mb`, `date:week`, `date:2026-05`, `date:<2025`, `ext:jpg;png`, `not:copy`. They can be combined, and work in subfolder searches too
@@ -100,6 +101,9 @@ The taskbar can hide until the mouse is at the edge of the screen; nothing runs 
   A web address opens in your browser, as does a web search if you pick it (Google; `search=https://...%s` in `%APPDATA%\Feather\start.ini` sets another). Nothing typed is sent before that. The power button can also shut the PC down later
 - **Quick settings** (Win+A): Wi-Fi, Bluetooth, sound, power plan, brightness, volume, quiet mode, focus timer, dark mode, screenshot, colour picker, microphone mute, auto-hide, and "Stay awake", which keeps the PC and screen on until you turn it off or Feather restarts
 - **Screenshots**: a window, an area or everything, to the clipboard and Pictures\Screenshots. Hold Shift when you let go of the mouse to draw on it first: pen, box, arrow, text, or blocks that hide what is below, in six colours
+- **What is playing**, in the pill, with buttons for previous, play or pause, and next. It stays while paused, for as long as the player is open. Scroll over it for the volume, click the title for more. Works with every player that tells Windows about its music, browsers too; off in pill menu > Islands and functions
+- **Startup apps**: what starts with Windows, with a switch for each (Task Manager > Startup apps, or type "startup" in Start). Nothing is deleted, and Windows' own Task Manager shows the same. Entries for all users need an administrator
+- **Win+.** emoji and signs with search by name; right-click collects several. **Win+P** chooses the screens. Both replace Windows' own only while Explorer is not running; they are in Start under "emoji" and "choose screens" too
 - **Network speed** island: off at first; pill menu > Islands and functions
 - **Clipboard** (Win+V): what you copied, with search, previews, and entries to keep
 - **Alt+Tab**: live pictures of the open windows; 1 to 9 goes straight to one, letters leave only the windows with that in their title, Delete closes one

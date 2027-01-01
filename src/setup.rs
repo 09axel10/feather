@@ -19,7 +19,7 @@ unsafe fn shortcut() -> [W; 2] {
     [join(&programs, &u(&format!("{}.lnk", NAME))), join(&programs, &u("Feather.lnk"))]
 }
 /// Tests must not touch the user's registry: they get an empty one of their own.
-unsafe fn sandbox() { if cfg!(feature = "hidden-desktop-tests") { let mut k: HKEY = null_mut(); if RegCreateKeyW(HKEY_CURRENT_USER, uz("Software\\FeatherSetupTest").as_ptr(), &mut k) != 0 || RegOverridePredefKey(HKEY_CURRENT_USER, k) != 0 { ExitProcess(9); } } }
+pub unsafe fn sandbox() { if cfg!(feature = "hidden-desktop-tests") { let mut k: HKEY = null_mut(); if RegCreateKeyW(HKEY_CURRENT_USER, uz("Software\\FeatherSetupTest").as_ptr(), &mut k) != 0 || RegOverridePredefKey(HKEY_CURRENT_USER, k) != 0 { ExitProcess(9); } } }
 /// True if this program was started as the setup program.
 pub fn is_setup() -> bool { let n = low(base(&exe())); let s = u("setup"); n.windows(s.len()).any(|w| w == &s[..]) }
 
@@ -99,7 +99,7 @@ pub unsafe fn uninstall(args: &[W]) {
     if has("FeatherWM") { wm::stop(); } if has("FeatherBar") { shell::stop(); } EnumWindows(Some(close), 0);
     if shellreg::bar_autostart_mine() { shellreg::set_bar_autostart(false, false); } if shellreg::autostart_mine() { shellreg::set_autostart(false); } if shellreg::is_mine() { shellreg::set_default(false); }
     for l in shortcut() { DeleteFileW(z(&l).as_ptr()); } RegDeleteTreeW(HKEY_CURRENT_USER, uz(KEY).as_ptr()); crate::helper::wipe(&join(&env("TEMP"), &u("Feather opened")));
-    if wipe { let d = join(&env("APPDATA"), &u("Feather")); for n in ["feather.ini", "bar.ini", "start.ini", "tags.ini", "wm.ini", "apps.bin", "folders.ini", "views.ini", "view.ini", "desk.ini", "sets.ini", "log.txt"] { DeleteFileW(z(&join(&d, &u(n))).as_ptr()); } for n in crate::home::files() { DeleteFileW(z(&join(&d, &u(n))).as_ptr()); } DeleteFileW(z(&join(&d, &u("glass.bin"))).as_ptr()); crate::clips::wipe(); RemoveDirectoryW(z(&d).as_ptr()); }
+    if wipe { let d = join(&env("APPDATA"), &u("Feather")); for n in ["feather.ini", "bar.ini", "start.ini", "tags.ini", "wm.ini", "apps.bin", "folders.ini", "views.ini", "view.ini", "desk.ini", "emoji.ini", "sets.ini", "log.txt"] { DeleteFileW(z(&join(&d, &u(n))).as_ptr()); } for n in crate::home::files() { DeleteFileW(z(&join(&d, &u(n))).as_ptr()); } DeleteFileW(z(&join(&d, &u("glass.bin"))).as_ptr()); crate::clips::wipe(); RemoveDirectoryW(z(&d).as_ptr()); }
     // A running program cannot delete itself, so a hidden command prompt does, once everything has closed. Only an empty folder is removed.
     let d = parent(&me); let mut line = cat(&[&u("cmd.exe /d /c \"cd /d \""), &d, &u("\" && (for /l %i in (1,1,30) do @if exist feather.exe (del /f /q feather.exe feather.old*.exe >nul 2>nul & ping -n 2 127.0.0.1 >nul)) & cd .. & rmdir \""), &d, &u("\"\""), &[0]]);
     let tmp = z(&env("WINDIR")); let mut si: STARTUPINFOW = zeroed(); si.cb = size_of::<STARTUPINFOW>() as u32; let mut pi: PROCESS_INFORMATION = zeroed(); if CreateProcessW(null(), line.as_mut_ptr(), null(), null(), 0, CREATE_NO_WINDOW, null(), tmp.as_ptr(), &si, &mut pi) != 0 { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }

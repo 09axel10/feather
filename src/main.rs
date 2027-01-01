@@ -3,7 +3,7 @@
 #![no_main]
 #![allow(static_mut_refs, non_snake_case, clippy::missing_safety_doc)]
 extern crate alloc;
-mod arc; mod bar; mod clips; mod cmd; mod copy; mod desk; mod fs; mod glass; mod goto; mod helper; mod home; mod icons; mod ini; mod jump; mod media; mod panel; mod rt; mod seek; mod setup; mod sheet; mod shell; mod shellreg; mod shot; mod snap; mod space; mod start;
+mod arc; mod bar; mod beam; mod boot; mod clips; mod cmd; mod copy; mod desk; mod emoji; mod fs; mod glass; mod goto; mod helper; mod home; mod icons; mod ini; mod jump; mod media; mod panel; mod rt; mod seek; mod setup; mod sheet; mod shell; mod shellreg; mod shot; mod snap; mod space; mod start;
 mod extra; mod switch; mod tasks; mod theme; mod tip; mod tools; mod ui; mod view; mod wm; mod zip;
 use rt::*;
 use windows_sys::Win32::System::Threading::ExitProcess;
@@ -42,9 +42,13 @@ fn place(a: &[W], i: usize) -> (i32, i32, i32) { let n = |i: usize, d: i32| a.ge
         Some(a) if is(a, "--colour") => shot::run(true, 0),
         #[cfg(feature = "hidden-desktop-tests")] Some(a) if is(a, "--zipedit") => { let a = &args[1..]; use zip::{edit, Edit}; let e = match &*String::from_utf16_lossy(&a[2]) { "add" => Edit::Add(&a[3..]), "delete" => Edit::Delete(&a[3..]), "rename" => Edit::Rename(&a[3], &a[4]), _ => Edit::Folder(&a[3]) }; let r = edit(&a[0], &a[1], e, &mut |_| env("FEATHER_NO").is_empty()); ExitProcess(match r { Ok(true) => 0, Ok(false) => 2, Err(e) => { fs::write(&join(&env("APPDATA"), &u("ziperr.txt")), e.as_bytes()); 3 } }); }
         Some(a) if is(a, "--tasks") => tasks::run(),
+        Some(a) if is(a, "--boot") => boot::run(),
+        Some(a) if is(a, "--boot-set") && args.len() > 3 => ExitProcess(!boot::set(&args[1..]) as u32),
+        Some(a) if is(a, "--emoji") => { let (x, y, w) = place(&args, 1); emoji::run(x, y, w) }
+        Some(a) if is(a, "--screens") => { let (x, y, w) = place(&args, 1); beam::run(x, y, w) }
         Some(a) if is(a, "--space") => space::run(args.get(1).cloned()),
         Some(a) if is(a, "--list") && args.len() > 2 => arc::serve(num(&args[1]) as usize, &args[2]),
-        Some(a) if is(a, "--go") && args.len() > 1 => { let (x, y, w) = place(&args, 2); goto::run(num(&args[1]) as usize, x, y, w) }
+        Some(a) if is(a, "--go") && args.len() > 1 => { let (x, y, w) = place(&args, 2); goto::run(num(&args[1]) as usize, x, y, w, args.get(5).map_or(0, |n| num(n) as usize)) }
         Some(a) if is(a, "--snap") => snap::run(&args[1..]),
         Some(a) if is(a, "--seek") => seek::run(args.get(1).cloned()),
         Some(a) if is(a, "--same") => seek::same(args.get(1).cloned()),
