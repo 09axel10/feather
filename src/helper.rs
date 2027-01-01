@@ -72,6 +72,7 @@ pub fn entry(handle: usize) {
             "restore" => { ok = undelete(num64(&a[0]), &a[1..]); }
             "props" => { invoke_verb(&a, b"properties\0"); linger(); return; }
             "menu" | "bgmenu" => { menu(main, verb == "bgmenu", num(&a[0]) as i32, num(&a[1]) as i32, num(&a[2]) != 0, &a[3..]); return; }
+            "hollow" => hollow(&a[0]),
             "hash" => { hash(&a[0]); return; }
             "arcopen" | "arccopy" | "arcget" => ok = take(main, &verb, &a),
             "zip" => ok = zip(&a),
@@ -185,7 +186,7 @@ unsafe fn menu(main: HWND, background: bool, x: i32, y: i32, dark: bool, items: 
         let id = pidl(&items[0]); let mut sf: P = null_mut(); cm = null_mut();
         if SHBindToObject(null_mut(), id, null_mut(), &IID_FOLDER, &mut sf) >= 0 { vt::<unsafe extern "system" fn(P, HWND, *const GUID, *mut P) -> i32>(sf, 8)(sf, h, &IID_MENU, &mut cm); }
         add(hm, cmd::REFRESH, "Refresh\tF5"); add(hm, cmd::PASTE, "Paste\tCtrl+V"); add(hm, cmd::NEWDIR, "New folder\tCtrl+Shift+N"); add(hm, cmd::TERM, "Open in Terminal");
-        add(hm, cmd::SIZES, "Calculate folder sizes\tF6"); add(hm, cmd::SPACE, "What takes the space here"); add(hm, cmd::SAME, "Find duplicate files here"); add(hm, cmd::TIDY, "Sort files into folders..."); add(hm, 0, "");
+        let mut c = [0u16; 40]; let n = GetClassNameW(main, c.as_mut_ptr(), 40); let desk = is(&c[..n as usize], "featherdesktop"); if desk { add(hm, cmd::LINEUP, "Line up the icons"); } else { add(hm, cmd::SIZES, "Calculate folder sizes\tF6"); } add(hm, cmd::SPACE, "What takes the space here"); add(hm, cmd::SAME, "Find duplicate files here"); add(hm, cmd::HOLLOW, "Remove empty folders here..."); if !desk { add(hm, cmd::TIDY, "Sort files into folders..."); } add(hm, 0, "");
     } else if virt { cm = ui_object(h, items, &IID_MENU, false); } else {
         cm = ui_object(h, items, &IID_MENU, false);
         if isdir && one { add(hm, cmd::OPENTAB, "Open in new tab"); add(hm, cmd::PIN, "Pin to / unpin from sidebar"); }
@@ -311,6 +312,19 @@ pub fn unique(dir: &[u16], stem: &[u16], suffix: &str) -> W {
 }
 fn stem(p: &[u16]) -> &[u16] { let n = base(p); let e = ext(n).len(); if e == 0 { n } else { &n[..n.len() - e - 1] } }
 
+/// Adds the topmost folders below `p` that hold no file at any depth; true if `p` itself holds none. Hidden folders, links, folders that can't be
+/// read, and those of tools (".git", "node_modules"), which may need their empty ones, count as full.
+fn bare(p: &[u16], out: &mut Vec<W>) -> bool {
+    let (mut free, mut subs) = (true, vec![]); let e = fs::each(p, |n, a, _, _, tag| { if a & fs::DIR != 0 && !fs::is_link(a, tag) && a & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) == 0 && n[0] != 46 && !is(n, "node_modules") { subs.push(join(p, n)); } else { free = false; } true }); if e != 0 { return false; }
+    for s in subs { let k = out.len(); if bare(&s, out) { out.truncate(k); out.push(s); } else { free = false; } } free
+}
+/// Removes a folder and the folders in it. Windows refuses this for a folder with a file in it, so no file can be lost.
+unsafe fn sweep(p: &[u16]) -> bool { let mut subs = vec![]; fs::each(p, |n, a, _, _, tag| { if a & fs::DIR != 0 && !fs::is_link(a, tag) { subs.push(join(p, n)); } true }); for s in &subs { sweep(s); } RemoveDirectoryW(lp(p).as_ptr()) != 0 }
+unsafe fn hollow(d: &[u16]) {
+    let d = d.strip_suffix(&[92]).unwrap_or(d); let l = low(d); if d.len() < 4 || ["WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"].iter().any(|e| { let e = low(&env(e)); !e.is_empty() && l.starts_with(&e) }) { message("Open a folder of your own first. Windows and programs may need their empty folders."); return; }
+    let mut v = vec![]; bare(d, &mut v); if v.is_empty() { message("No empty folders here."); return; } let mut t = format!("{} empty folder(s) here, with nothing in them but other empty folders:\n", v.len()); for f in v.iter().take(12) { t.push('\n'); t += &String::from_utf16_lossy(&f[d.len() + 1..]); } if v.len() > 12 { t += &format!("\n... and {} more", v.len() - 12); } t += "\n\nRemove them? They don't go to the Recycle Bin. No files are deleted.";
+    if MessageBoxW(null_mut(), uz(&t).as_ptr(), uz("Empty folders").as_ptr(), MB_OKCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND) != IDOK { return; } let all = v.len(); v.retain(|f| !sweep(f)); if !v.is_empty() { message(&format!("{} of {} folder(s) stayed: in use, protected, or something is in them now.", v.len(), all)); }
+}
 pub unsafe fn message(text: &str) { MessageBoxW(null_mut(), uz(text).as_ptr(), uz("Feather").as_ptr(), MB_OK | MB_SETFOREGROUND | MB_ICONINFORMATION); }
 
 unsafe fn zip(a: &[W]) -> bool {

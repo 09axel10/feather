@@ -395,7 +395,7 @@ unsafe fn command(id: u32) {
                 a.made = t.clone(); if let Some(o) = old { v.push(u("rename")); let to = if d.is_empty() { t } else { join(&d, &t) }; if o == to { return; } v.push(o); v.push(to); } else { v.push(u("folder")); v.push(t); } }
             note(&u("Changing the archive...")); helper::run(h, "zipedit", &v); return;
         }
-        cmd::NEWDIR | cmd::NEWFILE | cmd::CUT | cmd::PASTE | cmd::DELETE | cmd::PURGE | cmd::RENAME | cmd::GATHER | cmd::TIDY => { note(&u(LOCKED)); return; }
+        cmd::NEWDIR | cmd::NEWFILE | cmd::CUT | cmd::PASTE | cmd::DELETE | cmd::PURGE | cmd::RENAME | cmd::GATHER | cmd::TIDY | cmd::HOLLOW => { note(&u(LOCKED)); return; }
         cmd::PROPS | cmd::TERM | cmd::ZIP | cmd::UNZIP | cmd::HASH | cmd::PACK..=cmd::PACK5 | cmd::SPACE | cmd::SAME | cmd::PIN | cmd::INSIDE => { note(&u("That does not work inside an archive")); return; }
         _ => {}
     } }
@@ -484,6 +484,7 @@ unsafe fn command(id: u32) {
         cmd::COMPARE => compare(),
         cmd::SPACE => { let s = picked(p); let t = s.into_iter().next().filter(|f| is_dir(f)).unwrap_or_else(|| a.panes[p].path().clone()); let mut l = cat(&[&[34], &exe(), &u("\" --space \""), &t, &u(if t.last() == Some(&92) { "\\\"" } else { "\"" }), &[0]]); launch(&mut l); }
         cmd::SAME => { let s = picked(p); let t = s.into_iter().next().filter(|f| is_dir(f)).unwrap_or_else(|| a.panes[p].path().clone()); let mut l = cat(&[&[34], &exe(), &u("\" --same \""), &t, &u(if t.last() == Some(&92) { "\\\"" } else { "\"" }), &[0]]); launch(&mut l); }
+        cmd::HOLLOW => { let d = a.panes[p].path().clone(); if !d.is_empty() && !a.panes[p].search { helper::run(h, "hollow", &[d]); } }
         cmd::GOTO => { crate::goto::remember(core::mem::take(&mut a.visited)); let mut r: RECT = zeroed(); GetWindowRect(h, &mut r); let mut l = cat(&[&[34], &exe(), &u(&format!("\" --go {} {} {} {}", h as usize, r.left, r.top + px(62), r.right - r.left)), &[0]]); launch(&mut l); }
         cmd::INUSE => { let s = picked(p); if !s.is_empty() { helper::run(h, "inuse", &s); } }
         cmd::SHRINK => { let mut s = picked(p); s.retain(|f| crate::view::shows(f)); if s.is_empty() { return; } if let Some(t) = prompt("Make smaller copies", "Longest side in pixels. The originals stay as they are", &u("1600"), &[]) { let n = num(&t); if !(16..=20000).contains(&n) { note(&u("Type a number from 16 to 20000")); return; } note(&u(&format!("Making {} smaller picture(s)...", s.len()))); let mut v = vec![u(&format!("{}", n))]; v.extend(s); helper::run(h, "shrink", &v); } }

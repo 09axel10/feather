@@ -65,6 +65,7 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
 - Colour marks for files and folders (right-click > Colour)
 - Compare both panes (Ctrl+Shift+D): selects what the other side lacks or has in an older version
 - "What takes the space here": a map of the biggest folders
+- Remove empty folders (right-click the background, or `Ctrl+P`, then `empty folders`): lists them and asks first. Folders with any file in them, hidden folders, links, `.git` and `node_modules` are left alone
 - Put the selected files into a new folder (Ctrl+G), and select by name or pattern such as `*.jpg; *.png` (Ctrl+Shift+A)
 - Sort files into folders (`Ctrl+P`, then `sort files`): by kind, month, year or file ending; the selected files, or all that are shown. It asks first, never replaces a file, and Ctrl+Z brings them back
 - SHA-256 of a file (right-click). If you copied a checksum from a download page, it says whether the file matches (MD5, SHA-1, SHA-256, SHA-512)
@@ -102,6 +103,9 @@ The taskbar can hide until the mouse is at the edge of the screen; nothing runs 
 - **Network speed** island: off at first; pill menu > Islands and functions
 - **Clipboard** (Win+V): what you copied, with search, previews, and entries to keep
 - **Alt+Tab**: live pictures of the open windows; 1 to 9 goes straight to one, letters leave only the windows with that in their title, Delete closes one
+- **Place on the screen** (right-click an app; Win+Z without Explorer): halves, thirds, quarters and more, also for upright screens. Right-click a part, or Shift+Enter, and your other windows on that screen fill the rest
+- **All windows** (Win+Tab without Explorer): the same pictures as Alt+Tab, but they stay until you pick one
+- **Desktop** (without Explorer): drag icons where you want them, or onto a folder or the Recycle Bin. Right-click > Line up the icons sorts them again
 - **Bluetooth devices**: quick settings shows the lowest battery of those connected, and the pill warns once at 15%. Only for devices that tell Windows their level
 
 The panels are separate processes that exist only while they are open.
@@ -122,8 +126,8 @@ changed, so a restart gives normal Windows (then Feather, if "Start with Windows
 The same item puts Explorer back, as does `feather.exe --default-off` (`--default-on` turns it on). Without the installer, turn it off before moving or deleting feather.exe.
 
 ## Not included
-Without Explorer (`--shell`): the Windows Settings app, app notifications, Task View and some Store apps may not work; classic control
-panels open instead. Joining a new Wi-Fi network needs Windows; saved ones work. Desktop icons are sorted, not placed by hand.
+Without Explorer (`--shell`): the Windows Settings app, app notifications, virtual desktops and some Store apps may not work; classic control
+panels open instead. Joining a new Wi-Fi network needs Windows; saved ones work.
 Weather and other things that need the network. Creating RAR files, changing archives other than ZIP, encrypted 7z/rar, FTP, phone (MTP) browsing.
 A move that replaced or merged existing files is not undoable for those files.
 Undoing a deletion takes the files out of the Recycle Bin, so it can't help after a permanent deletion or once the bin is emptied. It never replaces a file that has the same name now.

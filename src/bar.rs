@@ -38,6 +38,7 @@ const T_SECS: usize = 13;
 /// Sent by the home panel: a timer of so many seconds (0 stops it).
 pub const WM_ALARM: u32 = WM_APP + 31;
 const WM_SEEK: u32 = WM_APP + 32;
+const WM_SNAP: u32 = WM_APP + 33;
 /// Icons are kept as plain pictures of this size.
 pub unsafe fn icon_size() -> i32 { GetSystemMetrics(SM_CXICON).max(32) }
 unsafe fn picture_of(i: HICON) -> Vec<u32> { if i.is_null() { return vec![]; } let v = glass::of_icon(i, icon_size()); DestroyIcon(i); v }
@@ -362,11 +363,15 @@ unsafe fn snap(k: u32) {
     match k as u16 {
         VK_UP => { ShowWindowAsync(h, SW_MAXIMIZE); }
         VK_DOWN => { ShowWindowAsync(h, if IsZoomed(h) != 0 { SW_RESTORE } else { SW_MINIMIZE }); }
-        _ => { if IsZoomed(h) != 0 { ShowWindow(h, SW_RESTORE); } let (mut o, mut i): (RECT, RECT) = zeroed(); GetWindowRect(h, &mut o); if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS as u32, &mut i as *mut _ as _, 16) < 0 { i = o; } let half = (w.right - w.left) / 2; let l = if k as u16 == VK_LEFT { w.left } else { w.left + half };
-            SetWindowPos(h, null_mut(), l - (i.left - o.left), w.top - (i.top - o.top), half + (i.left - o.left) + (o.right - i.right), w.bottom - w.top + (i.top - o.top) + (o.bottom - i.bottom), SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS); }
+        _ => { let half = (w.left + w.right) / 2; crate::snap::fit(h, &if k as u16 == VK_LEFT { rc(w.left, w.top, half, w.bottom) } else { rc(half, w.top, w.right, w.bottom) }, false); }
     }
 }
 unsafe fn hotkeys(h: HWND) { for (i, k) in [69u32, 82, 68, 77, 73, 83, 88, 65, 75].into_iter().chain([VK_UP as u32, VK_DOWN as u32, VK_LEFT as u32, VK_RIGHT as u32]).chain(49..58).enumerate() { RegisterHotKey(h, i as i32 + 1, MOD_WIN | MOD_NOREPEAT, k); } RegisterHotKey(h, 90, MOD_WIN | MOD_SHIFT | MOD_NOREPEAT, 83); for (i, k) in [(92, VK_LEFT), (93, VK_RIGHT)] { RegisterHotKey(h, i, MOD_WIN | MOD_SHIFT | MOD_NOREPEAT, k as u32); } }
+/// Ways to divide the screen for `h`. The windows used last on the same monitor can fill the rest.
+unsafe fn snaps(h: HWND) {
+    let s = st(); let open = |h: HWND| s.tasks.iter().any(|t| t.h == h); if !open(h) { return; } close_popups(); let m = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST); let mut v = vec![h]; v.extend(switch::recent().iter().copied().filter(|&o| o != h && open(o) && IsIconic(o) == 0 && MonitorFromWindow(o, MONITOR_DEFAULTTONEAREST) == m).take(3));
+    let t: String = v.iter().map(|&h| format!(" {}", h as usize)).collect(); shell::me(&format!("--snap{}", t));
+}
 /// Keeps a window above all others, or lets it go again.
 unsafe fn on_top(h: HWND) {
     if !st().tasks.iter().any(|t| t.h == h) { return; } let was = GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0; let ok = SetWindowPos(h, if was { HWND_NOTOPMOST } else { HWND_TOPMOST }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) != 0;
@@ -416,7 +421,7 @@ unsafe extern "system" fn keys(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     static mut ALONE: bool = false; let k = &*(l as *const KBDLLHOOKSTRUCT); let v = k.vkCode as u16;
     if n == 0 && k.flags & LLKHF_INJECTED == 0 {
         let down = w == WM_KEYDOWN as usize || w == WM_SYSKEYDOWN as usize;
-        if st().tabs && switch::keys(st().main, v, down, k.flags & LLKHF_ALTDOWN != 0) { return 1; }
+        if (st().tabs || switch::stays()) && switch::keys(st().main, v, down, k.flags & LLKHF_ALTDOWN != 0) { return 1; }
         if v == VK_LWIN || v == VK_RWIN {
             if down { if GetAsyncKeyState(v as i32) >= 0 { ALONE = true; } }
             else if ALONE {
@@ -427,7 +432,7 @@ unsafe extern "system" fn keys(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         } else if down {
             let win = ALONE || GetAsyncKeyState(VK_LWIN as i32) < 0 || GetAsyncKeyState(VK_RWIN as i32) < 0; ALONE = false; let free = [VK_CONTROL, VK_MENU, VK_SHIFT].iter().all(|&k| GetAsyncKeyState(k as i32) >= 0);
             // Win + V, A, N and F open Feather's own panels. The unused key keeps Start closed when Win is let go.
-            if win && free { let m = match v { 86 if st().clip => WM_CLIPS, 65 => WM_QUICK, 78 => WM_HOME, 70 => WM_SEEK, _ => 0 }; if m != 0 { PostMessageW(st().main, m, 0, 0); let mut i: [INPUT; 2] = zeroed(); for (q, f) in i.iter_mut().zip([0, KEYEVENTF_KEYUP]) { q.r#type = INPUT_KEYBOARD; q.Anonymous.ki.wVk = 0xE8; q.Anonymous.ki.dwFlags = f; } SendInput(2, i.as_ptr(), size_of::<INPUT>() as i32); return 1; } }
+            if win && free { let m = match v { 86 if st().clip => WM_CLIPS, 65 => WM_QUICK, 78 => WM_HOME, 70 => WM_SEEK, VK_TAB if st().shell => switch::WM_VIEW, 90 if st().shell => WM_SNAP, _ => 0 }; if m != 0 { PostMessageW(st().main, m, 0, 0); let mut i: [INPUT; 2] = zeroed(); for (q, f) in i.iter_mut().zip([0, KEYEVENTF_KEYUP]) { q.r#type = INPUT_KEYBOARD; q.Anonymous.ki.wVk = 0xE8; q.Anonymous.ki.dwFlags = f; } SendInput(2, i.as_ptr(), size_of::<INPUT>() as i32); return 1; } }
         }
     }
     CallNextHookEx(null_mut(), n, w, l)
@@ -462,7 +467,7 @@ unsafe fn menu(a: Act) {
     let more = offers(a, pin); for (i, l) in more.iter().enumerate() { add(m, 200 + i as u32, &String::from_utf16_lossy(&l.0).replace('&', "&&")); } if !more.is_empty() { add(m, 0, ""); }
     match a {
         Act::Task(h) if group(h).len() > 1 => { add(m, 1, "Minimize all"); add(m, 3, &format!("Close all {} windows", group(h).len())); }
-        Act::Task(_) => { add(m, 1, "Minimize"); add(m, 2, "Maximize"); add(m, 18, "Keep on top\tWin+Ctrl+T"); if let Act::Task(h) = a { if GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 { CheckMenuItem(m, 18, MF_CHECKED); } } if mons.len() > 1 { add(m, 20, "Move to the other monitor"); } add(m, 3, "Close window"); }
+        Act::Task(_) => { add(m, 1, "Minimize"); add(m, 2, "Maximize"); add(m, 18, "Keep on top\tWin+Ctrl+T"); if let Act::Task(h) = a { if GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 { CheckMenuItem(m, 18, MF_CHECKED); } } add(m, 23, if s.shell { "Place on the screen...\tWin+Z" } else { "Place on the screen..." }); if mons.len() > 1 { add(m, 20, "Move to the other monitor"); } add(m, 3, "Close window"); }
         Act::Pin(i) => { add(m, 4, &format!("Open {}", String::from_utf16_lossy(&s.pins[i].name))); add(m, 11, "Run as administrator"); add(m, 12, "Unpin from taskbar"); }
         _ => { add(m, 5, "Task Manager"); add(m, 10, "Run..."); if !s.shell { add(m, 6, "Windows taskbar settings"); } 
             let sub = CreatePopupMenu(); add(sub, 97, "All monitors"); if s.mons.is_empty() { CheckMenuItem(sub, 97, MF_CHECKED); } add(sub, 98, "Only this monitor"); add(sub, 0, "");
@@ -493,6 +498,7 @@ unsafe fn menu(a: Act) {
         (19, _) => { set_flag("autohide", !s.hide); SetTimer(s.main, T_SCREENS, 10, None); }
         (22, _) => { set_flag("roomy", !s.roomy); SetTimer(s.main, T_SCREENS, 10, None); }
         (21, _) => { set_flag("seconds", !s.secs); second(); }
+        (23, Act::Task(h)) => { if IsIconic(h) != 0 { ShowWindow(h, SW_RESTORE); } snaps(h); }
         (20, Act::Task(h)) => for h in group(h) { other_screen(h, 1); },
         (i, _) if i >= 200 && (i as usize - 200) < more.len() => { let (_, p, x) = more[i as usize - 200].clone(); if p.is_empty() { shell::launch(&mut cat(&[&[34], &exe(), &u("\" "), &if x.contains(&32) { cat(&[&[34], &x, &[34]]) } else { x }, &[0]])); } else { crate::jump::start(s.main, p, x); } }
         (17, _) => { set_flag("top", !s.top); SetTimer(s.main, T_SCREENS, 10, None); }
@@ -568,13 +574,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_OPTIONS => { let was = s.hide; options(); meters(); if s.hide != was { SetTimer(h, T_SCREENS, 10, None); } layout(); }
         WM_SAY if w == 3 => { if l < 0 { note(0xE74F, "No sound from this app", None, 1500); } else { note(0xE767, &format!("App {}%", l), Some(l as i32), 1500); } }
         WM_SAY => note(if w == 1 { 0xE722 } else { 0xEF3C }, if w == 1 { "Screenshot copied" } else { "Colour copied" }, None, 2500),
-        WM_CLIPS => show_clips(), WM_QUICK => show_panel("quick"), WM_HOME => show_panel("home"), WM_SEEK => { shell::me("--seek"); } switch::WM_STEP => switch::step(w as i32, l as i32), switch::WM_KEY => switch::key(w as u16), switch::WM_END => switch::end(true),
+        WM_CLIPS => show_clips(), WM_QUICK => show_panel("quick"), WM_HOME => show_panel("home"), WM_SEEK => { shell::me("--seek"); } WM_SNAP => snaps(GetForegroundWindow()), switch::WM_VIEW => { close_popups(); tip::hide(); switch::view(); } switch::WM_STEP => switch::step(w as i32, l as i32), switch::WM_KEY => switch::key(w as u16), switch::WM_END => switch::end(true),
         WM_CLOSE | WM_ENDSESSION => { windows_bars(true); if m == WM_CLOSE { close_popups(); if s.shell { DestroyWindow(s.tray); } unscreens(); DestroyWindow(h); } }
         WM_DESTROY => PostQuitMessage(0),
         WM_ICONS => layout(),
         // Take back what that Explorer changed: tray icons, desktop, work area, minimized windows.
         shell::WM_ALONE => if w != 0 { SendNotifyMessageW(HWND_BROADCAST, s.created, 0, 0); shell::metrics(); SetTimer(h, T_SCREENS, 300, None); },
-         WM_WIN => start_menu(), WM_PINS => { load_pins(); layout(); } WM_HOTKEY => hotkey(w, (l >> 16) as u32 & 0xffff),
+         WM_WIN => if switch::stays() { switch::end(false); } else { start_menu(); }, WM_PINS => { load_pins(); layout(); } WM_HOTKEY => hotkey(w, (l >> 16) as u32 & 0xffff),
         WM_TOAST => { let t = *Box::from_raw(l as *mut Toast); home::keep(&t.title, &t.text); if s.quiet { return 0; } if let Some(b) = s.bars.first() { let r = part(b, Act::Pill); tip::toast(t, &r, b.area, b.dpi); } }
         // Volume keys: Explorer normally acts on these.
         _ if m == s.hook && w == 12 && s.shell => match (l >> 16) & 0xfff { 8 => { volume(0); return 1; } 9 => { volume(-2); return 1; } 10 => { volume(2); return 1; } _ => {} },

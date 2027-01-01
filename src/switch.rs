@@ -7,11 +7,16 @@ use windows_sys::Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, System::Libr
 pub const WM_STEP: u32 = WM_APP + 40;
 pub const WM_KEY: u32 = WM_APP + 41;
 pub const WM_END: u32 = WM_APP + 42;
+/// Win+Tab: the same sheet, but it stays until something is picked.
+pub const WM_VIEW: u32 = WM_APP + 43;
 struct Card { no: usize, h: HWND, title: W, icon: Vec<u32>, pic: isize, r: RECT }
 /// `up`: Alt+Tab is on, as the keyboard hook sees it. `order`: windows by last use.
 /// `find`: what was typed, and `rest` the windows it does not fit.
-struct Sw { h: HWND, live: HWND, cards: Vec<Card>, rest: Vec<Card>, find: W, sel: usize, up: bool, order: Vec<HWND>, at: (i32, i32), size: (i32, i32), mon: RECT, dpi: i32, hot: usize }
-static mut S: Sw = Sw { h: null_mut(), live: null_mut(), cards: vec![], rest: vec![], find: vec![], sel: 0, up: false, order: vec![], at: (0, 0), size: (0, 0), mon: RECT { left: 0, top: 0, right: 0, bottom: 0 }, dpi: 96, hot: usize::MAX };
+struct Sw { h: HWND, live: HWND, cards: Vec<Card>, rest: Vec<Card>, find: W, sel: usize, up: bool, stay: bool, order: Vec<HWND>, at: (i32, i32), size: (i32, i32), mon: RECT, dpi: i32, hot: usize }
+static mut S: Sw = Sw { h: null_mut(), live: null_mut(), cards: vec![], rest: vec![], find: vec![], sel: 0, up: false, stay: false, order: vec![], at: (0, 0), size: (0, 0), mon: RECT { left: 0, top: 0, right: 0, bottom: 0 }, dpi: 96, hot: usize::MAX };
+pub unsafe fn recent() -> &'static [HWND] { &(*(&raw const S)).order }
+pub unsafe fn stays() -> bool { S.stay }
+pub unsafe fn view() { if S.stay && !S.h.is_null() { step(1, 0); return; } if !S.h.is_null() { return; } S.up = true; S.stay = true; step(0, 0); if S.h.is_null() { S.stay = false; } else { SetTimer(S.h, 1, 60, None); } }
 pub unsafe fn front() -> HWND { S.order.first().copied().unwrap_or(null_mut()) }
 pub unsafe fn noted(h: HWND) { if h.is_null() { return; } S.order.retain(|&o| o != h && IsWindow(o) != 0); S.order.insert(0, h); }
 /// From the keyboard hook: true if the key belongs to the switcher.
@@ -22,6 +27,8 @@ pub unsafe fn keys(main: HWND, v: u16, down: bool, alt: bool) -> bool {
         PostMessageW(main, WM_STEP, if GetAsyncKeyState(VK_SHIFT as i32) < 0 { usize::MAX } else { 1 }, 0); return true;
     }
     if !S.up { return false; }
+    // While it stays, only its own keys are taken: nothing together with Win, Ctrl or Alt.
+    if S.stay && v != VK_TAB && (alt || [VK_LWIN, VK_RWIN, VK_CONTROL].iter().any(|&k| GetAsyncKeyState(k as i32) < 0)) { return false; } if S.stay && matches!(v, VK_MENU | VK_LMENU | VK_RMENU) { return false; }
     if matches!(v, VK_MENU | VK_LMENU | VK_RMENU) { if !down { S.up = false; PostMessageW(main, WM_END, 0, 0); } return false; }
     if matches!(v, VK_ESCAPE | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_DELETE | VK_RETURN | VK_TAB | VK_BACK | VK_SPACE | 0x30..=0x39 | 0x41..=0x5A) { if down { PostMessageW(main, WM_KEY, v as usize, 0); } return true; } false
 }
@@ -70,10 +77,12 @@ pub unsafe fn step(by: i32, row: i32) { let first = S.h.is_null(); if first && !
 pub unsafe fn key(v: u16) { if S.h.is_null() { return; } match v { VK_LEFT => step(-1, 0), VK_RIGHT | VK_TAB => step(1, 0), VK_UP => step(0, -1), VK_DOWN => step(0, 1), VK_RETURN => { S.up = false; end(true); } VK_DELETE => shut(S.sel), VK_BACK => { let mut t = S.find.clone(); if t.pop().is_some() { narrow(t); } } 0x41..=0x5A | 0x30 => { let mut t = S.find.clone(); if v != 0x30 || !t.is_empty() { t.push(if v == 0x30 { v } else { v + 32 }); narrow(t); } } VK_SPACE => if !S.find.is_empty() { let mut t = S.find.clone(); t.push(32); narrow(t); }, 0x31..=0x39 => { let i = v as usize - 0x31; if i < S.cards.len() { S.sel = i; S.up = false; end(true); } } _ => { S.up = false; end(false); } } }
 unsafe fn shut(i: usize) { let Some(c) = S.cards.get(i) else { return }; PostMessageW(c.h, WM_CLOSE, 0, 0); if c.pic != 0 { DwmUnregisterThumbnail(c.pic); } S.cards.remove(i); if S.cards.is_empty() { if S.rest.is_empty() { S.up = false; end(false); } else { narrow(vec![]); } return; } S.sel = S.sel.min(S.cards.len() - 1); place(); draw(false); }
 pub unsafe fn end(go: bool) {
-    if S.h.is_null() { return; } let to = S.cards.get(S.sel).map_or(null_mut(), |c| c.h); for c in S.cards.drain(..).chain(S.rest.drain(..)) { if c.pic != 0 { DwmUnregisterThumbnail(c.pic); } } DestroyWindow(S.live); DestroyWindow(S.h); S.h = null_mut(); S.live = null_mut(); S.cards = vec![]; S.rest = vec![]; S.find = vec![]; S.hot = usize::MAX;
+    if S.stay { S.up = false; S.stay = false; } if S.h.is_null() { return; } let to = S.cards.get(S.sel).map_or(null_mut(), |c| c.h); for c in S.cards.drain(..).chain(S.rest.drain(..)) { if c.pic != 0 { DwmUnregisterThumbnail(c.pic); } } DestroyWindow(S.live); DestroyWindow(S.h); S.h = null_mut(); S.live = null_mut(); S.cards = vec![]; S.rest = vec![]; S.find = vec![]; S.hot = usize::MAX;
     if go && !to.is_null() { bar::activate(to); noted(to); }
 }
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let (x, y) = (l as i16 as i32, (l >> 16) as i16 as i32); let at = || S.cards.iter().position(|c| inside(&c.r, x, y));
-    match m { WM_MOUSEACTIVATE => MA_NOACTIVATE as isize, WM_MOUSEMOVE => { let n = at().unwrap_or(usize::MAX); if n != S.hot { S.hot = n; draw(false); } 0 } WM_LBUTTONUP | WM_MBUTTONUP => { if let Some(i) = at() { if m == WM_MBUTTONUP || inside(&cross(&S.cards[i].r), x, y) { shut(i); } else { S.sel = i; S.up = false; end(true); } } 0 } _ => DefWindowProcW(h, m, w, l) }
+    match m { WM_MOUSEACTIVATE => MA_NOACTIVATE as isize,
+        // It never gets the keyboard, so a click beside it has to be looked for.
+        WM_TIMER => { let mut p = zeroed(); GetCursorPos(&mut p); let mut r = zeroed(); GetWindowRect(h, &mut r); if !cfg!(feature = "hidden-desktop-tests") && S.stay && !inside(&r, p.x, p.y) && (GetAsyncKeyState(VK_LBUTTON as i32) < 0 || GetAsyncKeyState(VK_RBUTTON as i32) < 0) { end(false); } 0 } WM_MOUSEMOVE => { let n = at().unwrap_or(usize::MAX); if n != S.hot { S.hot = n; draw(false); } 0 } WM_LBUTTONUP | WM_MBUTTONUP => { if let Some(i) = at() { if m == WM_MBUTTONUP || inside(&cross(&S.cards[i].r), x, y) { shut(i); } else { S.sel = i; S.up = false; end(true); } } 0 } _ => DefWindowProcW(h, m, w, l) }
 }
