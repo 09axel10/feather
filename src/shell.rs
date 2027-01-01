@@ -11,9 +11,13 @@ pub fn active() -> bool { unsafe { !find("FeatherTray").is_null() } }
 unsafe fn gone(c: &str, ms: u64) -> bool { let t = GetTickCount64(); while !find(c).is_null() { if GetTickCount64() - t > ms { return false; } Sleep(50); } true }
 unsafe fn owner(h: HWND) -> u32 { let mut p = 0; GetWindowThreadProcessId(h, &mut p); p }
 
+/// True if this process now holds `what`, for as long as it runs. Waits up to `ms` for one that is just ending.
+/// Windows alone can't tell: two that start at the same moment both see none. The settings folder keeps users and tests apart.
+pub unsafe fn only(what: &str, ms: u32) -> bool { let mut n = u(what); n.extend(env("APPDATA").iter().map(|&c| if c == 92 { 47 } else { c })); let m = CreateMutexW(null(), 0, z(&n).as_ptr()); m.is_null() || WaitForSingleObject(m, ms) != WAIT_TIMEOUT }
+
 /// `--shell`: starts shell mode as a child of Explorer, so it does not end with whatever program or terminal started it.
 pub unsafe fn enter() {
-    let tray = find("Shell_TrayWnd"); if active() { return; }
+    let tray = find("Shell_TrayWnd"); if active() || !only("FeatherEnter", 0) { return; }
     let ours = find("FeatherBar"); if !ours.is_null() { PostMessageW(ours, WM_CLOSE, 0, 0); gone("FeatherBar", 5000); }
     let p = if tray.is_null() { null_mut() } else { OpenProcess(PROCESS_CREATE_PROCESS | PROCESS_QUERY_LIMITED_INFORMATION, 0, owner(tray)) };
     if p.is_null() { me("--shell-run"); return; }

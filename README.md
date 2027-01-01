@@ -35,7 +35,7 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
     feather.exe --seek       find files and folders on all drives (a text to look for may follow)
     feather.exe --same       duplicate files in a folder
     feather.exe --view       show a picture (its path follows)
-    feather.exe --settings   all settings (a page may follow: look, parts, behave, display, sound, ...)
+    feather.exe --settings   all settings (a page may follow: look, parts, pins, behave, display, sound, ...)
     feather.exe --edit       text editor (the path of a file may follow)
     feather.exe --shot       screenshot of an area (a number after it: seconds to wait)
     feather.exe --wm         tiling window manager (tray icon)
@@ -92,11 +92,11 @@ Settings: `%APPDATA%\Feather\wm.ini`.
 
 ## Taskbar and Start menu
 The taskbar is a row of floating islands: processor, memory, status and clock, a pill, your apps, free disk space, desktop. Its colours come from your
-wallpaper. Right-click the pill for options: which islands and monitors, space around the taskbar, one icon per program or per window, taskbar at the top, start with Windows, stop Explorer, go back.
+wallpaper. Everything about it is set in Settings (Win+I). Right-click an empty part for that, the Task Manager and pinning an app; right-click an app to pin or unpin it.
 Left click on an app switches or minimizes, middle click closes, right click pins, and dragging puts pins in another order. A pinned app and its open windows share one icon.
 Turn the mouse wheel over an app to change the volume of that app only. Win+Ctrl+T keeps the current window above all others, or lets it go.
 Right-click an app for what it offers itself, such as "New window", as on the Windows taskbar; the file manager lists the folders you used last.
-"Move to the other monitor" is there too. The clock can show seconds (right-click the pill); that draws it once a second, so it is off at first.
+"Move to the other monitor" is there too. The clock can show seconds; that draws it once a second, so it is off at first.
 The wheel over the desktop button goes to the next virtual desktop. Without Explorer, Feather has its own: see below.
 The taskbar can hide until the mouse is at the edge of the screen; nothing runs while it waits.
 
@@ -104,7 +104,7 @@ The taskbar can hide until the mouse is at the edge of the screen; nothing runs 
 - **Start** (Win key): all apps as tiles in their folders, or as a list; search for apps, settings, files and commands; type a sum, or `5 km in miles`, to get the result; `timer 10` or `timer 1h 30` starts a timer. Also `time in tokyo`, `days until 25 dec`, `in 45 days`, `password 20`, `uuid`, `#ff8800`, `255 in hex`: Enter copies the answer. Passwords are made on this PC and kept out of the clipboard lists. `remind me in 20 min to eat` or `remind me tomorrow 9:30 dentist` puts it in the calendar and tells you at that time, while the taskbar is running. Commands work too: `lock`, `sleep`, `restart`, `shut down` (asks first), `empty recycle bin`.
   A web address opens in your browser, as does a web search if you pick it (Google; `search=https://...%s` in `%APPDATA%\Feather\start.ini` sets another). Nothing typed is sent before that. The power button can also shut the PC down later
 - **Settings** (Win+I, the gear, or right-click the taskbar > Settings): one window with a search over everything, usable with the keyboard.
-  - *Taskbar*: six ready-made styles (islands, classic strip, dock, compact, clear, blocks); size, icon size, room, round corners, see-through, light or dark, accent colour; which parts are shown and in which order; clock and date; the home pill's text; hiding, screens, previews, keys, starting with Windows
+  - *Taskbar*: six ready-made styles (islands, classic strip, dock, compact, clear, blocks); size, icon size, room, round corners, see-through, light or dark, accent colour; which parts are shown and in which order; pinned apps and their order; clock and date; the home pill's text; hiding, screens, previews, keys, starting with Windows
   - *Windows*: screens (resolution, rate, scale, HDR, turning, arranging, night light; goes back by itself after 15 seconds unless you keep it), sound devices and the level of each app, Wi-Fi with passwords for new networks, proxy, Bluetooth, background, effects, mouse, keyboard, power, installed apps, drives, time zone, formats, privacy, accessibility, about this PC
   - What only an administrator can change, and what has no public way in (Windows Update, VPN, new languages, PIN), opens the matching window of Windows. A few of those need Explorer
 - **Quick settings** (Win+A): Wi-Fi, Bluetooth, sound, power plan, brightness, volume, quiet mode, focus timer, dark mode, screenshot, colour picker, microphone mute, auto-hide, and "Stay awake", which keeps the PC and screen on until you turn it off or Feather restarts

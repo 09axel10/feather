@@ -1,6 +1,6 @@
 //! Taskbar: pins, open windows, tray, clock. Two ways to run: over the Windows taskbar, which is hidden meanwhile, or as the whole
 //! shell (`St::shell`), with Explorer not running at all; shell.rs has that part.
-use crate::{clips, desks, home, glass::{self, font, pal, width, Canvas}, helper::{self, add}, ini, panel, rt::*, shell::{self, Toast, WM_ICONS, WM_TOAST}, shellreg, switch, theme, tip};
+use crate::{clips, desks, home, glass::{self, font, pal, width, Canvas}, helper::{self, add}, ini, panel, rt::*, shell::{self, Toast, WM_ICONS, WM_TOAST}, switch, theme, tip};
 use crate::icons::Got;
 use windows_sys::Win32::{Foundation::*, Globalization::*, Graphics::{Dwm::*, Gdi::*}, Storage::FileSystem::GetFileAttributesW, System::{LibraryLoader::GetModuleHandleW, Threading::*}, UI::{Accessibility::*, Shell::PropertiesSystem::{SHGetPropertyStoreForWindow, SHGetPropertyStoreFromParsingName}, Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*}};
 
@@ -17,7 +17,6 @@ struct Bar { h: HWND, mon: HMONITOR, dpi: i32, area: RECT, strip: i32, at: RECT,
 /// What the pill says for a moment: symbol, text, and a level (volume) if there is one.
 struct Note { glyph: u16, text: W, level: Option<i32> }
 /// Which islands are left out, and other choices, as they are called in bar.ini.
-const ISLANDS: [(&str, &str); 4] = [("cpu", "Processor"), ("mem", "Memory"), ("disk", "Free disk space"), ("desktop", "Show desktop button")];
 /// How the bar looks, from bar.ini. Sizes are percent or units of 1/96 inch. `align`: 0 middle, 1 left, 2 right. `says`: what the pill shows when nothing else is going on.
 struct Look { align: u8, full: bool, scale: i32, icon: i32, pad: i32, gap: i32, round: i32, alpha: u32, hours: u8, date: u8, says: u8, word: W, tips: bool, delay: u32, linger: u32, grow: bool, mark: u8, keys: bool, order: Vec<W> }
 /// The islands in their usual order, and what the settings call them.
@@ -186,20 +185,40 @@ pub unsafe fn give_back() {
     EnumWindows(Some(f), 0);
 }
 unsafe fn set_flag(k: &str, on: bool) { put(&[k], vec![(k, u(if on { "1" } else { "0" }))]); options(); layout(); }
-unsafe fn set_options(mons: Vec<W>, every: bool) { let mut kv: Vec<(&str, W)> = mons.into_iter().map(|m| ("monitor", m)).collect(); kv.push(("every", u(if every { "1" } else { "0" }))); put(&["monitor", "every"], kv); options(); SetTimer(st().main, T_SCREENS, 10, None); }
 unsafe fn monitor(m: HMONITOR) -> MONITORINFOEXW { let mut i: MONITORINFOEXW = zeroed(); i.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32; GetMonitorInfoW(m, &mut i as *mut _ as _); i }
 unsafe fn monitors() -> Vec<HMONITOR> { unsafe extern "system" fn f(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> i32 { (*(l as *mut Vec<HMONITOR>)).push(m); 1 } let mut v = vec![]; EnumDisplayMonitors(null_mut(), null(), Some(f), &mut v as *mut _ as isize); v.sort_by_key(|&m| cut(&monitor(m).szDevice).to_vec()); v }
 /// Pins made with Feather, by app id. Those made in Windows are read from its own folder.
 pub fn pinned(id: &[u16]) -> bool { saved().0.iter().any(|p| eqi(p, id)) }
 pub unsafe fn pin(id: &[u16], on: bool) { let (mut p, h) = saved(); p.retain(|x| !eqi(x, id)); if on { p.push(id.to_vec()); } store(p, h); PostMessageW(FindWindowW(uz("FeatherBar").as_ptr(), null()), WM_PINS, 0, 0); }
-unsafe fn load_pins() {
-    let (own, hide) = saved(); st().pins.clear();
-    let dir = join(&env("APPDATA"), &u("Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar")); let mut v = vec![];
+/// Takes a pin away, whoever made it. Those made in Windows stay there and are only left out here.
+pub unsafe fn unpin(p: &[u16]) { let n = crate::start::APPS.len(); if p.len() > n && eqi(&p[..n], &u(crate::start::APPS)) { pin(&p[n..], false); } else if pinned(p) { pin(p, false); } else { let (o, mut h) = saved(); h.push(p.to_vec()); store(o, h); PostMessageW(FindWindowW(uz("FeatherBar").as_ptr(), null()), WM_PINS, 0, 0); } }
+/// Pins the program a window belongs to: as the app Start knows it by, or else as its .exe.
+unsafe fn pin_window(h: HWND) {
+    let Some(t) = st().tasks.iter().find(|t| t.h == h) else { return }; if eqi(&t.exe, &exe()) || is(base(&t.exe), "explorer.exe") { return pin(&u(EXPLORER), true); } let v = crate::start::names(); let tail = cat(&[&[92], base(&t.exe)]);
+    let known = v.iter().find(|a| eqi(&a.1, &t.app)).or_else(|| {
+        // Many ids are the path with a code for its folder. What that stands for is asked in the helper process, like the icons.
+        let c: Vec<&(W, W)> = v.iter().filter(|a| a.1.len() > tail.len() && eqi(&a.1[a.1.len() - tail.len()..], &tail)).collect(); let p: Vec<W> = c.iter().map(|a| cat(&[&u(crate::start::APPS), &a.1])).collect(); let i = crate::icons::fetch(&p, 32, crate::icons::APP).iter().position(|g| eqi(&g.exe, &t.exe))?; Some(c[i])
+    });
+    let id = known.map_or(t.exe.clone(), |a| a.1.clone()); if id.len() > 3 { pin(&id, true); }
+}
+fn in_order(mut v: Vec<W>) -> Vec<W> { let o: Vec<W> = ini::load("bar.ini").into_iter().filter(|o| o.0 == "order").map(|o| o.1).collect(); if !o.is_empty() { v.sort_by_key(|p| o.iter().position(|o| eqi(o, p)).unwrap_or(usize::MAX)); } v }
+/// What is pinned, as paths: first what Windows has, then Feather's own, and how many are of the first kind.
+fn pin_paths() -> (Vec<W>, usize) {
+    let (own, hide) = saved(); let dir = join(&env("APPDATA"), &u("Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar")); let mut v = vec![];
     crate::fs::each(&dir, |n, a, _, _, _| { if a & crate::fs::DIR == 0 && is(ext(n), "lnk") { v.push(join(&dir, n)); } true }); v.sort(); v.retain(|p| !hide.iter().any(|h| eqi(h, p)));
-    let links = v.len(); v.extend(own.iter().map(|id| cat(&[&u(crate::start::APPS), id]))); let got = crate::icons::fetch(&v, icon_size(), crate::icons::APP); let mut own = own.into_iter();
-    for (k, (p, g)) in v.into_iter().zip(got).enumerate() { let icon = Got { px: g.px, w: g.w, h: g.h, name: vec![], id: vec![], exe: vec![] }; if k >= links { let files = own.next().is_some_and(|id| is(&id, EXPLORER)); if !icon.px.is_empty() { st().pins.push(Pin { path: p, icon, name: g.name, files, id: g.id, exe: g.exe }); } continue; } let n = base(&p); let name = n[..n.len() - 4].to_vec(); let files = { let b = crate::fs::read(&p, 1 << 16).unwrap_or_default(); let has = |t: &str| { let q: Vec<u8> = t.encode_utf16().flat_map(|c| c.to_le_bytes()).collect(); b.windows(q.len()).any(|w| w.eq_ignore_ascii_case(&q)) }; has(EXPLORER) || has("\\explorer.exe") }; st().pins.push(Pin { path: p, icon, name, files, id: g.id, exe: g.exe }); }
+    let n = v.len(); v.extend(own.iter().map(|id| if id.get(1) == Some(&58) { id.clone() } else { cat(&[&u(crate::start::APPS), id]) })); (v, n)
+}
+fn stem(p: &[u16]) -> &[u16] { let n = base(p); let e = ext(n).len(); if e > 0 { &n[..n.len() - e - 1] } else { n } }
+/// The pins from left to right.
+pub fn pins() -> Vec<W> { in_order(pin_paths().0) }
+/// Keeps the order of the pins.
+pub fn set_order(v: Vec<W>) { put(&["order"], v.into_iter().map(|p| ("order", p)).collect()); unsafe { PostMessageW(FindWindowW(uz("FeatherBar").as_ptr(), null()), WM_PINS, 0, 0); } }
+unsafe fn load_pins() {
+    let (own, _) = saved(); st().pins.clear();
+    let (v, links) = pin_paths(); let got = crate::icons::fetch(&v, icon_size(), crate::icons::APP); let mut own = own.into_iter();
+    for (k, (p, g)) in v.into_iter().zip(got).enumerate() { let icon = Got { px: g.px, w: g.w, h: g.h, name: vec![], id: vec![], exe: vec![] }; if k >= links { let files = own.next().is_some_and(|id| is(&id, EXPLORER)); let plain = p.get(1) == Some(&58); let name = if plain { stem(&p).to_vec() } else { g.name }; let exe = if plain && is(ext(&p), "exe") { p.clone() } else { g.exe }; if !icon.px.is_empty() { st().pins.push(Pin { path: p, icon, name, files, id: g.id, exe }); } continue; } let n = base(&p); let name = n[..n.len() - 4].to_vec(); let files = { let b = crate::fs::read(&p, 1 << 16).unwrap_or_default(); let has = |t: &str| { let q: Vec<u8> = t.encode_utf16().flat_map(|c| c.to_le_bytes()).collect(); b.windows(q.len()).any(|w| w.eq_ignore_ascii_case(&q)) }; has(EXPLORER) || has("\\explorer.exe") }; st().pins.push(Pin { path: p, icon, name, files, id: g.id, exe: g.exe }); }
     // The order they were dragged into. New ones go last.
-    let order: Vec<W> = ini::load("bar.ini").into_iter().filter(|o| o.0 == "order").map(|o| o.1).collect(); if !order.is_empty() { st().pins.sort_by_key(|p| order.iter().position(|o| eqi(o, &p.path)).unwrap_or(usize::MAX)); }
+    let v = in_order(st().pins.iter().map(|p| p.path.clone()).collect()); st().pins.sort_by_key(|p| v.iter().position(|o| *o == p.path));
 }
 /// Moves the held pin to where the mouse is, once it is past the middle of the one there. True while a pin is held over another.
 unsafe fn carry(b: &mut Bar, over: Act, x: i32) -> bool {
@@ -505,25 +524,20 @@ unsafe fn other_screen(h: HWND, by: i32) {
     SetWindowPos(h, null_mut(), x, y, w, t, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | size); if full { ShowWindowAsync(h, SW_MAXIMIZE); }
 }
 unsafe fn menu(a: Act) {
-    let s = st(); tip::hide(); tip::hide_list(); if matches!(a, Act::Icon(_)) { return; } let m = CreatePopupMenu(); let mut p = zeroed(); GetCursorPos(&mut p); let mons = monitors(); let here = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST); let pin = pin_of(a);
+    let s = st(); tip::hide(); tip::hide_list(); if matches!(a, Act::Icon(_)) { return; } let m = CreatePopupMenu(); let mut p = zeroed(); GetCursorPos(&mut p); let pin = pin_of(a);
     // First what the program itself offers, or the folders used last.
     let more = offers(a, pin); for (i, l) in more.iter().enumerate() { add(m, 200 + i as u32, &String::from_utf16_lossy(&l.0).replace('&', "&&")); } if !more.is_empty() { add(m, 0, ""); }
     if s.shell && a == Act::Desktop { let c = desks::count(); for n in 1..=c { let w = desks::open(n); add(m, 140 + n as u32, &format!("Desktop {} ({})", n, match w { 0 => String::from("empty"), 1 => String::from("1 window"), w => format!("{} windows", w) })); } CheckMenuItem(m, 140 + desks::now() as u32, MF_CHECKED); if c < desks::MOST { add(m, 160, "New desktop\tWin+Ctrl+D"); } if c > 1 { add(m, 161, "Close this desktop, keep its windows\tWin+Ctrl+F4"); } add(m, 0, ""); }
     match a {
         Act::Task(h) if group(h).len() > 1 => { add(m, 1, "Minimize all"); add(m, 3, &format!("Close all {} windows", group(h).len())); }
-        Act::Task(_) => { add(m, 1, "Minimize"); add(m, 2, "Maximize"); add(m, 18, "Keep on top\tWin+Ctrl+T"); if let Act::Task(h) = a { if GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 { CheckMenuItem(m, 18, MF_CHECKED); } } add(m, 23, if s.shell { "Place on the screen...\tWin+Z" } else { "Place on the screen..." }); if mons.len() > 1 { add(m, 20, "Move to the other monitor"); } add(m, 3, "Close window"); }
+        Act::Task(_) => { add(m, 1, "Minimize"); add(m, 2, "Maximize"); add(m, 18, "Keep on top\tWin+Ctrl+T"); if let Act::Task(h) = a { if GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 { CheckMenuItem(m, 18, MF_CHECKED); } } add(m, 23, if s.shell { "Place on the screen...\tWin+Z" } else { "Place on the screen..." }); if monitors().len() > 1 { add(m, 20, "Move to the other monitor"); } add(m, 3, "Close window"); }
         Act::Pin(i) => { add(m, 4, &format!("Open {}", String::from_utf16_lossy(&s.pins[i].name))); add(m, 11, "Run as administrator"); add(m, 12, "Unpin from taskbar"); }
-        _ => { add(m, 24, "Settings...\tWin+I"); add(m, 5, "Task Manager"); add(m, 10, "Run..."); if !s.shell { add(m, 6, "Windows taskbar settings"); } 
-            let sub = CreatePopupMenu(); add(sub, 97, "All monitors"); if s.mons.is_empty() { CheckMenuItem(sub, 97, MF_CHECKED); } add(sub, 98, "Only this monitor"); add(sub, 0, "");
-            for (k, &h) in mons.iter().enumerate() { let i = monitor(h); let q = i.monitorInfo.rcMonitor; let id = 100 + k as u32; add(sub, id, &format!("Monitor {}: {} x {}{}", k + 1, q.right - q.left, q.bottom - q.top, if i.monitorInfo.dwFlags & 1 != 0 { " (main)" } else { "" })); if s.bars.iter().any(|b| b.mon == h) { CheckMenuItem(sub, id, MF_CHECKED); } }
-            add(sub, 0, ""); add(sub, 99, "Every taskbar lists all windows"); if s.every { CheckMenuItem(sub, 99, MF_CHECKED); } AppendMenuW(m, MF_POPUP, sub as usize, uz("Show taskbar on").as_ptr());
-            add(m, 13, "Icons only (hide window titles)"); if !s.titles { CheckMenuItem(m, 13, MF_CHECKED); } add(m, 14, "Show pinned apps"); if s.show_pins { CheckMenuItem(m, 14, MF_CHECKED); }
-            add(m, 17, "Taskbar at the top"); if s.top { CheckMenuItem(m, 17, MF_CHECKED); } add(m, 19, "Hide until the mouse is at the edge"); if s.hide { CheckMenuItem(m, 19, MF_CHECKED); } add(m, 22, "Space around the taskbar"); if s.roomy { CheckMenuItem(m, 22, MF_CHECKED); } add(m, 21, "Seconds in the clock"); if s.secs { CheckMenuItem(m, 21, MF_CHECKED); } add(m, 15, "One icon per program"); if s.group { CheckMenuItem(m, 15, MF_CHECKED); }
-            let sub = CreatePopupMenu(); for (k, (key, name)) in ISLANDS.iter().enumerate() { add(sub, 60 + k as u32, name); if on(key) { CheckMenuItem(sub, 60 + k as u32, MF_CHECKED); } } add(sub, 64, "Network speed"); if s.net { CheckMenuItem(sub, 64, MF_CHECKED); } add(sub, 0, ""); for (id, name, v) in [(70, "What is playing, with buttons", s.music), (71, "Alt+Tab with live windows", s.tabs), (72, "Clipboard list (Win+V)", s.clip)] { add(sub, id, name); if v { CheckMenuItem(sub, id, MF_CHECKED); } } AppendMenuW(m, MF_POPUP, sub as usize, uz("Islands and functions").as_ptr());
-            add(m, 7, "Start with Windows"); if shellreg::bar_autostart() { CheckMenuItem(m, 7, MF_CHECKED); } add(m, 0, ""); if s.shell { add(m, 8, "Go back to Windows (start Explorer)"); } else { add(m, 9, "Replace Windows completely (stop Explorer)"); add(m, 8, "Go back to the Windows taskbar"); } }
+        // Everything that can be set is in the settings window; only what is needed often is here.
+        _ => { add(m, 26, "Pin an app..."); add(m, 0, ""); add(m, 5, "Task Manager"); add(m, 24, "Settings...\tWin+I"); }
     }
     if s.shell && matches!(a, Act::Task(_)) { let sub = CreatePopupMenu(); for n in (1..=desks::count()).filter(|&n| n != desks::now()) { add(sub, 150 + n as u32, &format!("Desktop {}", n)); } if desks::count() < desks::MOST { add(sub, 162, "New desktop"); } AppendMenuW(m, MF_POPUP, sub as usize, uz("Move to desktop").as_ptr()); }
     if let (Act::Task(_), Some(i)) = (a, pin) { add(m, 0, ""); add(m, 16, &format!("Open {} again", String::from_utf16_lossy(&s.pins[i].name))); add(m, 11, "Run as administrator"); add(m, 12, "Unpin from taskbar"); }
+    if let (Act::Task(_), None) = (a, pin) { add(m, 0, ""); add(m, 25, "Pin to taskbar"); }
     SetForegroundWindow(s.main); let id = TrackPopupMenuEx(m, TPM_RETURNCMD | if s.top { TPM_TOPALIGN } else { TPM_BOTTOMALIGN }, p.x, p.y, s.main, null()); DestroyMenu(m); let pin = pin.filter(|&i| i < s.pins.len());
     match (id, a) {
         (16, _) => if let Some(i) = pin { launch(i); },
@@ -531,38 +545,17 @@ unsafe fn menu(a: Act) {
         (2, Act::Task(h)) => { ShowWindowAsync(h, SW_MAXIMIZE); }
         (3, Act::Task(h)) => for h in group(h) { PostMessageW(h, WM_CLOSE, 0, 0); },
         (4, _) => click(a),
+        (25, Act::Task(h)) => pin_window(h), (26, _) => { shell::me("--settings pins"); }
         (5, _) => { shell::me("--tasks"); } (24, _) => { shell::me(if a == Act::None { "--settings look" } else { "--settings" }); }
         (i, _) if (141..150).contains(&i) => desk_to(i as usize - 140, null_mut()),
         (i, Act::Task(h)) if (151..160).contains(&i) || i == 162 => { let n = if i == 162 { desks::count() + 1 } else { i as usize - 150 }; for h in group(h) { desk_give(h, n); } }
         (160, _) => desk_new(null_mut()), (161, _) => desk_close(),
-        (i, _) if (60..64).contains(&i) => { let k = u(ISLANDS[i as usize - 60].0); let mut v = s.off.clone(); if let Some(n) = v.iter().position(|o| *o == k) { v.remove(n); } else { v.push(k); } put(&["off"], v.into_iter().map(|o| ("off", o)).collect()); options(); meters(); layout(); }
-        (64, _) => { set_flag("net", !s.net); traffic(); meters(); }
-        (70, _) => { set_flag("music", !s.music); if s.music { shell::me("--song"); } } (71, _) => set_flag("tabs", !s.tabs), (72, _) => { set_flag("clipboard", !s.clip); if !s.clip { clips::forget(); } }
-        (6, _) => { helper::run(s.main, "open", &[u("ms-settings:taskbar")]); }
-        (7, _) => shellreg::set_bar_autostart(!shellreg::bar_autostart(), s.shell),
-        (13, _) => set_flag("titles", !s.titles),
-        (15, _) => set_flag("group", !s.group),
         (18, Act::Task(h)) => on_top(h),
-        (19, _) => { set_flag("autohide", !s.hide); SetTimer(s.main, T_SCREENS, 10, None); }
-        (22, _) => { set_flag("roomy", !s.roomy); SetTimer(s.main, T_SCREENS, 10, None); }
-        (21, _) => { set_flag("seconds", !s.secs); second(); }
         (23, Act::Task(h)) => { if IsIconic(h) != 0 { ShowWindow(h, SW_RESTORE); } snaps(h); }
         (20, Act::Task(h)) => for h in group(h) { other_screen(h, 1); },
         (i, _) if i >= 200 && (i as usize - 200) < more.len() => { let (_, p, x) = more[i as usize - 200].clone(); if p.is_empty() { shell::launch(&mut cat(&[&[34], &exe(), &u("\" "), &if x.contains(&32) { cat(&[&[34], &x, &[34]]) } else { x }, &[0]])); } else { crate::jump::start(s.main, p, x); } }
-        (17, _) => { set_flag("top", !s.top); SetTimer(s.main, T_SCREENS, 10, None); }
-        (14, _) => set_flag("pins", !s.show_pins),
-        (97, _) => set_options(vec![], s.every),
-        (98, _) => set_options(vec![cut(&monitor(here).szDevice).to_vec()], s.every),
-        (99, _) => set_options(s.mons.clone(), !s.every),
-        (i, _) if i >= 100 && (i as usize - 100) < mons.len() => {
-            // From "all", a click picks just that monitor; after that each click adds or removes one. The last one stays.
-            let n = cut(&monitor(mons[i as usize - 100]).szDevice).to_vec(); let mut v = s.mons.clone(); if let Some(k) = v.iter().position(|x| *x == n) { if v.len() > 1 { v.remove(k); } } else { v.push(n); } set_options(v, s.every);
-        }
-        (9, _) => if MessageBoxW(s.main, uz("This stops Windows Explorer and runs Feather's taskbar, Start menu, desktop and tray instead.\n\nOpen Explorer windows close; your other programs stay open. Windows' own Settings app, notifications and some Store apps may not work until you go back.\n\nTo go back: right-click the taskbar and choose \"Go back to Windows\". It also comes back by itself if Feather stops, and after a restart.").as_ptr(), uz("Feather").as_ptr(), MB_OKCANCEL | MB_ICONINFORMATION | MB_SETFOREGROUND) == IDOK { shell::me("--shell"); },
-        (10, _) => { helper::run(s.main, "run", &[vec![]]); }
         (11, _) => if let Some(i) = pin { helper::run(s.main, "admin", &[s.pins[i].path.clone()]); }
-        (12, _) => if let Some(i) = pin { let p = s.pins[i].path.clone(); let n = crate::start::APPS.len(); if p.len() > n && eqi(&p[..n], &u(crate::start::APPS)) { self::pin(&p[n..], false); } else { let (o, mut h) = saved(); h.push(p); store(o, h); load_pins(); layout(); } }
-        (8, _) => { PostMessageW(s.main, WM_CLOSE, 0, 0); }
+        (12, _) => if let Some(i) = pin { unpin(&s.pins[i].path); }
         _ => {}
     }
 }
@@ -650,7 +643,7 @@ unsafe extern "system" fn event(_: HWINEVENTHOOK, e: u32, h: HWND, obj: i32, chi
     else if s.tasks.iter().any(|t| t.h == h) { SetTimer(s.main, T_LIST, 40, None); }
 }
 pub unsafe fn run(alone: bool) {
-    let cls = uz("FeatherBar"); if !FindWindowW(cls.as_ptr(), null()).is_null() { return; }
+    let cls = uz("FeatherBar"); if !FindWindowW(cls.as_ptr(), null()).is_null() || !shell::only("FeatherOne", 6000) { return; }
     let cur = LoadCursorW(null_mut(), IDC_ARROW);
     { let (n, p) = ("FeatherBar", proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT); let c = uz(n); let mut wc: WNDCLASSW = zeroed(); wc.style = CS_DBLCLKS; wc.lpfnWndProc = Some(p); wc.hInstance = GetModuleHandleW(null()); wc.lpszClassName = c.as_ptr(); wc.hCursor = cur; RegisterClassW(&wc); }
     desks::rescue(); no_typing(); shell::me(&format!("--guard {}", GetCurrentProcessId())); let alone = alone && (shell::take_over() || FindWindowW(uz("Shell_TrayWnd").as_ptr(), null()).is_null());

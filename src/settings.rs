@@ -71,6 +71,14 @@ fn parts() -> Rows {
         head("Home pill"), choice(&b, "When nothing is going on, it shows", "", "says", &["A greeting", "The date", "My own text", "Nothing, and hides"]), go("My own text", &String::from_utf16_lossy(b.word("word").map_or(&[], |w| w)), "Change", || unsafe { let now = Bar::now(); if let Some(t) = crate::arc::ask("Home pill", "Text to show:", Some(now.word("word").map_or(&[][..], |w| w))) { bar::put(&["word", "says"], vec![("word", t[..t.len().min(60)].to_vec()), ("says", u("2"))]); tell(); } }),
         flag(&b, "What is playing, with buttons", "", "music", true)]); v
 }
+fn pins() -> Rows {
+    let (now, all) = (bar::pins(), crate::start::names()); let n = crate::start::APPS.len(); let id = |p: &W| -> W { if p.len() > n && eqi(&p[..n], &u(crate::start::APPS)) { p[n..].to_vec() } else { p.clone() } };
+    let name = |p: &W| -> W { let i = id(p); all.iter().find(|a| eqi(&a.1, &i)).map_or_else(|| { let b = base(p); let e = ext(b).len(); if e > 0 { b[..b.len() - e - 1].to_vec() } else { b.to_vec() } }, |a| a.0.clone()) }; let s = |w: &[u16]| String::from_utf16_lossy(w);
+    let mut v = vec![go("A program that is not in the list", "An .exe file or a shortcut", "Choose", || unsafe { if let Some(p) = crate::edit::pick_file(sheet::window(), false, &[], "Programs\0*.exe;*.lnk\0\0") { bar::pin(&p, true); } }), head("On the taskbar, from left to right")]; if now.is_empty() { v.push(text("Nothing yet", "", &[])); }
+    for (i, p) in now.iter().enumerate() { let p2 = p.clone(); v.push(row(&s(&name(p)), "", Kind::Move(true), move |what| match what { 2 | 3 => { let mut o = bar::pins(); let j = if what == 2 { i.saturating_sub(1) } else { (i + 1).min(o.len().saturating_sub(1)) }; if i < o.len() { o.swap(i, j); bar::set_order(o); } } _ => unsafe { bar::unpin(&p2) } })); }
+    v.push(head("All apps")); if all.is_empty() { v.push(go("The list is still being made", "", "Show", || { unsafe { shell::me("--index"); } })); } let taken: Vec<(W, W)> = now.iter().map(|p| (id(p), name(p))).collect();
+    for (a, i) in all.iter().filter(|a| !taken.iter().any(|t| eqi(&t.0, &a.1) || eqi(&t.1, &a.0))) { let i = i.clone(); v.push(go(&s(a), "", "Pin", move || unsafe { bar::pin(&i, true) })); } v
+}
 fn behave() -> Rows { unsafe {
     let b = Bar::now(); let mons: Vec<W> = b.0.iter().filter(|x| x.0 == "monitor").map(|x| x.1.clone()).collect(); let all = winset::screens(); let wait = [100i64, 300, 450, 800, 1500]; let near = |v: &[i64], n: i64| v.iter().enumerate().min_by_key(|x| (x.1 - n).abs()).map_or(0, |x| x.0); let linger = [200i64, 400, 1000, 2000, 4000];
     let mut v = vec![head("Hiding"), sw("Hide until the mouse is at the edge", "", bar::hides(), |v| put("autohide", v as i64)), pick("Goes away after", "", &["0.2 seconds", "0.4 seconds", "1 second", "2 seconds", "4 seconds"], near(&linger, b.num("linger", 400)), move |i| put("linger", linger[i as usize])), head("Screens"), sw("On all screens", "", mons.is_empty(), |v| { let m: Vec<(&str, W)> = if v { vec![] } else { winset::screens().into_iter().take(1).map(|s| ("monitor", s.0)).collect() }; bar::put(&["monitor"], m); tell(); })];
@@ -79,7 +87,9 @@ fn behave() -> Rows { unsafe {
         head("Keys"), flag(&b, "Alt+Tab with live windows", "Instead of the one Windows has", "tabs", true), flag(&b, "Clipboard list with Win+V", "", "clipboard", true), flag(&b, "These settings with Win+I", "Instead of the Settings app", "winkeys", true),
         head("Notices"), flag(&b, "Quiet", "No notices until you turn this off", "quiet", false), flag(&b, "Keep the PC awake", "Until Feather is closed", "awake", false),
         head("Starting"), pick("With Windows", "", &["Do not start", "Taskbar, next to Explorer", "Instead of Explorer"], if shellreg::bar_autostart() { shellreg::bar_mode() as usize } else { 0 }, |i| shellreg::set_bar_autostart(i != 0, i == 2)),
-        head("Start over"), go("Back to the usual settings", "Pinned apps and the chosen screens stay", "Reset", || { let keep: Vec<(String, W)> = Bar::now().0.into_iter().filter(|x| ["pin", "hide", "order", "monitor", "v"].contains(&x.0.as_str())).collect(); let mut kv: Vec<(&str, W)> = keep.iter().map(|x| (x.0.as_str(), x.1.clone())).collect(); if kv.is_empty() { kv.push(("v", u("1"))); } ini::save("bar.ini", &kv); tell(); })]); v
+        if shell::active() { go("Go back to Windows", "Closes Feather's taskbar and desktop and starts Explorer", "Go back", || { if !done("leave") { PostMessageW(FindWindowW(uz("FeatherBar").as_ptr(), null()), WM_CLOSE, 0, 0); } }) }
+        else { go("Replace Windows completely", "Stops Explorer; Feather's taskbar, Start, desktop and tray take its place", "Replace", || { if MessageBoxW(sheet::window(), uz("This stops Windows Explorer and runs Feather's taskbar, Start menu, desktop and tray instead.\n\nOpen Explorer windows close; your other programs stay open. Windows' own Settings app, notifications and some Store apps may not work until you go back.\n\nTo go back: Settings > Taskbar behaviour > Go back to Windows. It also comes back by itself if Feather stops, and after a restart.").as_ptr(), uz("Feather").as_ptr(), MB_OKCANCEL | MB_ICONINFORMATION) == IDOK && !done("replace") { shell::me("--shell"); } }) },
+        head("Start over"), go("Back to the usual settings", "Pinned apps and the chosen screens stay", "Reset", || { let keep: Vec<(String, W)> = Bar::now().0.into_iter().filter(|x| ["pin", "hide", "order", "monitor", "v"].contains(&x.0.as_str())).collect(); let mut kv: Vec<(&str, W)> = keep.iter().map(|x| (x.0.as_str(), x.1.clone())).collect(); if kv.is_empty() { kv.push(("v", u("1"))); } ini::save("bar.ini", &kv); tell(); })]); if !shell::active() { let on = !FindWindowW(uz("FeatherBar").as_ptr(), null()).is_null(); v.extend([head("Next to Explorer"), sw("Feather's taskbar", "In place of the one Windows has", on, |on| { if on { shell::me("--bar"); } else { PostMessageW(FindWindowW(uz("FeatherBar").as_ptr(), null()), WM_CLOSE, 0, 0); } }), windows("Settings of the Windows taskbar", "", "ms-settings:taskbar", "")]); } v
 } }
 fn files() -> Rows { unsafe {
     let open = !FindWindowW(uz("FeatherMain").as_ptr(), null()).is_null(); let o: Vec<i64> = ini::load("feather.ini").iter().find(|x| x.0 == "options").map(|x| x.1.split(|&c| c == 44).map(num).collect()).unwrap_or_default(); let at = |i: usize| o.get(i).copied().unwrap_or(0);
@@ -97,13 +107,13 @@ pub const ADV: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\A
 // ------------------------------------------------------------------------------------------------ the window
 /// Short name for `--settings`, title, symbol, rows, and words the search finds the page by.
 pub type Page = (&'static str, &'static str, u16, fn() -> Rows);
-const PAGES: [Page; 17] = [("look", "Taskbar look", 0xE790, look), ("parts", "Taskbar parts", 0xE8FD, parts), ("behave", "Taskbar behaviour", 0xE713, behave), ("files", "Files and tiling", 0xE8B7, files),
+const PAGES: [Page; 18] = [("look", "Taskbar look", 0xE790, look), ("parts", "Taskbar parts", 0xE8FD, parts), ("pins", "Taskbar apps", 0xE718, pins), ("behave", "Taskbar behaviour", 0xE713, behave), ("files", "Files and tiling", 0xE8B7, files),
     ("display", "Display", 0xE7F4, winset::display), ("sound", "Sound", 0xE767, winset::sound), ("network", "Network", 0xE701, winset::network), ("bluetooth", "Bluetooth and devices", 0xE702, winset::devices), ("personal", "Background and effects", 0xE771, winset::personal), ("input", "Mouse and keyboard", 0xE962, winset::input), ("power", "Power", 0xE83F, winset::power),
     ("apps", "Apps", 0xE71D, winset::apps), ("storage", "Storage", 0xEDA2, winset::storage), ("time", "Time and language", 0xE775, winset::time), ("privacy", "Privacy and security", 0xE72E, winset::privacy), ("access", "Accessibility", 0xE776, winset::access), ("about", "About and accounts", 0xE946, winset::about)];
-const OURS: usize = 4;
+const OURS: usize = 5;
 const SIDE: i32 = 226;
 const WIDE: i32 = 920;
-const TALL: i32 = 650;
+const TALL: i32 = 684;
 const TOP: i32 = 62;
 /// `all`: rows of every page while searching. `pull`: the slider being moved and where to. `at`: the row the keyboard is on.
 struct Set { page: usize, rows: Rows, all: Vec<(usize, Row)>, f: Field, pos: f32, to: f32, pull: Option<(usize, i32)>, at: usize, keys: bool }

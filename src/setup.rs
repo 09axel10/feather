@@ -72,7 +72,7 @@ pub unsafe fn install(args: &[W]) {
     }
     if !put(mode, default) { if quiet { ExitProcess(1); } fail("Feather could not be installed. Close Feather if it is open and try again."); }
     if quiet { return; } let running = !FindWindowW(uz("FeatherBar").as_ptr(), null()).is_null(); let to = join(&dir(), &u("feather.exe"));
-    let text = if running { "Feather's taskbar is running and will use the new version the next time you sign in." } else if mode > 0 { "The taskbar starts the next time you sign in, or now if you choose Open.\n\nTo go back to Windows, right-click an empty part of the taskbar." } else { "You can find Feather in the Start menu." };
+    let text = if running { "Feather's taskbar is running and will use the new version the next time you sign in." } else if mode > 0 { "The taskbar starts the next time you sign in, or now if you choose Open.\n\nTo go back to Windows, open Settings (Win+I) > Taskbar behaviour." } else { "You can find Feather in the Start menu." };
     if ask(Ask { title: "Feather By Bori3Design is installed", text, radios: &[], pick: 0, tick: "", ticked: false, ok: "Open Feather", cancel: true }).is_some() {
         let go = |a: &str| { shell::launch(&mut cat(&[&[34], &to, &u(&format!("\" {}", a)), &[0]])); }; if mode > 0 && !running { go(if mode == 2 { "--shell" } else { "--bar" }); } else { go(""); }
     }
