@@ -35,7 +35,7 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
     feather.exe --seek       find files and folders on all drives (a text to look for may follow)
     feather.exe --same       duplicate files in a folder
     feather.exe --view       show a picture (its path follows)
-    feather.exe --shot       screenshot of an area
+    feather.exe --shot       screenshot of an area (a number after it: seconds to wait)
     feather.exe --wm         tiling window manager (tray icon)
     feather.exe --wm-stop    stop it, and bring back any hidden windows
 
@@ -49,6 +49,7 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
 - Large icons show what is in pictures, videos, music covers and PDFs, as far as Windows can. They are made by a process that ends again
 - Go to or run (Ctrl+P): type a few letters of a folder you have been in, or of any command. `hopo` finds `Holiday Photos`
 - Filter as you type; Enter searches subfolders on several threads; `*` `?` wildcards; `text:word` looks inside files
+- Show only some files (Ctrl+J), or type it: `kind:picture`, `size:>10mb`, `size:1mb-5mb`, `date:week`, `date:2026-05`, `date:<2025`, `ext:jpg;png`, `not:copy`. They can be combined, and work in subfolder searches too
 - Copy, cut, paste and drag and drop that work with Explorer and other programs; undo/redo for moves, renames and deletions
 - Rename in place, or several files at once by pattern (`Trip ###`, `old => new`), with the new names shown while you type
 - The real Windows right-click menu, plus open in tab, copy path, archives, SHA-256
@@ -95,6 +96,8 @@ The taskbar can hide until the mouse is at the edge of the screen; nothing runs 
 - **Start** (Win key): all apps as tiles in their folders, or as a list; search for apps, settings, files and commands; type a sum, or `5 km in miles`, to get the result; `timer 10` or `timer 1h 30` starts a timer. Commands work too: `lock`, `sleep`, `restart`, `shut down` (asks first), `empty recycle bin`.
   A web address opens in your browser, as does a web search if you pick it (Google; `search=https://...%s` in `%APPDATA%\Feather\start.ini` sets another). Nothing typed is sent before that. The power button can also shut the PC down later
 - **Quick settings** (Win+A): Wi-Fi, Bluetooth, sound, power plan, brightness, volume, quiet mode, focus timer, dark mode, screenshot, colour picker, microphone mute, auto-hide, and "Stay awake", which keeps the PC and screen on until you turn it off or Feather restarts
+- **Screenshots**: a window, an area or everything, to the clipboard and Pictures\Screenshots. Hold Shift when you let go of the mouse to draw on it first: pen, box, arrow, or blocks that hide what is below
+- **Network speed** island: off at first; pill menu > Islands and functions
 - **Clipboard** (Win+V): what you copied, with search, previews, and entries to keep
 - **Alt+Tab**: live pictures of the open windows; 1 to 9 goes straight to one, letters leave only the windows with that in their title, Delete closes one
 - **Bluetooth devices**: quick settings shows the lowest battery of those connected, and the pill warns once at 15%. Only for devices that tell Windows their level

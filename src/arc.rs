@@ -150,7 +150,7 @@ pub unsafe fn folder(archive: &[u16], dir: &[u16], live: &dyn Fn() -> bool) -> R
     let mut l = fs::Listing::default(); for (_, (n, a, s, t)) in m { l.push(&n, a, s, t); } Ok(l)
 }
 /// Everything below `dir` whose name fits.
-pub unsafe fn find(archive: &[u16], dir: &[u16], pat: &[u16], live: &dyn Fn() -> bool) -> fs::Listing { let mut l = fs::Listing::default(); let _ = below(archive, dir, live, |n, e| if l.ents.len() < fs::MAX_FOUND && fs::matches(pat, base(n)) { l.push(n, e.attr, if e.attr & fs::DIR != 0 { fs::NOSIZE } else { e.size }, e.time); }); l }
+pub unsafe fn find(archive: &[u16], dir: &[u16], q: &fs::Query, live: &dyn Fn() -> bool) -> fs::Listing { let mut l = fs::Listing::default(); let _ = below(archive, dir, live, |n, e| if l.ents.len() < fs::MAX_FOUND && q.fits(base(n), e.attr, e.size, e.time) { l.push(n, e.attr, if e.attr & fs::DIR != 0 { fs::NOSIZE } else { e.size }, e.time); }); l }
 
 /// Formats offered besides ZIP: label, extension.
 pub const WRITE: [(&str, &str); 6] = [("7z (smallest)", "7z"), ("tar.gz", "tar.gz"), ("tar.xz", "tar.xz"), ("tar.zst (fast)", "tar.zst"), ("tar.bz2", "tar.bz2"), ("tar (not compressed)", "tar")];

@@ -35,11 +35,11 @@ impl Listing {
     }
     /// Rebuilds the visible rows: filter, then sort with folders first.
     pub fn arrange(&mut self, filter: &[u16], hidden: bool, col: u8, desc: bool) {
-        let pat = low(filter);
+        let q = Query::new(filter); let all = filter.is_empty();
         let mut v = core::mem::take(&mut self.view); v.clear();
         v.extend((0..self.ents.len() as u32).filter(|&i| {
             let e = &self.ents[i as usize];
-            (hidden || e.attr & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) == 0) && (pat.is_empty() || matches(&pat, self.name(e)))
+            (hidden || e.attr & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) == 0) && (all || q.fits(self.name(e), e.attr, e.size, e.time))
         }));
         let v2 = &mut v;
         v2.sort_unstable_by(|&a, &b| {
@@ -92,6 +92,55 @@ pub fn matches(pat: &[u16], name: &[u16]) -> bool {
         else { return false; }
     }
     pat[p..].iter().all(|&c| c == 42)
+}
+
+/// What the filter box asks for: a part of the name, and `size:`, `date:`, `kind:`, `ext:`, `not:` and `text:` in any mix.
+#[derive(Clone, Default)]
+pub struct Query { pat: W, pub needle: Vec<u8>, not: Vec<W>, size: Option<(u64, u64)>, time: Option<(u64, u64)>, kind: Option<usize>, exts: Vec<String>, bad: bool }
+/// Kinds of files, each with its endings. Without endings: folders.
+pub const KINDS: [(&str, &str); 8] = [("picture", "jpg jpeg jfif png gif bmp tif tiff ico webp heic heif avif svg psd raw cr2 nef arw dng"), ("video", "mp4 mkv avi mov wmv webm m4v mpg mpeg flv ts 3gp"), ("music", "mp3 flac wav ogg opus m4a aac wma mid aiff"),
+    ("document", "pdf doc docx odt rtf txt md xls xlsx ods csv ppt pptx odp epub"), ("archive", "zip rar 7z tar gz xz bz2 zst tgz txz cab iso jar"), ("program", "exe msi bat cmd ps1 appx msix com scr"), ("code", "rs c h cpp hpp cs java js ts py go rb php lua sh html css json xml yaml yml toml sql"), ("folder", "")];
+/// "10mb" or "1.5g" in bytes.
+fn bytes(s: &str) -> Option<u64> {
+    let n = s.find(|c: char| !c.is_ascii_digit() && c != '.' && c != ',').unwrap_or(s.len()); let by = match &s[n..] { "" | "b" => 0, "k" | "kb" => 10, "m" | "mb" => 20, "g" | "gb" => 30, "t" | "tb" => 40, _ => return None };
+    let (a, b) = s[..n].split_once(['.', ',']).unwrap_or((&s[..n], "")); if a.len() > 9 || b.len() > 3 || a.is_empty() || b.contains(['.', ',']) { return None; } let (mut f, mut d) = (0u64, 1u64); for c in b.bytes() { f = f * 10 + (c - 48) as u64; d *= 10; }
+    Some((a.parse::<u64>().ok()? << by) + (f << by) / d)
+}
+/// From and up to (not with) for ">10mb", "<1kb", "1mb-5mb" or "10mb" (that much and more).
+fn span(v: &str) -> Option<(u64, u64)> {
+    if let Some(r) = v.strip_prefix(">=") { return Some((bytes(r)?, u64::MAX)); } if let Some(r) = v.strip_prefix('>') { return Some((bytes(r)? + 1, u64::MAX)); } if let Some(r) = v.strip_prefix("<=") { return Some((0, bytes(r)? + 1)); } if let Some(r) = v.strip_prefix('<') { return Some((0, bytes(r)?)); }
+    if let Some((a, b)) = v.split_once('-') { return Some((bytes(a)?, bytes(b)? + 1)); } Some((bytes(v)?, u64::MAX))
+}
+/// "today", "week", "30d", "2026", "2026-05", ">2026-05-31": a stretch of time, in the units files use.
+fn times(v: &str) -> Option<(u64, u64)> {
+    use windows_sys::Win32::System::{SystemInformation::GetLocalTime, Time::*}; const DAY: u64 = 864_000_000_000;
+    unsafe fn ticks(s: &SYSTEMTIME) -> Option<u64> { let mut f: FILETIME = unsafe { zeroed() }; if unsafe { SystemTimeToFileTime(s, &mut f) } == 0 { None } else { Some((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64) } }
+    unsafe fn utc(t: u64) -> Option<u64> { unsafe { let f = FILETIME { dwLowDateTime: t as u32, dwHighDateTime: (t >> 32) as u32 }; let (mut a, mut b): (SYSTEMTIME, SYSTEMTIME) = zeroed(); if FileTimeToSystemTime(&f, &mut a) == 0 || TzSpecificLocalTimeToSystemTime(null(), &a, &mut b) == 0 { return None; } ticks(&b) } }
+    unsafe {
+        let mut n: SYSTEMTIME = zeroed(); GetLocalTime(&mut n); let now = ticks(&n)?; let day = now - now % DAY; let last = |d: u64| Some((utc(day.checked_sub(d * DAY)?)?, u64::MAX));
+        for (w, d) in [("today", 0), ("week", 6), ("month", 30), ("year", 365)] { if w.starts_with(v) { return last(d); } } if "yesterday".starts_with(v) { return Some((utc(day - DAY)?, utc(day)?)); } if let Some(d) = v.strip_suffix('d') { return last(d.parse::<u16>().ok()? as u64); }
+        let d = v.trim_start_matches(['<', '>', '=']); let mut p = [0u16; 3]; let mut k = 0; for x in d.split('-') { if k > 2 { return None; } p[k] = x.parse().ok()?; k += 1; } if p[0] < 1700 || p[0] > 9000 || k > 1 && !(1..=12).contains(&p[1]) { return None; }
+        let at = |y: u16, m: u16, d: u16| { let mut s: SYSTEMTIME = zeroed(); s.wYear = y; s.wMonth = m; s.wDay = d; ticks(&s) }; let a = at(p[0], p[1].max(1), if k > 2 { p[2] } else { 1 })?; let b = match k { 1 => at(p[0] + 1, 1, 1)?, 2 => if p[1] == 12 { at(p[0] + 1, 1, 1)? } else { at(p[0], p[1] + 1, 1)? }, _ => a + DAY }; let (a, b) = (utc(a)?, utc(b)?);
+        Some(match &v[..v.len() - d.len()] { "" | "=" => (a, b), ">" => (b, u64::MAX), ">=" => (a, u64::MAX), "<" => (0, a), "<=" => (0, b), _ => return None })
+    }
+}
+impl Query {
+    pub fn new(t: &[u16]) -> Query {
+        let mut q = Query::default(); if !t.contains(&58) { q.pat = low(t); return q; }
+        let t = String::from_utf16_lossy(&low(t)); let mut rest = &t[..]; let mut name: Vec<&str> = vec![];
+        while !rest.is_empty() {
+            if let Some(n) = rest.strip_prefix("text:") { q.needle = n.as_bytes().to_vec(); break; } let (w, r) = rest.split_once(' ').unwrap_or((rest, "")); rest = r;
+            let Some((k, v)) = w.split_once(':').filter(|x| ["size", "date", "kind", "ext", "not"].contains(&x.0)) else { name.push(w); continue };
+            if v.trim_matches(['<', '>', '=']).is_empty() { continue; } // still being typed
+            match k { "size" => { q.size = span(v); q.bad |= q.size.is_none(); } "date" => { q.time = times(v); q.bad |= q.time.is_none(); } "kind" => { q.kind = KINDS.iter().position(|x| x.0.starts_with(v.strip_suffix('s').unwrap_or(v))); q.bad |= q.kind.is_none(); } "ext" => q.exts.extend(v.split([';', ',']).map(|e| e.trim_start_matches(['*', '.']).into()).filter(|e: &String| !e.is_empty())), _ => q.not.push(u(v)) }
+        }
+        q.pat = u(name.join(" ").trim()); q
+    }
+    /// `name` is only the last part of the path.
+    pub fn fits(&self, name: &[u16], attr: u32, size: u64, time: u64) -> bool {
+        let dir = attr & DIR != 0; !self.bad && (self.pat.is_empty() || matches(&self.pat, name)) && !self.not.iter().any(|n| matches(n, name)) && self.size.is_none_or(|(a, b)| !dir && size >= a && (size < b || b == u64::MAX)) && self.time.is_none_or(|(a, b)| time > 0 && time >= a && time < b)
+            && self.kind.is_none_or(|k| if KINDS[k].1.is_empty() { dir } else { !dir && KINDS[k].1.split(' ').any(|e| is(ext(name), e)) }) && (self.exts.is_empty() || !dir && self.exts.iter().any(|e| is(ext(name), e)))
+    }
 }
 
 /// Calls `f(name, attributes, size, modified, reparse tag)` for each entry; stops when it returns false. Returns the error code (0 = ok).
@@ -164,18 +213,17 @@ struct Ptr(*mut Walk); unsafe impl Send for Ptr {}
 pub struct Found { pub pane: usize, pub gen: u32, pub list: Listing, pub done: bool }
 pub const MAX_FOUND: usize = 200_000;
 
-/// Recursive search from `root` on several low-priority threads. "text:foo" looks inside files.
+/// Recursive search from `root` on several low-priority threads. See `Query` for what can be asked.
 pub fn search(hwnd: usize, pane: usize, root: W, query: W, hidden: bool) {
     let gen = GEN[pane].load(Relaxed);
-    let q = low(&query);
-    let (pat, needle): (W, Vec<u8>) = if q.len() > 5 && is(&q[..5], "text:") { (vec![], String::from_utf16_lossy(&q[5..]).into_bytes()) } else { (q, vec![]) };
-    if let Some((a, d)) = crate::arc::inside(&root) { spawn(move || unsafe { let list = if needle.is_empty() { crate::arc::find(&a, &d, &pat, &|| GEN[pane].load(Relaxed) == gen) } else { Listing::default() }; post(hwnd, WM_FOUND, Box::new(Found { pane, gen, list, done: false })); post(hwnd, WM_FOUND, Box::new(Found { pane, gen, list: Listing::default(), done: true })); }); return; }
+    let q = Query::new(&query);
+    if let Some((a, d)) = crate::arc::inside(&root) { spawn(move || unsafe { let list = if q.needle.is_empty() { crate::arc::find(&a, &d, &q, &|| GEN[pane].load(Relaxed) == gen) } else { Listing::default() }; post(hwnd, WM_FOUND, Box::new(Found { pane, gen, list, done: false })); post(hwnd, WM_FOUND, Box::new(Found { pane, gen, list: Listing::default(), done: true })); }); return; }
     unsafe {
         let mut si = zeroed(); windows_sys::Win32::System::SystemInformation::GetSystemInfo(&mut si);
         let n = (si.dwNumberOfProcessors as usize).clamp(1, 6);
         let w = Box::into_raw(Box::new(Walk { lock: zeroed(), stack: vec![vec![]], busy: 0, left: AtomicUsize::new(MAX_FOUND), refs: AtomicUsize::new(n) }));
         for _ in 0..n {
-            let (p, root, pat, needle) = (Ptr(w), root.clone(), pat.clone(), needle.clone());
+            let (p, root, q) = (Ptr(w), root.clone(), q.clone());
             spawn(move || {
                 let p = p; let w = p.0;
                 SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
@@ -192,7 +240,7 @@ pub fn search(hwnd: usize, pane: usize, root: W, query: W, hidden: bool) {
                         each(&dir, |n, a, s, t, tag| {
                             if !hidden && a & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0 { return live(); }
                             let sub = if rel.is_empty() { n.to_vec() } else { join(&rel, n) };
-                            let hit = if needle.is_empty() { matches(&pat, n) } else { a & DIR == 0 && a & 0x40_1000 == 0 && s < 32 << 20 && contains(&join(&dir, n), &needle) };
+                            let hit = q.fits(n, a, s, t) && (q.needle.is_empty() || a & DIR == 0 && a & 0x40_1000 == 0 && s < 32 << 20 && contains(&join(&dir, n), &q.needle));
                             if hit && (*w).left.try_update(Relaxed, Relaxed, |x| x.checked_sub(1)).is_ok() { out.push(&sub, a, if a & DIR != 0 { NOSIZE } else { s }, t); }
                             if a & DIR != 0 && !is_link(a, tag) { subs.push(sub); }
                             live()
