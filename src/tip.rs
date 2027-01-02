@@ -2,15 +2,19 @@
 use crate::{bar::{self, fill, rc, text}, rt::*, shell::{self, Toast}, theme};
 use windows_sys::Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, UI::WindowsAndMessaging::*};
 
-struct Tip { h: HWND, text: W, pic: isize, font: HFONT, bold: HFONT, toast: HWND, msg: Option<Toast>, dpi: i32 }
-static mut T: Tip = Tip { h: null_mut(), text: vec![], pic: 0, font: null_mut(), bold: null_mut(), toast: null_mut(), msg: None, dpi: 96 };
+struct Tip { level: HWND, sound: (u16, W, i32, HFONT, i32), h: HWND, text: W, pic: isize, font: HFONT, bold: HFONT, toast: HWND, msg: Option<Toast>, dpi: i32 }
+static mut T: Tip = Tip { level: null_mut(), sound: (0, vec![], 0, null_mut(), 0), h: null_mut(), text: vec![], pic: 0, font: null_mut(), bold: null_mut(), toast: null_mut(), msg: None, dpi: 96 };
 
 unsafe fn round(dc: HDC, r: &RECT, c: u32, d: i32) { SetDCBrushColor(dc, c); SetDCPenColor(dc, c); SelectObject(dc, GetStockObject(DC_BRUSH)); SelectObject(dc, GetStockObject(DC_PEN)); RoundRect(dc, r.left, r.top, r.right, r.bottom, d, d); }
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         WM_PAINT => {
             let k = if theme::system_dark() { &theme::DARK } else { &theme::LIGHT }; let p = |v: i32| v * T.dpi / 96; let mut ps: PAINTSTRUCT = zeroed(); let dc = BeginPaint(h, &mut ps); let mut c: RECT = zeroed(); GetClientRect(h, &mut c); fill(dc, c, k.panel);
-            if h == T.toast { if let Some(t) = &T.msg { text(dc, T.bold, &t.title, rc(p(14), p(10), c.right - p(14), p(32)), k.text, DT_SINGLELINE | DT_VCENTER); text(dc, T.font, &t.text, rc(p(14), p(34), c.right - p(14), c.bottom - p(8)), k.text, DT_WORDBREAK | DT_EDITCONTROL); } }
+            if h == T.level {
+                let (g, t, v, f, d) = &T.sound; let p = |v: i32| v * d / 96; let mid = (c.top + c.bottom) / 2; text(dc, *f, &[*g], rc(p(12), c.top, p(40), c.bottom), k.text, DT_SINGLELINE | DT_VCENTER);
+                let (a, b) = (p(46), c.right - p(62)); SelectObject(dc, GetStockObject(NULL_PEN)); round(dc, &rc(a, mid - p(2), b, mid + p(2)), k.hot, p(4)); if *v > 0 { round(dc, &rc(a, mid - p(2), a + (b - a) * v / 100, mid + p(2)), k.accent, p(4)); }
+                text(dc, T.font, t, rc(b + p(4), c.top, c.right - p(12), c.bottom), k.text, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+            } else if h == T.toast { if let Some(t) = &T.msg { text(dc, T.bold, &t.title, rc(p(14), p(10), c.right - p(14), p(32)), k.text, DT_SINGLELINE | DT_VCENTER); text(dc, T.font, &t.text, rc(p(14), p(34), c.right - p(14), c.bottom - p(8)), k.text, DT_WORDBREAK | DT_EDITCONTROL); } }
             else { text(dc, T.font, &T.text, rc(p(10), p(4), c.right - p(10), p(28)), k.text, DT_SINGLELINE | DT_VCENTER); }
             EndPaint(h, &ps); 0
         }
@@ -103,6 +107,11 @@ pub unsafe fn show(a: RECT, label: &[u16], win: HWND, dpi: i32) {
     SetWindowPos(T.h, HWND_TOPMOST, x, beside(&a, m.rcMonitor.top, h, p(8)), w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW); InvalidateRect(T.h, null(), 0);
 }
 pub unsafe fn hide() { if T.pic != 0 { DwmUnregisterThumbnail(T.pic); T.pic = 0; } if !T.h.is_null() { ShowWindow(T.h, SW_HIDE); } }
+/// How loud it is, for a screen without a visible taskbar.
+pub unsafe fn level(glyph: u16, t: &[u16], v: i32, mon: RECT, dpi: i32) {
+    fonts(dpi); if T.level.is_null() { T.level = window(false); } if T.sound.3.is_null() || T.sound.4 != dpi { DeleteObject(T.sound.3 as _); T.sound.3 = CreateFontW(-17 * dpi / 96, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET as _, 0, 0, CLEARTYPE_QUALITY as _, 0, uz(bar::glyphs()).as_ptr()); T.sound.4 = dpi; }
+    T.sound.0 = glyph; T.sound.1 = t.to_vec(); T.sound.2 = v.clamp(0, 100); let p = |v: i32| v * dpi / 96; let (w, h) = (p(260), p(46)); SetWindowPos(T.level, HWND_TOPMOST, (mon.left + mon.right - w) / 2, mon.bottom - h - p(72), w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW); InvalidateRect(T.level, null(), 0); SetTimer(T.level, 1, 1500, None);
+}
 /// A program's notification, above the pill.
 pub unsafe fn toast(t: Toast, over: &RECT, mon: RECT, dpi: i32) {
     fonts(dpi); if T.toast.is_null() { T.toast = window(true); } T.msg = Some(t); let p = |v: i32| v * dpi / 96; let (w, h) = (p(340), p(96));

@@ -1,7 +1,7 @@
 # Feather By Bori3Design
 
 A superlight file manager, taskbar, Start menu, desktop and tiling window manager for Windows 10/11 in one small Rust program.
-About 1.6 megabytes, a few megabytes of memory, no runtime, framework, services or network access.
+About 1.7 megabytes, a few megabytes of memory, no runtime, framework, services or network access.
 
 ![The Start menu, the file manager and the taskbar](docs/desktop.webp)
 
@@ -67,6 +67,8 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
     feather.exe --settings   all settings (a page may follow: look, parts, pins, behave, keys, help, display, sound, ...)
     feather.exe --edit       text editor (the path of a file may follow)
     feather.exe --shot       screenshot of an area (a number after it: seconds to wait)
+    feather.exe --gif        record an area of the screen as a GIF; the same again stops it
+    feather.exe --diff       compare two text files (both paths follow)
     feather.exe --ruler      measure on the screen in pixels
     feather.exe --qr         QR code of a text (the text may follow)
     feather.exe --stopwatch  start or stop the stopwatch in the taskbar
@@ -86,7 +88,8 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
 - Filter as you type; Enter searches subfolders on several threads; `*` `?` wildcards; `text:word` looks inside files
 - Show only some files (Ctrl+J), or type it: `kind:picture`, `size:>10mb`, `size:1mb-5mb`, `date:week`, `date:2026-05`, `date:<2025`, `ext:jpg;png`, `not:copy`. They can be combined, and work in subfolder searches too
 - Copy, cut, paste and drag and drop that work with Explorer and other programs; undo/redo for moves, renames and deletions
-- Rename in place, or several files at once by pattern (`Trip ###`, `old => new`), with the new names shown while you type
+- Rename in place, or several files at once by pattern (`Trip ###`, `old => new`), with the new names shown while you type. `<date>`, `<time>`, `<taken>` (when a photo was taken), `<upper>`, `<lower>`, `<title>`, `<folder>` and `<1-4>` (letters of the old name) stand for what they say
+- Compare two text files side by side (select both, or one in each pane, then right-click > File tools): the changed part of each line is marked. It can show only the differences and ignore spaces. Up to 16 MB each; nothing is written
 - The real Windows right-click menu, plus open in tab, copy path, archives, SHA-256
 - Archives open like folders: look around, search, open files, copy them out
 - ZIP files can be changed from inside: paste or drop files in, delete, rename, new folder. The new archive is written next to the old one and read back before it takes its place, which needs room for both. Unusual ZIP files, such as self-extracting ones, and all other formats stay read-only
@@ -96,7 +99,7 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
 - Picture viewer: arrows for the next one, wheel to zoom, R to turn, F11 full screen, S for a slide show, T for a row of small pictures, Ctrl+Shift+C to copy the picture itself. Right-click for these and for using it as desktop background. `...` menu > Open pictures in Feather turns it off
 - Copies many small files on several threads; anything unusual, such as a name that is taken, is left to Windows' own copying
 - Permanent deletion (Shift+Delete) runs on several threads, asks once, and never follows links
-- Preview pane (Space): text, pictures, and anything Windows can make a thumbnail of
+- Preview pane (Space): text, pictures, and anything Windows can make a thumbnail of, with what is known about it: size, length, camera, artist, number of pages
 - Colour marks for files and folders (right-click > Colour)
 - Compare both panes (Ctrl+Shift+D): selects what the other side lacks or has in an older version
 - "What takes the space here": a map of the biggest folders
@@ -153,6 +156,8 @@ The taskbar can hide until the mouse is at the edge of the screen, and hardly an
 - **Programs open where they were** (off at first): the first window of a program gets the place and size of its last one, if that screen is still there. Kept in `%APPDATA%\Feather\places.ini`, on this PC only
 - **Quick settings** (Win+A): Wi-Fi, Bluetooth, sound, power plan, brightness, volume, quiet mode, focus timer, dark mode, screenshot, colour picker, microphone mute, auto-hide, and "Stay awake", which keeps the PC and screen on until you turn it off or Feather restarts
 - **Screenshots**: a window, an area or everything, to the clipboard and Pictures\Screenshots. Hold Shift when you let go of the mouse to draw on it first: pen, box, arrow, text, or blocks that hide what is below, in six colours
+- **Record the screen** (`gif` in Start): mark an area, and it is saved as a moving GIF in Pictures\Screenshots and copied. 10 pictures a second, 10 minutes at most, no sound; large areas at half size. Click the small bar to stop
+- **Volume** shows in the pill when you change it, or at the bottom of the screen if the taskbar is hidden. The pill also tells you once when the Windows drive is almost full
 - **Screen ruler** (`ruler` in Start): drag to measure in pixels; the size goes to the clipboard
 - **QR code** (`qr` and a text in Start, such as `qr https://example.org`): made on this PC; copy it or save it as a picture
 - **Stopwatch** (`stopwatch` in Start): runs in the pill next to timers

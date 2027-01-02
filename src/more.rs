@@ -57,6 +57,19 @@ pub fn jpeg(b: &[u8]) -> Option<(u32, u32, u8)> {
         i += 2 + l;
     }
 }
+/// When a JPEG photo was taken, as the camera noted it: "2026-05-01 14.30.59".
+pub fn taken(b: &[u8]) -> Option<String> {
+    if !b.starts_with(&[0xFF, 0xD8]) { return None; } let mut i = 2;
+    loop {
+        if *b.get(i)? != 0xFF { return None; } let m = *b.get(i + 1)?; if m == 0xFF { i += 1; continue; } if m == 0xDA { return None; } let l = (*b.get(i + 2)? as usize) << 8 | *b.get(i + 3)? as usize; let d = b.get(i + 4..i + 2 + l)?;
+        if m == 0xE1 && d.starts_with(b"Exif\0\0") {
+            let t = &d[6..]; let little = t.starts_with(b"II"); let n = |o: usize, l: usize| -> Option<usize> { let x = t.get(o..o.checked_add(l)?)?; Some(x.iter().enumerate().fold(0, |a, (k, &c)| a | (c as usize) << if little { 8 * k } else { 8 * (l - 1 - k) })) };
+            let find = |at: usize, tag: usize| (0..n(at, 2).unwrap_or(0)).map(|k| at + 2 + k * 12).find(|&e| n(e, 2) == Some(tag)).and_then(|e| n(e + 8, 4)); let first = n(4, 4)?; let v = find(find(first, 0x8769)?, 0x9003)?;
+            let s = t.get(v..v.checked_add(19)?)?; if s.iter().enumerate().any(|(k, c)| match k { 4 | 7 | 13 | 16 => *c != b':', 10 => *c != b' ', _ => !c.is_ascii_digit() }) || s.starts_with(b"0000") { return None; } return Some(s.iter().enumerate().map(|(k, &c)| match k { 4 | 7 => '-', 13 | 16 => '.', _ => c as char }).collect());
+        }
+        i += 2 + l;
+    }
+}
 struct Out { h: HANDLE, n: u64, ok: bool }
 impl Out {
     unsafe fn new(p: &[u16]) -> Option<Out> { let h = CreateFileW(lp(p).as_ptr(), GENERIC_WRITE, 0, null(), CREATE_NEW, 0, null_mut()); if h == INVALID_HANDLE_VALUE { None } else { Some(Out { h, n: 0, ok: true }) } }

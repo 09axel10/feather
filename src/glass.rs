@@ -78,13 +78,13 @@ pub unsafe fn make() {
 pub const WM_GLASS: u32 = WM_APP + 30;
 
 // ---------------------------------------------------------------- fonts
-/// Weight 0 is the symbol font.
+/// Weight 0 is the symbol font, 1 the one with letters of one width.
 static mut FONTS: Vec<(i32, i32, HFONT)> = vec![];
 pub unsafe fn font(size: i32, weight: i32) -> HFONT {
     if let Some(f) = FONTS.iter().find(|f| f.0 == size && f.1 == weight) { return f.2; }
     let new = GetFileAttributesW(z(&join(&env("WINDIR"), &u("Fonts\\SegUIVar.ttf"))).as_ptr()) != INVALID_FILE_ATTRIBUTES;
-    let name = match (weight, new) { (0, _) => crate::bar::glyphs(), (600, true) => "Segoe UI Variable Text Semibold", (600, _) => "Segoe UI Semibold", (_, true) => "Segoe UI Variable Text", _ => "Segoe UI" };
-    let f = CreateFontW(-size, 0, 0, 0, if weight == 0 { 400 } else { weight }, 0, 0, 0, DEFAULT_CHARSET as _, 0, 0, ANTIALIASED_QUALITY as _, 0, uz(name).as_ptr()); FONTS.push((size, weight, f)); f
+    let name = match (weight, new) { (0, _) => crate::bar::glyphs(), (1, _) => "Consolas", (600, true) => "Segoe UI Variable Text Semibold", (600, _) => "Segoe UI Semibold", (_, true) => "Segoe UI Variable Text", _ => "Segoe UI" };
+    let f = CreateFontW(-size, 0, 0, 0, if weight < 2 { 400 } else { weight }, 0, 0, 0, DEFAULT_CHARSET as _, 0, 0, ANTIALIASED_QUALITY as _, 0, uz(name).as_ptr()); FONTS.push((size, weight, f)); f
 }
 /// After the scale of the screen has changed.
 pub unsafe fn drop_fonts() { for f in FONTS.drain(..) { DeleteObject(f.2 as _); } }

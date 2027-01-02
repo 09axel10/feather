@@ -3,7 +3,7 @@
 use crate::{bar::{fill, rc}, clips, fs, glass::pal, rt::*, ui};
 use windows_sys::Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, System::{LibraryLoader::*, SystemInformation::GetLocalTime}, UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*}};
 
-struct Shot { h: HWND, dc: HDC, dim: HDC, px: *mut u32, w: i32, g: i32, at: POINT, from: Option<POINT>, wins: Vec<RECT>, colour: bool, words: bool, ruler: bool, over: POINT, mark: Option<RECT>, tool: u8, done: Vec<Mark>, ink: usize, typing: bool, now: Vec<POINT> }
+struct Shot { h: HWND, dc: HDC, dim: HDC, px: *mut u32, w: i32, g: i32, at: POINT, from: Option<POINT>, wins: Vec<RECT>, colour: bool, words: bool, ruler: bool, film: bool, over: POINT, mark: Option<RECT>, tool: u8, done: Vec<Mark>, ink: usize, typing: bool, now: Vec<POINT> }
 static mut S: *mut Shot = null_mut();
 pub unsafe fn dib(w: i32, h: i32) -> (HDC, *mut u32) { let mut i: BITMAPINFO = zeroed(); i.bmiHeader.biSize = 40; i.bmiHeader.biWidth = w; i.bmiHeader.biHeight = -h; i.bmiHeader.biPlanes = 1; i.bmiHeader.biBitCount = 32; let mut p = null_mut(); let dc = CreateCompatibleDC(null_mut()); let b = CreateDIBSection(null_mut(), &i, DIB_RGB_COLORS, &mut p, null_mut(), 0); SelectObject(dc, b as _); (dc, p as _) }
 /// How far it is from the pointer, each way, until the colour changes: the room between two lines, or the size of a button.
@@ -55,13 +55,15 @@ unsafe fn paint(s: &Shot, dc: HDC) {
             strokes(s, m, &r); let b = buttons(s, &r); fill(m, b, 0x1b1311); for (i, g) in TOOLS.iter().enumerate() { let q = rc(b.left + i as i32 * 44, b.top, b.left + (i as i32 + 1) * 44, b.bottom); if i == s.tool as usize { fill(m, rc(q.left + 4, q.top + 4, q.right - 4, q.bottom - 4), 0x4a3a34); } crate::bar::text(m, crate::glass::font(18, 0), &[*g], q, if i == 5 { INKS[s.ink] } else if i == s.tool as usize { line } else { 0xffffff }, DT_SINGLELINE | DT_VCENTER | DT_CENTER); }
             BitBlt(dc, 0, 0, s.w, s.g, m, 0, 0, SRCCOPY); let b = GetCurrentObject(m, OBJ_BITMAP as u32); DeleteDC(m); DeleteObject(b); return;
         }
-        let t = if s.words { u("Copies the text in here") } else { u(&format!("{} x {}   Shift: draw on it", r.right - r.left, r.bottom - r.top)) }; let y = if r.top > 34 { r.top - 32 } else { r.top + 6 }; let l = r.left.max(0); fill(m, rc(l, y, l + 230, y + 26), 0x1b1311); crate::bar::text(m, crate::glass::font(13, 600), &t, rc(l + 10, y, l + 228, y + 26), 0xffffff, DT_SINGLELINE | DT_VCENTER); }
+        let t = if s.words { u("Copies the text in here") } else if s.film { u(&format!("{} x {}   Records in here", r.right - r.left, r.bottom - r.top)) } else { u(&format!("{} x {}   Shift: draw on it", r.right - r.left, r.bottom - r.top)) }; let y = if r.top > 34 { r.top - 32 } else { r.top + 6 }; let l = r.left.max(0); fill(m, rc(l, y, l + 230, y + 26), 0x1b1311); crate::bar::text(m, crate::glass::font(13, 600), &t, rc(l + 10, y, l + 228, y + 26), 0xffffff, DT_SINGLELINE | DT_VCENTER); }
     BitBlt(dc, 0, 0, s.w, s.g, m, 0, 0, SRCCOPY); let b = GetCurrentObject(m, OBJ_BITMAP as u32); DeleteDC(m); DeleteObject(b);
 }
+/// Where pictures of the screen go.
+pub unsafe fn folder() -> W { let mut b: *mut u16 = null_mut(); if cfg!(feature = "hidden-desktop-tests") || SHGetKnownFolderPath(&FOLDERID_Pictures, 0, null_mut(), &mut b) < 0 { join(&env("APPDATA"), &u("Feather")) } else { let d = from_ptr(b); join(&d, &u("Screenshots")) } }
 unsafe fn take(s: &mut Shot, r: RECT) {
-    let r = rc(r.left.max(0), r.top.max(0), r.right.min(s.w), r.bottom.min(s.g)); let (w, h) = (r.right - r.left, r.bottom - r.top); if w < 1 || h < 1 { return; } typed(s); strokes(s, s.dc, &r); GdiFlush(); let mut v = Vec::with_capacity((w * h) as usize); for y in r.top..r.bottom { v.extend(core::slice::from_raw_parts(s.px.add((y * s.w + r.left) as usize), w as usize).iter().map(|c| c | 0xff00_0000)); } ShowWindow(s.h, SW_HIDE);
+    let r = rc(r.left.max(0), r.top.max(0), r.right.min(s.w), r.bottom.min(s.g)); let (w, h) = (r.right - r.left, r.bottom - r.top); if w < 1 || h < 1 { return; } if s.film { s.mark = Some(r); ShowWindow(s.h, SW_HIDE); return; } typed(s); strokes(s, s.dc, &r); GdiFlush(); let mut v = Vec::with_capacity((w * h) as usize); for y in r.top..r.bottom { v.extend(core::slice::from_raw_parts(s.px.add((y * s.w + r.left) as usize), w as usize).iter().map(|c| c | 0xff00_0000)); } ShowWindow(s.h, SW_HIDE);
     if s.words { match crate::ocr::read(w, h, &v) { None => crate::ocr::missing(), Some(t) if t.is_empty() => say(6), Some(t) => { ui::clip_text(s.h, &t); say(4); } } return; }
-    clips::put_image(s.h, w, h, &v); let mut t = zeroed(); GetLocalTime(&mut t); let mut b: *mut u16 = null_mut(); let dir = if cfg!(feature = "hidden-desktop-tests") || SHGetKnownFolderPath(&FOLDERID_Pictures, 0, null_mut(), &mut b) < 0 { join(&env("APPDATA"), &u("Feather")) } else { let d = from_ptr(b); join(&d, &u("Screenshots")) };
+    clips::put_image(s.h, w, h, &v); let mut t = zeroed(); GetLocalTime(&mut t); let dir = folder();
     fs::write(&join(&dir, &u(&format!("Screenshot {:04}-{:02}-{:02} {:02}{:02}{:02}.png", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond))), &clips::png(w, h, &v)); say(1);
 }
 unsafe fn tell(s: &Shot) { let r = measured(s).0; ui::clip_text(s.h, &u(&format!("{} x {}", r.right - r.left, r.bottom - r.top))); say(7); }
@@ -73,7 +75,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_MOUSEMOVE => { s.over = p; if s.mark.is_some() { if s.now.is_empty() { return 0; } if s.tool > 0 { s.now.truncate(1); } s.now.push(p); } InvalidateRect(h, null(), 0); }
         WM_LBUTTONDOWN => if let Some(r) = s.mark { if !press(s, r, p) { DestroyWindow(h); } } else if !s.colour { s.from = Some(p); SetCapture(h); },
         WM_LBUTTONUP if s.mark.is_some() => if !s.now.is_empty() { ReleaseCapture(); let v = core::mem::take(&mut s.now); s.done.push(Mark { tool: s.tool, ink: s.ink, at: v, text: vec![] }); InvalidateRect(h, null(), 0); },
-        WM_LBUTTONUP if !s.colour && !s.words && !s.ruler && w & 4 != 0 => { s.over = p; ReleaseCapture(); let r = area(s); s.mark = Some(rc(r.left.max(0), r.top.max(0), r.right.min(s.w), r.bottom.min(s.g))); InvalidateRect(h, null(), 0); }
+        WM_LBUTTONUP if !s.colour && !s.words && !s.ruler && !s.film && w & 4 != 0 => { s.over = p; ReleaseCapture(); let r = area(s); s.mark = Some(rc(r.left.max(0), r.top.max(0), r.right.min(s.w), r.bottom.min(s.g))); InvalidateRect(h, null(), 0); }
         WM_LBUTTONUP => { s.over = p; if s.colour { ui::clip_text(h, &u(&hex(s).1)); say(2); } else if s.ruler { ReleaseCapture(); tell(s); } else { ReleaseCapture(); take(s, area(s)); } DestroyWindow(h); }
         WM_RBUTTONUP => { DestroyWindow(h); }
         WM_CHAR if s.typing => { if w >= 32 { if let Some(m) = s.done.last_mut() { m.text.push(w as u16); } InvalidateRect(h, null(), 0); } }
@@ -83,14 +85,16 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_DESTROY => PostQuitMessage(0), _ => return DefWindowProcW(h, m, w, l),
     } 0
 }
-/// `--shot [seconds to wait]`, `--colour`, `--words` and `--ruler`: 0 to 3.
+/// `--shot [seconds to wait]`, `--colour`, `--words` `--ruler` and `--gif`: 0 to 4.
 pub unsafe fn run(what: u8, wait: u32) {
-    let (colour, words, ruler) = (what == 1, what == 2, what == 3);
+    let (colour, words, ruler, film) = (what == 1, what == 2, what == 3, what == 4); if film && crate::rec::running() { return; }
     windows_sys::Win32::System::Threading::Sleep(wait.min(60) * 1000);     windows_sys::Win32::System::Threading::Sleep(if cfg!(feature = "hidden-desktop-tests") { 0 } else { 180 }); let at = POINT { x: GetSystemMetrics(SM_XVIRTUALSCREEN), y: GetSystemMetrics(SM_YVIRTUALSCREEN) }; let (w, g) = (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
     let sc = GetDC(null_mut()); let (dc, px) = dib(w, g); BitBlt(dc, 0, 0, w, g, sc, at.x, at.y, SRCCOPY | CAPTUREBLT); let t = env("FEATHER_SCREEN"); if cfg!(feature = "hidden-desktop-tests") && !t.is_empty() { let b = LoadImageW(null_mut(), z(&t).as_ptr(), IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE); let c = CreateCompatibleDC(dc); SelectObject(c, b as _); BitBlt(dc, 0, 0, w, g, c, 0, 0, SRCCOPY); } ReleaseDC(null_mut(), sc); GdiFlush(); let (dim, q) = if colour || ruler { (null_mut(), null_mut()) } else { dib(w, g) }; if !q.is_null() { for i in 0..(w * g) as usize { let c = *px.add(i); *q.add(i) = (c & 0xfefefe) >> 1; } }
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> i32 { let mut c = 0u32; DwmGetWindowAttribute(h, DWMWA_CLOAKED as u32, &mut c as *mut _ as _, 4); if IsWindowVisible(h) != 0 && IsIconic(h) == 0 && c == 0 && GetWindowLongW(h, GWL_EXSTYLE) as u32 & (WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE) == 0 { let mut r: RECT = zeroed(); if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS as u32, &mut r as *mut _ as _, 16) >= 0 && r.right - r.left > 20 { (*(l as *mut Vec<RECT>)).push(r); } } 1 }
     let mut wins: Vec<RECT> = vec![]; EnumWindows(Some(each), &mut wins as *mut _ as isize); for r in &mut wins { OffsetRect(r, -at.x, -at.y); }
-    let mut over = zeroed(); GetCursorPos(&mut over); over.x -= at.x; over.y -= at.y; S = Box::into_raw(Box::new(Shot { h: null_mut(), dc, dim, px, w, g, at, from: None, wins, colour, words, ruler, over, mark: None, tool: 0, done: vec![], ink: 0, typing: false, now: vec![] }));
+    let mut over = zeroed(); GetCursorPos(&mut over); over.x -= at.x; over.y -= at.y; S = Box::into_raw(Box::new(Shot { h: null_mut(), dc, dim, px, w, g, at, from: None, wins, colour, words, ruler, film, over, mark: None, tool: 0, done: vec![], ink: 0, typing: false, now: vec![] }));
     plain_typing(); let c = uz("FeatherShot"); let mut wc: WNDCLASSW = zeroed(); wc.lpfnWndProc = Some(proc); wc.hInstance = GetModuleHandleW(null()); wc.lpszClassName = c.as_ptr(); wc.hCursor = LoadCursorW(null_mut(), IDC_CROSS); RegisterClassW(&wc); let s = &mut *S; s.h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, c.as_ptr(), null(), WS_POPUP, s.at.x, s.at.y, w, g, null_mut(), null_mut(), null_mut(), null());
     ShowWindow(s.h, SW_SHOW); SetForegroundWindow(s.h); let mut m: MSG = zeroed(); while GetMessageW(&mut m, null_mut(), 0, 0) > 0 { TranslateMessage(&m); DispatchMessageW(&m); }
+    // The frozen screen is not needed while it records.
+    if film { if let Some(mut r) = s.mark { for d in [s.dc, s.dim] { let b = GetCurrentObject(d, OBJ_BITMAP as u32); DeleteDC(d); DeleteObject(b); } OffsetRect(&mut r, s.at.x, s.at.y); crate::rec::run(r); } }
 }

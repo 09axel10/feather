@@ -102,6 +102,12 @@ Ctrl+Plus / Minus\tLarger, smaller letters\t
 Click\tCopy the size shown\tIt reaches to where the colour changes
 Drag\tMeasure from one point to another\t
 Esc\tStop\t
+#Comparing two texts
+N / P	Next, previous difference	F8 and Shift+F8 do the same
+Left / Right	Move along long lines	
+F5	Read both files again	
+#Recording a GIF
+Drag, or click a window	Record that part of the screen	Click the small bar with the red dot to stop; 10 minutes at most
 #Screenshot
 Enter\tTake all, or what is marked\t
 Arrow keys\tMove the mouse by one dot\t

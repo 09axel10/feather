@@ -58,6 +58,8 @@ pub const WM_OPTIONS: u32 = WM_APP + 28;
 const WM_SET: u32 = WM_APP + 47;
 const WM_HELP: u32 = WM_APP + 46;
 pub const WM_SAY: u32 = WM_APP + 29;
+/// Tests have no sound to change: shows a level, with `l` = 1 for muted.
+#[cfg(feature = "hidden-desktop-tests")] const WM_LEVEL: u32 = WM_APP + 61;
 const WM_CLIPS: u32 = WM_APP + 25;
 const WM_QUICK: u32 = WM_APP + 26;
 const WM_HOME: u32 = WM_APP + 27;
@@ -242,6 +244,9 @@ unsafe fn measure() {
     // Free space changes slowly: every fifth time will do.
     static mut TURN: u32 = 0; TURN += 1; if s.disk.1 != 0 && TURN % 5 != 0 { return; }
     let (mut free, mut total) = (0u64, 0u64); windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(z(&join(&env("SystemDrive"), &[])).as_ptr(), &mut free, &mut total, null_mut()); s.disk = ((free * 100 / total.max(1)) as u32, free);
+    // Said once, and again only after there was room in between.
+    static mut TOLD: bool = false; if cfg!(feature = "hidden-desktop-tests") { if env("FEATHER_FULL").is_empty() { return; } (free, total) = (3 << 30, 200 << 30); } let few = total > 0 && (free < 2 << 30 || free < 10 << 30 && free * 100 / total < 5);
+    if few && !TOLD { announce(0xEDA2, &format!("Drive {} is almost full: {} left", String::from_utf16_lossy(&env("SystemDrive")), size_text(free)), 10_000); TOLD = true; } else if free > 12 << 30 || !few && total < 40 << 30 { TOLD = false; }
 }
 /// Whether Windows sees a way to the internet. Small: one question to a library that is let go again.
 unsafe fn connected() -> bool { use windows_sys::Win32::System::LibraryLoader::*; let m = LoadLibraryExW(uz("iphlpapi.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32); if m.is_null() { return true; } let r = GetProcAddress(m, b"GetNetworkConnectivityHint\0".as_ptr()).is_none_or(|f| { let mut h = [0u32; 3]; core::mem::transmute::<_, unsafe extern "system" fn(*mut u32) -> u32>(f)(h.as_mut_ptr()) != 0 || h[0] > 2 }); FreeLibrary(m); r }
@@ -477,7 +482,13 @@ unsafe fn hotkey(id: usize, k: u32) {
 unsafe fn volume(by: i32) {
     windows_sys::Win32::System::Com::CoInitializeEx(null(), 2);
     if let Some((v, _)) = panel::volume() { if by == 0 { panel::toggle_mute(); } else { panel::set_volume(v + by); } }
-    if let Some((v, m)) = panel::volume() { note(if m { 0xE74F } else { 0xE767 }, &if m { String::from("Muted") } else { format!("{}%", v) }, Some(if m { 0 } else { v }), 1500); }
+    if let Some((v, m)) = panel::volume() { level(v, m); }
+}
+/// In the pill, and low in the middle of the screen if no taskbar can be seen there.
+unsafe fn level(v: i32, m: bool) {
+    let (g, t, v) = (if m { 0xE74F } else { 0xE767 }, if m { String::from("Muted") } else { format!("{}%", v) }, if m { 0 } else { v }); note(g, &t, Some(v), 1500);
+    let mut p = zeroed(); GetCursorPos(&mut p); let m = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST); if st().bars.iter().any(|b| b.mon == m && !b.hidden) { return; }
+    let mut i: MONITORINFO = zeroed(); i.cbSize = size_of::<MONITORINFO>() as u32; GetMonitorInfoW(m, &mut i); let dpi = st().bars.iter().find(|b| b.mon == m).or(st().bars.first()).map_or(96, |b| b.dpi); tip::level(g, &u(&t), v, i.rcMonitor, dpi);
 }
 /// The windows behind the button that stands for `h`.
 fn mates(b: &Bar, h: HWND) -> &[HWND] { b.groups.iter().find(|g| g.1[0] == h).map_or(&[], |g| &g.1) }
@@ -525,7 +536,7 @@ pub unsafe fn perform(what: &[u16]) {
     let s = st(); let w = String::from_utf16_lossy(what); if matches!(w.as_str(), "lock" | "dark") && crate::settings::done(&w) { return; }
     match w.as_str() {
         "start" => start_menu(), "windows" => if s.shell { close_popups(); tip::hide(); switch::view(); } else { win(VK_TAB) }, "desktop" => if s.shell { show_desktop() } else { win(68) }, "quick" => show_panel("quick"), "home" => show_panel("home"), "clips" => show_clips(),
-        "files" => extras::open(""), "seek" => extras::open("--seek"), "tasks" => extras::open("--tasks"), "shot" => extras::open("--shot"), "edit" => extras::open("--edit"), "qr" => extras::open("--qr"), "ruler" => extras::open("--ruler"), "watch" => stopwatch(), "colour" => extras::open("--colour"), "lock" => crate::start::power_do(1), "dark" => { DefWindowProcW(s.main, WM_SYSCOMMAND, SC_MONITORPOWER as usize, 2); } _ => {}
+        "files" => extras::open(""), "seek" => extras::open("--seek"), "tasks" => extras::open("--tasks"), "shot" => extras::open("--shot"), "film" => extras::open("--gif"), "edit" => extras::open("--edit"), "qr" => extras::open("--qr"), "ruler" => extras::open("--ruler"), "watch" => stopwatch(), "colour" => extras::open("--colour"), "lock" => crate::start::power_do(1), "dark" => { DefWindowProcW(s.main, WM_SYSCOMMAND, SC_MONITORPOWER as usize, 2); } _ => {}
     }
 }
 unsafe extern "system" fn keys(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -675,6 +686,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_COPYDATA => { let c = &*(l as *const windows_sys::Win32::System::DataExchange::COPYDATASTRUCT); if c.dwData == 0xFEA1 && s.music && c.cbData < 4000 { let t = if c.cbData < 4 { &[][..] } else { core::slice::from_raw_parts(c.lpData as *const u16, c.cbData as usize / 2) }; s.player = w as u32; s.playing = t.first() == Some(&1); s.song = t.get(1..).map_or(vec![], |t| t.to_vec()); layout(); SetTimer(h, T_MOVE, 10, None); return 1; } if c.dwData == crate::tools::LEVELS && c.cbData > 2 && c.cbData < 1000 { let t = core::slice::from_raw_parts(c.lpData as *const u16, c.cbData as usize / 2); let (l, n) = (t[0], t[1..].to_vec()); HEARD = true; if l >= 30 { s.low.retain(|x| *x != n); } else if l <= 15 && !s.low.contains(&n) { announce(0xE851, &format!("{}: {}% left", String::from_utf16_lossy(&n), l), 10_000); s.low.push(n); } return 1; } }
         WM_CLIPBOARDUPDATE => if s.clip { SetTimer(h, T_CLIP, 200, None); },
         WM_OPTIONS => { let now = || { let s = st(); (s.hide, s.top, s.roomy, s.look.scale, s.mons.clone()) }; let (was, song, clip, secs) = (now(), s.music, s.clip, s.secs); glass::ask_thrift(); options(); extras::options(h); if extras::places_on() { refresh(); } meters(); if s.net { traffic(); } if s.music && !song { sing(); } if !s.clip && clip { clips::forget(); } if s.secs && !secs { second(); } glass::reload(); if now() != was { s.fights = 0; SetTimer(h, T_SCREENS, 10, None); } s.pill = pill_width(96) as f32; layout(); }
+        #[cfg(feature = "hidden-desktop-tests")] WM_LEVEL => level(w as i32, l == 1),
+        WM_SAY if w == 8 => note(0xE714, "Recording saved and copied", None, 2800),
         WM_SAY if w == 3 => { if l < 0 { note(0xE74F, "No sound from this app", None, 1500); } else { note(0xE767, &format!("App {}%", l), Some(l as i32), 1500); } }
         WM_SAY if w == 4 || w == 6 => note(0xE8D2, if w == 4 { "Text copied" } else { "No text found there" }, None, 2800),
         WM_SAY if w == 7 => note(0xED5E, "Size copied", None, 2500),
