@@ -11,7 +11,7 @@ pub unsafe fn open(p: &[u16]) { let mut l = cat(&[&[34], &exe(), &u("\" --view \
 
 /// `w`, `h`: of these pixels; `iw`, `ih`: of the picture itself, already turned.
 struct Img { w: i32, h: i32, iw: i32, ih: i32, px: Vec<u32>, gen: u32 }
-struct View { h: HWND, dir: W, names: Vec<W>, at: usize, img: Option<Img>, bad: bool, turn: u8, zoom: f32, off: (f32, f32), grab: Option<(i32, i32)>, tools: bool, hot: usize, track: bool, full: Option<WINDOWPLACEMENT>, asked: bool, font: HFONT, text: HFONT, dpi: i32, strip: bool, small: BTreeMap<W, Option<(i32, i32, Vec<u32>)>>, busy: bool, show: bool, cut: bool, crop: Option<[f32; 4]>, from: Option<(f32, f32, bool)>, facts: bool, lines: Vec<W> }
+struct View { h: HWND, dir: W, names: Vec<W>, at: usize, img: Option<Img>, bad: bool, turn: u8, zoom: f32, off: (f32, f32), grab: Option<(i32, i32)>, tools: bool, hot: usize, track: bool, full: Option<WINDOWPLACEMENT>, asked: bool, font: HFONT, text: HFONT, dpi: i32, strip: bool, small: BTreeMap<W, Option<(i32, i32, Vec<u32>)>>, busy: bool, show: bool, cut: bool, crop: Option<[f32; 4]>, from: Option<(f32, f32, bool)>, facts: bool, lines: Vec<W>, film: Option<Film>, still: bool }
 static mut V: *mut View = null_mut();
 static GEN: AtomicU32 = AtomicU32::new(0);
 const WM_IMG: u32 = WM_APP + 1;
@@ -45,6 +45,35 @@ unsafe fn decode(path: &[u16], mw: i32, mh: i32, turn: u8) -> Option<Img> {
     if !clear { for c in &mut px { let a = 255 - (*c >> 24); if a != 0 { let b = (BACK & 255) * a / 255; *c += b << 16 | b << 8 | b; *c |= 0xff00_0000; } } }
     let (px, w, h) = turned(px, w, h, t, flip); let (px, w, h) = turned(px, w, h, 0, flop); let (iw, ih) = if t & 1 == 1 { (ih, iw) } else { (iw, ih) }; Some(Img { w, h, iw: iw as i32, ih: ih as i32, px, gen: 0 })
 }
+/// A moving GIF. Only the picture that is seen exists in full; the next one is made from it when it is due. The file is read into memory, so it can be deleted meanwhile.
+struct Film { f: P, s: P, d: P, _b: Vec<u8>, n: u32, at: u32, w: i32, h: i32, px: Vec<u32>, back: Vec<u32>, last: [i32; 4], how: u32 }
+impl Drop for Film { fn drop(&mut self) { unsafe { for p in [self.d, self.s, self.f] { if !p.is_null() { release(p); } } } } }
+/// A number a GIF says about itself or one of its pictures.
+unsafe fn said(from: P, slot: usize, what: &str) -> u32 {
+    let mut q = null_mut(); if vt::<unsafe extern "system" fn(P, *mut P) -> i32>(from, slot)(from, &mut q) < 0 { return 0; } let mut v = [0u64; 3]; let r = vt::<unsafe extern "system" fn(P, *const u16, *mut u64) -> i32>(q, 5)(q, uz(what).as_ptr(), v.as_mut_ptr()); release(q); if r < 0 { return 0; }
+    match v[0] as u16 { 17 => v[1] as u8 as u32, 18 => v[1] as u16 as u32, _ => { StructuredStorage::PropVariantClear(v.as_mut_ptr() as _); 0 } }
+}
+impl Film {
+    unsafe fn open(p: &[u16]) -> Option<Film> {
+        const CLASS: windows_sys::core::GUID = guid(0xCACAF262, 0x9370, 0x4615, [0xA1, 0x3B, 0x9F, 0x55, 0x39, 0xDA, 0x4C, 0x0A]); const IID: windows_sys::core::GUID = guid(0xEC5EC8A9, 0xC395, 0x4314, [0x9C, 0x77, 0x54, 0xD7, 0xA9, 0x35, 0xFF, 0x70]); let b = fs::read(p, 256 << 20)?; if !b.starts_with(b"GIF8") { return None; }
+        let mut m = Film { f: null_mut(), s: null_mut(), d: null_mut(), _b: b, n: 0, at: 0, w: 0, h: 0, px: vec![], back: vec![], last: [0; 4], how: 0 }; if CoCreateInstance(&CLASS, null_mut(), CLSCTX_INPROC_SERVER, &IID, &mut m.f) < 0 { return None; }
+        if vt::<unsafe extern "system" fn(P, *mut P) -> i32>(m.f, 14)(m.f, &mut m.s) < 0 || vt::<unsafe extern "system" fn(P, *const u8, u32) -> i32>(m.s, 16)(m.s, m._b.as_ptr(), m._b.len() as u32) < 0 || vt::<unsafe extern "system" fn(P, P, *const c_void, u32, *mut P) -> i32>(m.f, 4)(m.f, m.s, null(), 0, &mut m.d) < 0 { return None; }
+        if vt::<unsafe extern "system" fn(P, *mut u32) -> i32>(m.d, 12)(m.d, &mut m.n) < 0 || m.n < 2 { return None; } (m.w, m.h) = (said(m.d, 8, "/logscrdesc/Width") as i32, said(m.d, 8, "/logscrdesc/Height") as i32); if m.w < 1 || m.h < 1 || m.w as i64 * m.h as i64 > 40_000_000 { return None; } m.px = vec![0; m.w as usize * m.h as usize]; Some(m)
+    }
+    /// Draws the next picture over the last one; how long it stays, in milliseconds.
+    unsafe fn next(&mut self) -> Option<u32> {
+        const PBGRA: windows_sys::core::GUID = guid(0x6FDDC324, 0x4E03, 0x4BFE, [0xB1, 0x85, 0x3D, 0x77, 0x76, 0x8D, 0xC9, 0x10]); struct Own(P); impl Drop for Own { fn drop(&mut self) { unsafe { release(self.0); } } } let w = self.w as usize;
+        if self.at == 0 { self.px.fill(0); } else if self.how == 2 { let [l, t, r, b] = self.last; for y in t..b { self.px[y as usize * w + l as usize..y as usize * w + r as usize].fill(0); } } else if self.how == 3 && self.back.len() == self.px.len() { self.px.copy_from_slice(&self.back); }
+        let mut p = null_mut(); if vt::<unsafe extern "system" fn(P, u32, *mut P) -> i32>(self.d, 13)(self.d, self.at, &mut p) < 0 { return None; } let f = Own(p); let (mut iw, mut ih) = (0u32, 0u32); if vt::<Size>(f.0, 3)(f.0, &mut iw, &mut ih) < 0 || iw == 0 || ih == 0 || iw > 65535 || ih > 65535 || iw as u64 * ih as u64 > 40_000_000 { return None; }
+        let (l, t) = (said(f.0, 8, "/imgdesc/Left") as i32, said(f.0, 8, "/imgdesc/Top") as i32); self.how = said(f.0, 8, "/grctlext/Disposal"); let wait = said(f.0, 8, "/grctlext/Delay"); if self.how == 3 { self.back.clone_from(&self.px); } else { self.back = vec![]; }
+        let mut p = null_mut(); if vt::<unsafe extern "system" fn(P, *mut P) -> i32>(self.f, 10)(self.f, &mut p) < 0 { return None; } let c = Own(p); if vt::<unsafe extern "system" fn(P, P, *const windows_sys::core::GUID, i32, P, f64, i32) -> i32>(c.0, 8)(c.0, f.0, &PBGRA, 0, null_mut(), 0.0, 0) < 0 { return None; }
+        let mut q = vec![0u32; iw as usize * ih as usize]; if vt::<unsafe extern "system" fn(P, *const c_void, u32, u32, *mut u8) -> i32>(c.0, 7)(c.0, null(), iw * 4, (q.len() * 4) as u32, q.as_mut_ptr() as _) < 0 { return None; }
+        let (r, b) = ((l + iw as i32).min(self.w), (t + ih as i32).min(self.h)); self.last = [l.min(r), t.min(b), r, b]; for y in t..b { let o = &mut self.px[y as usize * w..][..w]; let s = &q[(y - t) as usize * iw as usize..]; for x in l..r { let c = s[(x - l) as usize]; if c >> 24 != 0 { o[x as usize] = c; } } }
+        self.at = (self.at + 1) % self.n; Some(if wait < 2 { 100 } else { wait * 10 })
+    }
+    /// The picture that is seen, turned like the window shows it. `clear`: what is see-through stays so.
+    fn seen(&self, turn: u8, clear: bool, gen: u32) -> Img { let mut px = self.px.clone(); if !clear { for c in &mut px { if *c >> 24 == 0 { *c = 0xff00_0000 | BACK; } } } let (px, w, h) = turned(px, self.w, self.h, turn & 3, false); let (px, w, h) = turned(px, w, h, 0, turn & 4 != 0); Img { w, h, iw: w, ih: h, px, gen } }
+}
 /// Writes a part of a picture as JPG or PNG, row by row.
 unsafe fn encode(path: &[u16], jpg: bool, i: &Img, r: [i32; 4]) -> bool {
     use windows_sys::core::GUID; const CLASS: GUID = guid(0xCACAF262, 0x9370, 0x4615, [0xA1, 0x3B, 0x9F, 0x55, 0x39, 0xDA, 0x4C, 0x0A]); const IID: GUID = guid(0xEC5EC8A9, 0xC395, 0x4314, [0x9C, 0x77, 0x54, 0xD7, 0xA9, 0x35, 0xFF, 0x70]); const JPG: GUID = guid(0x19E4A5AA, 0x5662, 0x4FC5, [0xA0, 0xC0, 0x17, 0x58, 0x02, 0x8E, 0x10, 0x57]); const PNG: GUID = guid(0x1B7CFAF4, 0x713F, 0x473C, [0xBB, 0xCD, 0x61, 0x37, 0x42, 0x5F, 0xAE, 0xAF]);
@@ -72,11 +101,18 @@ impl View {
         else { let (mut a, mut b) = (a.clamp(0.0, iw), b.clamp(0.0, ih)); if GetKeyState(16) < 0 { let d = (a - fx).abs().min((b - fy).abs()); a = if a < fx { fx - d } else { fx + d }; b = if b < fy { fy - d } else { fy + d }; } self.crop = Some([fx.min(a), fy.min(b), fx.max(a), fy.max(b)]); }
         self.title(); InvalidateRect(self.h, null(), 0);
     }
+    /// The next picture of a moving GIF.
+    unsafe fn play(&mut self) {
+        KillTimer(self.h, 4); let Some(m) = &mut self.film else { return }; if self.still || self.cut || IsIconic(self.h) != 0 { SetTimer(self.h, 4, 250, None); return; }
+        match m.next() { Some(t) => { SetTimer(self.h, 4, t, None); self.img = Some(m.seen(self.turn, false, GEN.load(SeqCst))); self.asked = true; InvalidateRect(self.h, null(), 0); } None => self.film = None }
+    }
+    /// The picture in its full size, as it is turned; of a moving one what is seen now.
+    unsafe fn full(&self, clear: bool) -> Option<Img> { match &self.film { Some(m) => Some(m.seen(self.turn, clear, 0)), None => decode(&self.path(), i32::MAX, i32::MAX, self.turn | if clear { 8 } else { 0 }) } }
     /// Saves what is seen, or the marked part, next to the picture, and shows it.
     unsafe fn save(&mut self) {
         let p = self.path(); let Some((iw, ih)) = self.img.as_ref().map(|i| (i.iw, i.ih)) else { return }; let c = self.part().unwrap_or([0, 0, iw, ih]); let jpg = ["jpg", "jpeg", "jfif", "heic", "heif", "avif"].iter().any(|e| is(ext(&p), e)); let n = base(&p); let n = &n[..n.len() - ext(n).len() - 1];
         let to = helper::unique(&self.dir, n, &format!(" ({}).{}", if self.cut { "cut" } else { "copy" }, if jpg { "jpg" } else { "png" })); let old = SetCursor(LoadCursorW(null_mut(), IDC_WAIT));
-        let done = decode(&p, i32::MAX, i32::MAX, self.turn | if jpg { 0 } else { 8 }).is_some_and(|i| { let (x, y) = (i.w as f32 / iw as f32, i.h as f32 / ih as f32); let r = [(c[0] as f32 * x) as i32, (c[1] as f32 * y) as i32, ((c[2] as f32 * x + 0.5) as i32).min(i.w), ((c[3] as f32 * y + 0.5) as i32).min(i.h)]; encode(&to, jpg, &i, r) }); SetCursor(old);
+        let done = self.full(!jpg).is_some_and(|i| { let (x, y) = (i.w as f32 / iw as f32, i.h as f32 / ih as f32); let r = [(c[0] as f32 * x) as i32, (c[1] as f32 * y) as i32, ((c[2] as f32 * x + 0.5) as i32).min(i.w), ((c[3] as f32 * y + 0.5) as i32).min(i.h)]; encode(&to, jpg, &i, r) }); SetCursor(old);
         if !done { windows_sys::Win32::Storage::FileSystem::DeleteFileW(lp(&to).as_ptr()); SetWindowTextW(self.h, uz("It could not be saved in this folder").as_ptr()); return; } self.names.insert(self.at + 1, base(&to).to_vec()); let at = self.at + 1; self.step(at);
     }
     /// What the camera noted.
@@ -102,13 +138,14 @@ impl View {
         match k { 1 => self.act("copy"), 2 => { ui::clip_put(self.h, &[p], false); } 3 => self.slides(true), 4 => self.act("strip"), 5 => if !TEST { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, lp(&p).as_ptr() as _, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE); }, 6 => self.act("folder"), 7 => self.act("cut"), 8 => self.act("mirror"), 9 => self.save(), 10 => self.act("facts"), _ => {} }
     }
     unsafe fn load(&mut self, whole: bool) {
+        if let Some(m) = &self.film { self.img = Some(m.seen(self.turn, false, GEN.load(SeqCst))); self.asked = true; self.title(); return; }
         let gen = GEN.fetch_add(1, SeqCst) + 1; let (p, t, h) = (self.path(), self.turn, self.h as usize); let (w, g) = if whole { (i32::MAX, i32::MAX) } else { self.area() }; self.asked = whole;
         spawn(move || { CoInitializeEx(null(), COINIT_MULTITHREADED as u32); let i = if GEN.load(SeqCst) == gen { decode(&p, w, g, t) } else { None }; CoUninitialize(); let b = Box::into_raw(Box::new(i.map(|mut i| { i.gen = gen; i }))); if PostMessageW(h as _, WM_IMG, gen as usize, b as isize) == 0 { drop(Box::from_raw(b)); } });
     }
     /// Screen pixels for one pixel of the picture.
     unsafe fn scale(&self) -> f32 { if self.zoom > 0.0 { return self.zoom; } let (w, h) = self.area(); self.img.as_ref().map_or(1.0, |i| (w as f32 / i.iw as f32).min(h as f32 / i.ih as f32).min(1.0)) }
     unsafe fn title(&self) { let t = if self.cut { match self.part() { Some(r) => u(&format!("{} x {}   Enter saves this part as a new picture, Esc stops", r[2] - r[0], r[3] - r[1])), None => u("Drag over the part to keep   Shift makes it square, Esc stops") } } else { match (&self.img, self.names.get(self.at)) { (Some(i), Some(n)) => cat(&[n, &u(&format!("   {} of {}   {} x {}   {}%", self.at + 1, self.names.len(), i.iw, i.ih, (self.scale() * 100.0 + 0.5) as i32))]), (None, Some(n)) => n.clone(), _ => u("Feather") } }; SetWindowTextW(self.h, z(&t).as_ptr()); }
-    unsafe fn step(&mut self, to: usize) { if self.names.is_empty() { DestroyWindow(self.h); return; } self.at = to.min(self.names.len() - 1); self.turn = 0; self.zoom = 0.0; self.off = (0.0, 0.0); self.bad = false; self.cut = false; self.crop = None; self.from = None; self.tell(); self.load(false); self.fill(); InvalidateRect(self.h, null(), 0); }
+    unsafe fn step(&mut self, to: usize) { if self.names.is_empty() { DestroyWindow(self.h); return; } self.at = to.min(self.names.len() - 1); self.turn = 0; self.zoom = 0.0; self.off = (0.0, 0.0); self.bad = false; self.cut = false; self.crop = None; self.from = None; self.film = None; self.still = false; KillTimer(self.h, 4); self.tell(); self.load(false); self.fill(); InvalidateRect(self.h, null(), 0); }
     unsafe fn next(&mut self, d: i32) { let n = self.names.len() as i32; if n > 0 { self.step(((self.at as i32 + d + n) % n) as usize); } }
     /// Zooms so that the point (x, y), counted from the middle, stays where it is.
     unsafe fn zoom(&mut self, k: f32, x: f32, y: f32) {
@@ -125,7 +162,7 @@ impl View {
             "facts" => { self.facts = !self.facts; self.tell(); InvalidateRect(self.h, null(), 0); }
             "turn" => { self.cut = false; self.crop = None; self.turn = self.turn & 4 | (self.turn + if self.turn & 4 != 0 { 3 } else { 1 }) & 3; if let Some(i) = self.img.take() { let (px, w, h) = turned(i.px, i.w, i.h, 1, false); self.img = Some(Img { w, h, iw: i.ih, ih: i.iw, px, gen: i.gen }); } self.zoom = 0.0; self.off = (0.0, 0.0); self.load(false); InvalidateRect(self.h, null(), 0); }
             "strip" => { self.strip = !self.strip; crate::ini::save("view.ini", &[("strip", u(if self.strip { "1" } else { "0" }))]); self.zoom = 0.0; self.off = (0.0, 0.0); if !self.strip { self.small.clear(); } self.load(false); self.fill(); InvalidateRect(self.h, null(), 0); }
-            "copy" => { let old = SetCursor(LoadCursorW(null_mut(), IDC_WAIT)); if let Some(i) = decode(&self.path(), i32::MAX, i32::MAX, self.turn) { crate::clips::put_image(self.h, i.w, i.h, &i.px); } SetCursor(old); }
+            "copy" => { let old = SetCursor(LoadCursorW(null_mut(), IDC_WAIT)); if let Some(i) = self.full(false) { crate::clips::put_image(self.h, i.w, i.h, &i.px); } SetCursor(old); }
             "folder" => { let p = self.path(); let mut l = cat(&[&[34], &exe(), &u("\" \""), &p, &[34, 0]]); crate::shell::launch(&mut l); }
             "delete" => { let p = self.path(); if !p.is_empty() { helper::run(self.h, "delete", &[p]); } }
             "full" => { if let Some(p) = self.full.take() { SetWindowLongW(self.h, GWL_STYLE, (WS_OVERLAPPEDWINDOW | WS_VISIBLE) as i32); SetWindowPlacement(self.h, &p); SetWindowPos(self.h, null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED); }
@@ -166,12 +203,13 @@ impl View {
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if V.is_null() || (*V).h.is_null() { return DefWindowProcW(h, m, w, l); } let v = &mut *V; let (x, y) = (l as i16 as i32, (l >> 16) as i16 as i32);
     match m {
-        WM_IMG => { let b = *Box::from_raw(l as *mut Option<Img>); if w as u32 == GEN.load(SeqCst) { let was = v.img.is_some(); v.bad = b.is_none(); if b.is_some() || !v.asked { v.img = b; } v.hold(); v.title(); InvalidateRect(h, null(), 0); let _ = was; } }
+        WM_IMG => { let b = *Box::from_raw(l as *mut Option<Img>); if w as u32 == GEN.load(SeqCst) { let was = v.img.is_some(); v.bad = b.is_none(); if b.is_some() || !v.asked { v.img = b; } if v.img.is_some() && v.film.is_none() && is(ext(&v.path()), "gif") { v.film = Film::open(&v.path()); v.play(); } v.hold(); v.title(); InvalidateRect(h, null(), 0); let _ = was; } }
         WM_SMALL => { let (n, i) = *Box::from_raw(l as *mut (W, Option<(i32, i32, Vec<u32>)>)); v.busy = false; v.small.insert(n, i); v.fill(); if v.row() > 0 { InvalidateRect(h, null(), 0); } }
         WM_RBUTTONUP => { v.slides(false); v.menu(); }
         WM_PAINT => { let mut ps: PAINTSTRUCT = zeroed(); let dc = BeginPaint(h, &mut ps); let (a, b) = v.whole(); let mem = CreateCompatibleDC(dc); let bm = CreateCompatibleBitmap(dc, a, b); let o = SelectObject(mem, bm as _); v.paint(mem); BitBlt(dc, 0, 0, a, b, mem, 0, 0, SRCCOPY); SelectObject(mem, o); DeleteObject(bm as _); DeleteDC(mem); EndPaint(h, &ps); }
         WM_ERASEBKGND => return 1,
         WM_SIZE => { if w != SIZE_MINIMIZED as usize { v.hold(); InvalidateRect(h, null(), 0); SetTimer(h, 2, 150, None); v.fill(); } }
+        WM_TIMER if w == 4 => v.play(),
         WM_TIMER if w == 3 => if v.show { v.next(1); },
         WM_TIMER => { KillTimer(h, w); if w == 1 { if v.hot == usize::MAX { v.tools = false; InvalidateRect(h, null(), 0); } } else if v.zoom == 0.0 && v.img.as_ref().is_some_and(|i| { let (a, b) = v.area(); let s = v.scale(); (i.w < i.iw || i.w > a || i.h > b) && ((i.iw as f32 * s) as i32 - i.w).abs() > 1 }) { v.load(false); } v.title(); }
         WM_MOUSEMOVE if v.cut => v.mark(x, y),
@@ -192,7 +230,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_MOUSEWHEEL => { let mut p = POINT { x, y }; ScreenToClient(h, &mut p); let (a, b) = v.area(); v.zoom(if (w >> 16) as i16 > 0 { 1.25 } else { 0.8 }, (p.x - a / 2) as f32, (p.y - b / 2) as f32); }
         WM_XBUTTONUP => { v.next(if w >> 16 == 1 { -1 } else { 1 }); return 1; }
         WM_KEYDOWN => { let c = GetKeyState(17) < 0; match w as u16 {
-            VK_RETURN if v.cut => if v.part().is_some() { v.save(); }, VK_ESCAPE | 0x43 if v.cut && !c => v.act("cut"), 0x43 if !c => v.act("cut"), 0x48 => v.act("mirror"), 0x49 => v.act("facts"), 0x53 if c => v.save(),
+            VK_RETURN if v.cut => if v.part().is_some() { v.save(); }, VK_ESCAPE | 0x43 if v.cut && !c => v.act("cut"), 0x43 if !c => v.act("cut"), 0x48 => v.act("mirror"), 0x50 => v.still = !v.still, 0x49 => v.act("facts"), 0x53 if c => v.save(),
             VK_LEFT | VK_PRIOR | VK_BACK => v.next(-1), VK_RIGHT | VK_NEXT | VK_SPACE => v.next(1), VK_HOME => v.step(0), VK_END => v.step(usize::MAX), VK_ADD | VK_OEM_PLUS => v.act("in"), VK_SUBTRACT | VK_OEM_MINUS => v.act("out"), 0x30 | VK_NUMPAD0 => v.zoom(0.0001, 0.0, 0.0), 0x31 | VK_NUMPAD1 => { let s = v.scale(); v.zoom(1.0 / s, 0.0, 0.0); }
             0x52 => v.act("turn"), 0x53 => { let on = !v.show; v.slides(on); } 0x54 => v.act("strip"), VK_DELETE => v.act("delete"), VK_F11 | VK_RETURN | 0x46 => v.act("full"), 0x43 if c && GetKeyState(16) < 0 => v.act("copy"), 0x43 if c => { ui::clip_put(h, &[v.path()], false); } VK_ESCAPE => { v.slides(false); if v.full.is_some() { v.act("full"); } else { DestroyWindow(h); } } _ => {} } }
         helper::WM_HELPER => { let p = v.path(); if !p.is_empty() && windows_sys::Win32::Storage::FileSystem::GetFileAttributesW(lp(&p).as_ptr()) == u32::MAX { v.names.remove(v.at); let at = v.at; v.step(if at >= v.names.len() { 0 } else { at }); } }
@@ -207,6 +245,6 @@ pub unsafe fn run(p: &[u16]) {
     let dir = parent(p); let mut names = vec![]; fs::each(&dir, |n, a, _, _, _| { if a & (DIR | windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_HIDDEN) == 0 && shows(n) { names.push(n.to_vec()); } true }); names.sort_by(|a, b| fs::natcmp(a, b)); let at = names.iter().position(|n| eqi(n, base(p))).unwrap_or_else(|| { names.insert(0, base(p).to_vec()); 0 });
     let mut pt = zeroed(); GetCursorPos(&mut pt); let mut m: MONITORINFO = zeroed(); m.cbSize = size_of::<MONITORINFO>() as u32; GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mut m); let r = m.rcWork; let (w, h) = ((r.right - r.left) * 3 / 4, (r.bottom - r.top) * 4 / 5);
     let win = CreateWindowExW(0, c.as_ptr(), z(base(p)).as_ptr(), WS_OVERLAPPEDWINDOW, r.left + (r.right - r.left - w) / 2, r.top + (r.bottom - r.top - h) / 2, w, h, null_mut(), null_mut(), hi, null()); if win.is_null() { return; }
-    V = Box::into_raw(Box::new(View { h: win, dir, names, at, img: None, bad: false, turn: 0, zoom: 0.0, off: (0.0, 0.0), grab: None, tools: false, hot: usize::MAX, track: false, full: None, asked: false, font: null_mut(), text: null_mut(), dpi: 96, strip: crate::ini::load("view.ini").iter().any(|k| k.0 == "strip" && is(&k.1, "1")), small: BTreeMap::new(), busy: false, show: false, cut: false, crop: None, from: None, facts: false, lines: vec![] })); (*V).fonts(); theme::apply(win, true); (*V).load(false); ShowWindow(win, SW_SHOWNORMAL); SetForegroundWindow(win); (*V).fill();
+    V = Box::into_raw(Box::new(View { h: win, dir, names, at, img: None, bad: false, turn: 0, zoom: 0.0, off: (0.0, 0.0), grab: None, tools: false, hot: usize::MAX, track: false, full: None, asked: false, font: null_mut(), text: null_mut(), dpi: 96, strip: crate::ini::load("view.ini").iter().any(|k| k.0 == "strip" && is(&k.1, "1")), small: BTreeMap::new(), busy: false, show: false, cut: false, crop: None, from: None, facts: false, lines: vec![], film: None, still: false })); (*V).fonts(); theme::apply(win, true); (*V).load(false); ShowWindow(win, SW_SHOWNORMAL); SetForegroundWindow(win); (*V).fill();
     let mut m: MSG = zeroed(); while GetMessageW(&mut m, null_mut(), 0, 0) > 0 { TranslateMessage(&m); DispatchMessageW(&m); }
 }

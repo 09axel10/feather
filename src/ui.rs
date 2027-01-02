@@ -253,7 +253,7 @@ unsafe fn revert(undo: bool) {
         Undo::Rename(v) => { for (f, t) in v.iter().rev() { if exists(t) && (!exists(f) || eqi(f, t)) { MoveFileW(lp(t).as_ptr(), lp(f).as_ptr()); } } Undo::Rename(flip(v)) }
         Undo::Move(v) => {
             let mut by: BTreeMap<W, Vec<W>> = BTreeMap::new();
-            for (f, t) in v { if exists(t) && !exists(f) { by.entry(parent(f)).or_default().push(t.clone()); } }
+            for (f, t) in v { if exists(t) && !exists(f) { if base(f) != base(t) { MoveFileExW(lp(t).as_ptr(), lp(f).as_ptr(), 0); continue; } by.entry(parent(f)).or_default().push(t.clone()); } }
             for (d, fs) in by { let mut l = vec![d]; l.extend(fs); helper::run(a.h, "move", &l); }
             Undo::Move(flip(v))
         }
@@ -417,7 +417,7 @@ unsafe fn command(id: u32) {
                 a.made = t.clone(); if let Some(o) = old { v.push(u("rename")); let to = if d.is_empty() { t } else { join(&d, &t) }; if o == to { return; } v.push(o); v.push(to); } else { v.push(u("folder")); v.push(t); } }
             note(&u("Changing the archive...")); helper::run(h, "zipedit", &v); return;
         }
-        cmd::NEWDIR | cmd::NEWFILE | cmd::CUT | cmd::PASTE | cmd::PASTELNK | cmd::PASTELINK | cmd::DELETE | cmd::PURGE | cmd::RENAME | cmd::GATHER | cmd::TIDY | cmd::HOLLOW => { note(&u(locked(&f))); return; }
+        cmd::NEWDIR | cmd::NEWFILE | cmd::CUT | cmd::PASTE | cmd::PASTELNK | cmd::PASTELINK | cmd::DELETE | cmd::PURGE | cmd::RENAME | cmd::GATHER | cmd::TIDY | cmd::HOLLOW | cmd::SWAP | cmd::FLAT => { note(&u(locked(&f))); return; }
         cmd::PROPS | cmd::TERM | cmd::ZIP | cmd::UNZIP | cmd::HASH | cmd::EDIT | cmd::PACK..=cmd::PACK5 | cmd::SPACE | cmd::SAME | cmd::PIN | cmd::INSIDE | cmd::SHRINK | cmd::INUSE | cmd::UPDATE | cmd::DIFF | cmd::TOJPG..=cmd::VERIFY => { note(&u("That does not work inside an archive")); return; }
         _ => {}
     } }
@@ -486,6 +486,24 @@ unsafe fn command(id: u32) {
             if MessageBoxW(h, uz(&format!("Move {} file(s) into {} folder(s) here?\n\nCtrl+Z brings the files back.", v.len(), dirs.len())).as_ptr(), uz("Put into folders").as_ptr(), MB_OKCANCEL | MB_ICONQUESTION) != IDOK { return; }
             dirs.retain(|q| CreateDirectoryW(lp(q).as_ptr(), null()) != 0); let all = v.len(); v.retain(|x| MoveFileExW(lp(&x.0).as_ptr(), lp(&x.1).as_ptr(), 0) != 0); let n = v.len(); for q in &dirs { RemoveDirectoryW(lp(q).as_ptr()); } // only goes if nothing went in
             if n > 0 { a.undo.push(Undo::Move(v)); a.redo.clear(); } note(&u(&if n == all { format!("Moved {} file(s)", n) } else { format!("Moved {} file(s); {} stayed: the name is taken, or the file is in use", n, all - n) })); reload(p, true);
+        }
+        cmd::SWAP => {
+            let mut s = picked(p); s.retain(|f| !is_dir(f)); if s.is_empty() || a.panes[p].path().is_empty() { note(&u("Select the text files first")); return; }
+            let Some(t) = prompt("Replace text in files", "old text => new text   Capitals count. It says what it found before it changes anything", &[], &[]) else { return };
+            if !String::from_utf16_lossy(&t).split_once(" =>").is_some_and(|x| !x.0.is_empty()) { note(&u("Type it like this: old text => new text")); return; } note(&u("Looking for the text...")); let mut v = vec![t]; v.extend(s); helper::run(h, "swap", &v);
+        }
+        cmd::FLAT => {
+            let d = a.panes[p].path().clone(); if d.is_empty() { return; } if a.panes[p].search { note(&u("Open the folder first: search results can be from several folders")); return; }
+            // The selected folders, or else all. Links, hidden folders and projects with their own order stay as they are.
+            let some = rows(p); let g = &a.panes[p].l; let rows: Vec<usize> = if some.is_empty() { (0..g.view.len()).collect() } else { some }; let mut dirs: Vec<W> = rows.into_iter().filter_map(|r| g.at(r)).filter(|e| e.attr & (DIR | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_REPARSE_POINT) == DIR).map(|e| join(&d, g.name(e))).collect();
+            let mut from: Vec<W> = vec![]; while let Some(q) = dirs.pop() {
+                let (mut f, mut s, mut own) = (vec![], vec![], false); fs::each(&q, |n, at, _, _, _| { if is(n, ".git") || is(n, "node_modules") { own = true; } if at & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) == 0 { if at & DIR == 0 { f.push(join(&q, n)); } else if at & FILE_ATTRIBUTE_REPARSE_POINT == 0 { s.push(join(&q, n)); } } true });
+                if !own { from.extend(f); dirs.extend(s); } if from.len() > 20000 { note(&u("More than 20000 files: select fewer folders")); return; }
+            }
+            if from.is_empty() { note(&u("No files in the folders here")); return; } from.sort_by(|a, b| fs::natcmp(a, b));
+            if MessageBoxW(h, uz(&format!("Move {} file(s) out of their subfolders into this folder?\n\nIf a name is taken, the file gets a number. The empty folders stay. Ctrl+Z brings the files back.", from.len())).as_ptr(), uz("Bring files out").as_ptr(), MB_OKCANCEL | MB_ICONQUESTION) != IDOK { return; }
+            let all = from.len(); let mut v: Vec<(W, W)> = vec![]; for f in from { let n = base(&f); let e = ext(n); let s = if e.is_empty() { n } else { &n[..n.len() - e.len() - 1] }; let to = helper::unique(&d, s, &if e.is_empty() { String::new() } else { format!(".{}", String::from_utf16_lossy(e)) }); if MoveFileExW(lp(&f).as_ptr(), lp(&to).as_ptr(), 0) != 0 { v.push((f, to)); } }
+            let n = v.len(); if n > 0 { a.undo.push(Undo::Move(v)); a.redo.clear(); } note(&u(&if n == all { format!("Moved {} file(s)", n) } else { format!("Moved {} file(s); {} stayed: in use or protected", n, all - n) })); reload(p, true);
         }
         cmd::EDIT => { let s = picked(p); let s: Vec<W> = s.into_iter().filter(|f| !is_dir(f)).take(9).collect(); if s.is_empty() { note(&u("Select a file first")); } for f in s { crate::edit::open(&f); } }
         cmd::HASH => { let s = picked(p); if s.len() == 1 { helper::run(h, "hash", &s); } }

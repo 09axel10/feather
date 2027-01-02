@@ -74,6 +74,24 @@ pub unsafe fn clean(files: &[W]) {
     let (mut made, mut cant) = (0, 0); for f in files { match crate::fs::read(f, 512 << 20).and_then(|b| bare(&b)) { Some(b) => { let p = free(&parent(f), stem(f), &format!(" (clean).{}", String::from_utf16_lossy(ext(f)))); if crate::fs::write(&p, &b) { made += 1; } } None => cant += 1 } }
     let n = files.len(); message(&format!("{} of {} pictures copied without place, camera, time and other notes. The originals are as they were.{}{}", made, n, if cant > 0 { format!("\n\n{} could not be done: this works for JPG, PNG and WebP. \"Write as JPG\" makes one of most others.", cant) } else { String::new() }, if made + cant < n { "\n\nSome could not be saved." } else { "" }));
 }
+/// `b` with every `old` changed to `new`, and how often; only whole signs where a sign has two bytes. The rest stays byte for byte.
+fn swapped(b: &[u8], old: &[u16], new: &[u16]) -> Option<(Vec<u8>, usize)> {
+    use crate::edit::{decode, encode, Code}; let (t, code, _, _) = decode(b); if t.contains(&0) { return None; } let (skip, step) = match code { Code::Bom => (3, 1), Code::Le | Code::Be => (2, 2), _ => (0, 1) };
+    let (Some(x), y) = (encode(old, code, 0), encode(new, code, 0)) else { return Some((vec![], 0)) }; let x = &x[skip..]; let (mut o, mut i, mut n) = (Vec::with_capacity(b.len()), skip, 0); o.extend(&b[..skip]); let fits = y.as_ref().map(|y| &y[skip..]);
+    while i < b.len() { if b[i..].starts_with(x) { o.extend(fits?); i += x.len(); n += 1; } else { let e = (i + step).min(b.len()); o.extend(&b[i..e]); i = e; } } Some((o, n))
+}
+/// "old => new" in several text files, after saying what was found. What they were before is kept in a ZIP.
+pub unsafe fn swap(how: &[u16], files: &[W]) {
+    let t = s(how); let Some((old, new)) = t.split_once(" =>") else { return }; let (old, new) = (u(old), u(new.strip_prefix(' ').unwrap_or(new))); let (mut hits, mut all, mut odd) = (vec![], 0, 0);
+    for f in files { match fs::read(f, 64 << 20).and_then(|b| swapped(&b, &old, &new)) { Some((_, 0)) => {} Some((_, n)) => { all += n; hits.push((f.clone(), n)); } None => odd += 1 } } let left = if odd > 0 { format!("\n\n{} file(s) are left out: not text, larger than 64 MB, not readable, or without signs for the new text.", odd) } else { String::new() };
+    if hits.is_empty() { return message(&format!("The text is in none of the {} file(s).{}", files.len() - odd, left)); }
+    let mut dir = parent(&hits[0].0); while dir.len() > 3 && !hits.iter().all(|h| h.0.len() > dir.len() && h.0.starts_with(&dir) && (dir.ends_with(&[92]) || h.0[dir.len()] == 92)) { dir = parent(&dir); } let skip = dir.len() + !dir.ends_with(&[92]) as usize;
+    let mut t = format!("Found {} time(s) in {} file(s):\n", all, hits.len()); for h in hits.iter().take(12) { t += &format!("\n{}   {}", String::from_utf16_lossy(h.0.get(skip..).unwrap_or(&h.0)), h.1); } if hits.len() > 12 { t += &format!("\n... and {} more", hits.len() - 12); } t += &left; t += "\n\nReplace all of them? The files as they are now go into \"Before replacing.zip\" first.";
+    use windows_sys::Win32::UI::WindowsAndMessaging::*; if MessageBoxW(core::ptr::null_mut(), uz(&t).as_ptr(), uz("Replace text in files").as_ptr(), MB_OKCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND) != IDOK { return; }
+    let zip = free(&dir, &u("Before replacing"), ".zip"); let v: Vec<W> = hits.iter().map(|h| h.0.clone()).collect(); if let Err(e) = crate::zip::create(&zip, &dir, &v) { DeleteFileW(lp(&zip).as_ptr()); return message(&format!("Nothing was changed: the old files could not be put into a ZIP.\n\n{}", e)); }
+    let mut bad = String::new(); let mut n = 0; for f in &v { if fs::read(f, 64 << 20).and_then(|b| swapped(&b, &old, &new)).is_some_and(|(b, k)| k > 0 && crate::edit::store(f, &b).is_ok()) { n += 1; } else { bad += "\n"; bad += &String::from_utf16_lossy(base(f)); } }
+    if !bad.is_empty() { message(&format!("{} of {} file(s) changed. These could not be saved:\n{}", n, v.len(), bad)); }
+}
 /// What a file and its camera say about a picture, a line each.
 pub unsafe fn noted(f: &[u16]) -> Vec<W> {
     let mut v = vec![]; let mut a: WIN32_FILE_ATTRIBUTE_DATA = zeroed(); if GetFileAttributesExW(lp(f).as_ptr(), GetFileExInfoStandard, &mut a as *mut _ as _) != 0 { v.push(cat(&[&u(&size_text((a.nFileSizeHigh as u64) << 32 | a.nFileSizeLow as u64)), &u("   changed "), &crate::ui::date((a.ftLastWriteTime.dwHighDateTime as u64) << 32 | a.ftLastWriteTime.dwLowDateTime as u64)])); }

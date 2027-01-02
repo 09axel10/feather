@@ -33,7 +33,7 @@ pub fn decode(b: &[u8]) -> (W, Code, usize, bool) {
     let m = (0..3).rev().max_by_key(|&i| n[i]).unwrap_or(0); (o, code, if n[m] == 0 { 0 } else { m }, n.iter().filter(|&&c| c > 0).count() < 2)
 }
 /// Back to bytes; nothing if `code` has no signs for some of it.
-fn encode(t: &[u16], code: Code, end: usize) -> Option<Vec<u8>> {
+pub fn encode(t: &[u16], code: Code, end: usize) -> Option<Vec<u8>> {
     let e = u(ENDS[end].0); let mut o: W = Vec::with_capacity(t.len() + t.len() / 30); for &c in t { if c == 13 { o.extend(&e); } else { o.push(c); } }
     Some(match code {
         Utf8 => String::from_utf16(&o).ok()?.into_bytes(), Bom => cat8(&[0xEF, 0xBB, 0xBF], String::from_utf16(&o).ok()?.as_bytes()), Le => cat8(&[0xFF, 0xFE], &o.iter().flat_map(|c| c.to_le_bytes()).collect::<Vec<u8>>()), Be => cat8(&[0xFE, 0xFF], &o.iter().flat_map(|c| c.to_be_bytes()).collect::<Vec<u8>>()),
@@ -43,7 +43,7 @@ fn encode(t: &[u16], code: Code, end: usize) -> Option<Vec<u8>> {
 fn cat8(a: &[u8], b: &[u8]) -> Vec<u8> { let mut v = a.to_vec(); v.extend_from_slice(b); v }
 unsafe fn about(p: &[u16]) -> Option<(u64, u64)> { let mut a: WIN32_FILE_ATTRIBUTE_DATA = zeroed(); if GetFileAttributesExW(lp(p).as_ptr(), GetFileExInfoStandard, &mut a as *mut _ as _) == 0 || a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 { return None; } Some(((a.ftLastWriteTime.dwHighDateTime as u64) << 32 | a.ftLastWriteTime.dwLowDateTime as u64, (a.nFileSizeHigh as u64) << 32 | a.nFileSizeLow as u64)) }
 /// Writes over what is there, so that rights, links and marks of the file stay. Until that is done a second copy lies next to it.
-unsafe fn store(p: &[u16], b: &[u8]) -> Result<(), u32> {
+pub unsafe fn store(p: &[u16], b: &[u8]) -> Result<(), u32> {
     let put = |p: &[u16], how: u32| -> Result<(), u32> { let h = CreateFileW(lp(p).as_ptr(), GENERIC_WRITE, FILE_SHARE_READ, null(), how, FILE_ATTRIBUTE_NORMAL, null_mut()); if h == INVALID_HANDLE_VALUE { return Err(GetLastError()); } let (mut at, mut ok) = (0, true); while at < b.len() && ok { let mut n = 0; ok = WriteFile(h, b[at..].as_ptr(), (b.len() - at) as u32, &mut n, null_mut()) != 0 && n > 0; at += n as usize; } ok = ok && SetEndOfFile(h) != 0; let e = GetLastError(); CloseHandle(h); if ok { Ok(()) } else { Err(e) } };
     if about(p).is_none() { return put(p, CREATE_NEW); } let spare = cat(&[p, &u(".feather-save")]);
     match put(&spare, CREATE_NEW) { Err(e) if e == ERROR_DISK_FULL || e == ERROR_HANDLE_DISK_FULL => { DeleteFileW(lp(&spare).as_ptr()); return Err(e); } Err(_) => return put(p, OPEN_EXISTING), Ok(()) => {} }

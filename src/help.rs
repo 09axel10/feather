@@ -90,6 +90,7 @@ C\tCut out a part\tDrag, then Enter saves it as a new picture
 Ctrl+S\tSave a copy as it is shown\t
 I\tDetails\tSize, date, camera
 S\tSlide show\t
+P\tStop a moving GIF, or go on\t
 T\tRow of small pictures\t
 F11\tFull screen\t
 Ctrl+Shift+C\tCopy the picture\t
