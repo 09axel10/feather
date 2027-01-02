@@ -732,6 +732,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_SAY if w == 9 => note(if l == 1 { 0xE74F } else { 0xE767 }, match l { 1 => "This app is muted", 0 => "This app is no longer muted", _ => "No sound from this app" }, None, 1800),
         // The state is asked for a moment later, when the key has done its work.
         WM_SAY if w == 10 => { s.lock = l as u16; SetTimer(h, T_LOCK, 60, None); }
+        WM_SAY if w == 11 => note(0xE71D, "Explorer runs while this app is open", None, 4000),
         WM_SAY if w == 7 => note(0xED5E, "Size copied", None, 2500),
         gauge::WM_HEAT => { gauge::heard(w, l); }
         WM_SAY => note(if w == 1 { 0xE722 } else { 0xEF3C }, if w == 1 { "Screenshot copied" } else { "Colour copied" }, None, 2500),

@@ -160,6 +160,7 @@ The taskbar can hide until the mouse is at the edge of the screen, and hardly an
 - **Settings** (Win+I, the gear, or right-click the taskbar > Settings): one window with a search over everything, usable with the keyboard.
   - *Taskbar*: six ready-made styles (islands, classic strip, dock, compact, clear, blocks); size, icon size, room, round corners, see-through, light or dark, accent colour; which parts are shown and in which order; pinned apps and their order; clock and date; the home pill's text; hiding, screens, previews, keys, starting with Windows
   - *Windows*: screens (resolution, rate, scale, HDR, turning, arranging, night light; goes back by itself after 15 seconds unless you keep it), sound devices and the level of each app, Wi-Fi with passwords for new networks, proxy, Bluetooth, background, effects, mouse, keyboard, power, installed apps, drives, time zone, formats, privacy, accessibility, about this PC
+  - *Virus protection*: what Microsoft Defender says about this PC, quick and full scans, new definitions, and what it has found. Windows Security leads here while Explorer is not running; nothing on this page can switch protection off
   - *Updates*: looks for Windows updates and installs them, all or one by one, without Explorer. Installing needs an administrator, so Windows asks. Updates with terms to accept open Windows' own page. Below it, a button looks for a newer Feather on GitHub, loads its setup program, compares it with the published checksum and opens it
   - What only an administrator can change, and what has no public way in (VPN, new languages, PIN), opens the matching window of Windows. A few of those need Explorer
 - **Vitals** (click processor, memory or graphics): load with a chart, temperature, clock, watts and fan of the graphics card, memory, network, drives and the busiest programs. This is [Vitals By Bori3Design](https://github.com/09axel10/vitals-by-bori3design), built in
@@ -217,8 +218,7 @@ changed, so a restart gives normal Windows (then Feather, if "Start with Windows
 The same item puts Explorer back, as does `feather.exe --default-off` (`--default-on` turns it on). Without the installer, turn it off before moving or deleting feather.exe.
 
 ## Not included
-Without Explorer (`--shell`): the Windows Settings app, app notifications and some Store apps may not work; classic control
-panels open instead.
+Without Explorer (`--shell`), a few apps can't draw their windows: Windows Settings, Windows Security, the Microsoft Store and some other Store apps. When you open one, Feather starts Explorer under its own taskbar and asks it to leave again once the app is closed. The change takes a few seconds each way. App notifications may not work without Explorer.
 Weather, and searching the web from Feather itself. Creating RAR files, changing archives other than ZIP, encrypted 7z/rar, FTP, phone (MTP) browsing.
 A move that replaced or merged existing files is not undoable for those files.
 Undoing a deletion takes the files out of the Recycle Bin, so it can't help after a permanent deletion or once the bin is emptied. It never replaces a file that has the same name now.

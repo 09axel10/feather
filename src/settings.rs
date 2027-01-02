@@ -16,7 +16,7 @@ pub fn sw(name: &str, sub: &str, on: bool, f: impl Fn(bool) + 'static) -> Row { 
 pub fn pick(name: &str, sub: &str, v: &[&str], now: usize, f: impl Fn(i64) + 'static) -> Row { row(name, sub, Kind::Pick(v.iter().map(|s| String::from(*s)).collect(), now), f) }
 pub fn go(name: &str, sub: &str, label: &str, f: impl Fn() + 'static) -> Row { row(name, sub, Kind::Go(String::from(label)), move |_| f()) }
 /// Opens something Windows has of its own. `old` is for the time Explorer is not running: the Settings app needs it.
-pub fn windows(name: &str, sub: &str, page: &'static str, old: &'static str) -> Row { go(name, sub, "Open", move || unsafe { let t = if shell::active() && !old.is_empty() { old } else { page }; let h = sheet::window(); if done(&format!("open {}", t)) { return; } match t.split_once('|') { Some((e, a)) => { helper::run(h, "exec", &[u(e), u(a)]); } None => { helper::run(h, "open", &[u(t)]); } } }) }
+pub fn windows(name: &str, sub: &str, page: &'static str, old: &'static str) -> Row { go(name, sub, "Open", move || unsafe { let t = if shell::active() && !old.is_empty() { old } else { page }; let h = sheet::window(); if done(&format!("open {}", t)) || crate::protect::instead(&u(t)) { return; } match t.split_once('|') { Some((e, a)) => { helper::run(h, "exec", &[u(e), u(a)]); } None => { helper::run(h, "open", &[u(t)]); } } }) }
 /// The tests must not touch the computer they run on: there, everything that would is only written down.
 pub unsafe fn done(what: &str) -> bool { if !cfg!(feature = "hidden-desktop-tests") { return false; } let p = join(&join(&env("APPDATA"), &u("Feather")), &u("did.txt")); let mut b = crate::fs::read(&p, 1 << 20).unwrap_or_default(); b.extend_from_slice(what.as_bytes()); b.push(10); crate::fs::write(&p, &b); true }
 
@@ -138,9 +138,9 @@ pub const ADV: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\A
 // ------------------------------------------------------------------------------------------------ the window
 /// Short name for `--settings`, title, symbol, rows, and words the search finds the page by.
 pub type Page = (&'static str, &'static str, u16, fn() -> Rows);
-const PAGES: [Page; 22] = [("look", "Taskbar look", 0xE790, look), ("parts", "Taskbar parts", 0xE8FD, parts), ("pins", "Taskbar apps", 0xE718, pins), ("behave", "Taskbar behaviour", 0xE713, behave), ("keys", "Shortcuts and corners", 0xE765, keys), ("help", "All shortcuts", 0xE897, crate::help::page), ("files", "Files and tiling", 0xE8B7, files),
+const PAGES: [Page; 23] = [("look", "Taskbar look", 0xE790, look), ("parts", "Taskbar parts", 0xE8FD, parts), ("pins", "Taskbar apps", 0xE718, pins), ("behave", "Taskbar behaviour", 0xE713, behave), ("keys", "Shortcuts and corners", 0xE765, keys), ("help", "All shortcuts", 0xE897, crate::help::page), ("files", "Files and tiling", 0xE8B7, files),
     ("display", "Display", 0xE7F4, winset::display), ("sound", "Sound", 0xE767, winset::sound), ("network", "Network", 0xE701, winset::network), ("bluetooth", "Bluetooth and devices", 0xE702, winset::devices), ("personal", "Background and effects", 0xE771, winset::personal), ("input", "Mouse and keyboard", 0xE962, winset::input), ("power", "Power", 0xE83F, winset::power),
-    ("apps", "Apps", 0xE71D, winset::apps), ("storage", "Storage", 0xEDA2, winset::storage), ("time", "Time and language", 0xE775, winset::time), ("privacy", "Privacy and security", 0xE72E, winset::privacy), ("access", "Accessibility", 0xE776, winset::access), ("variables", "Environment variables", 0xE943, winset::vars), ("update", "Updates", 0xE777, crate::update::page), ("about", "About and accounts", 0xE946, winset::about)];
+    ("apps", "Apps", 0xE71D, winset::apps), ("storage", "Storage", 0xEDA2, winset::storage), ("time", "Time and language", 0xE775, winset::time), ("privacy", "Privacy and security", 0xE72E, winset::privacy), ("protect", "Virus protection", 0xEA18, crate::protect::page), ("access", "Accessibility", 0xE776, winset::access), ("variables", "Environment variables", 0xE943, winset::vars), ("update", "Updates", 0xE777, crate::update::page), ("about", "About and accounts", 0xE946, winset::about)];
 const OURS: usize = 7;
 const SIDE: i32 = 226;
 const WIDE: i32 = 920;
@@ -164,7 +164,7 @@ impl Set {
         self.to = self.to.min(self.most() as f32); self.at = self.at.min(self.list().len().saturating_sub(1)); self.trace(); sheet::moving();
     }
     /// For the tests: what each row shows.
-    fn trace(&self) { if cfg!(feature = "hidden-desktop-tests") { let t: String = self.list().iter().enumerate().map(|(i, r)| format!("{}|{}|{}\n", i, r.name, match &r.kind { Kind::Head => String::from("#"), Kind::Text(t) => String::from_utf16_lossy(t), Kind::Switch(b) | Kind::Move(b) => format!("{}", *b as u8), Kind::Pick(v, n) => v.get(*n).cloned().unwrap_or_default(), Kind::Slide(v, ..) => format!("{}", v), Kind::Go(t) => t.clone(), Kind::Hue(h) => format!("{}", h), Kind::Keys(k) => k.clone() })).collect(); let (p, t) = (join(&join(&env("APPDATA"), &u("Feather")), &u("rows.txt")), format!("{}\n{}", PAGES[self.page].0, t)); for _ in 0..40 { if crate::fs::write(&p, t.as_bytes()) { break; } unsafe { windows_sys::Win32::System::Threading::Sleep(10); } } } }
+    fn trace(&self) { if cfg!(feature = "hidden-desktop-tests") { let t: String = self.list().iter().enumerate().map(|(i, r)| format!("{}|{}|{}\n", i, r.name, match &r.kind { Kind::Head => String::from("#"), Kind::Text(t) => String::from_utf16_lossy(t), Kind::Switch(b) | Kind::Move(b) => format!("{}", *b as u8), Kind::Pick(v, n) => v.get(*n).cloned().unwrap_or_default(), Kind::Slide(v, ..) => format!("{}", v), Kind::Go(t) => t.clone(), Kind::Hue(h) => format!("{}", h), Kind::Keys(k) => k.clone() })).collect(); let (p, t) = (join(&join(&env("APPDATA"), &u("Feather")), &u("rows.txt")), format!("{}\n{}", PAGES[self.page].0, t)); let subs: String = self.list().iter().map(|r| format!("{}\n", r.sub)).collect(); crate::fs::write(&join(&join(&env("APPDATA"), &u("Feather")), &u("subs.txt")), subs.as_bytes()); for _ in 0..40 { if crate::fs::write(&p, t.as_bytes()) { break; } unsafe { windows_sys::Win32::System::Threading::Sleep(10); } } } }
     fn turn(&mut self, i: usize, v: i64) { if let Some(f) = self.list().get(i).and_then(|r| r.act.as_ref()) { f(v); } self.load(); sheet::again(); }
     fn go(&mut self, p: usize) { self.page = p.min(PAGES.len() - 1); self.f.take(); self.pos = 0.0; self.to = 0.0; self.at = 0; winset::enter(PAGES[self.page].0); self.load(); sheet::again(); }
     /// Opens the list of a row with choices.
@@ -184,7 +184,7 @@ impl View for Set {
     fn size(&mut self) -> (i32, i32) { (WIDE, TALL) }
     fn draw(&mut self, g: &mut Ui) {
         let k = pal(); let p = sheet::rounded; g.field(&self.f, "Search all settings", 0xE721, &g.r(14, 14, SIDE, 48)); let found = !self.f.text.is_empty();
-        for (i, q) in PAGES.iter().enumerate() { let y = 58 + i as i32 * 29 + if i >= OURS { 22 } else { 0 }; if i == OURS { g.text(SMALL, &u("Windows"), &g.r(26, y - 21, SIDE, y), k.dim); } let r = g.r(14, y, SIDE, y + 28); let on = !found && i == self.page; g.row(&r, 10, 10 + i as u32, on); g.sym(14, q.2, &rc(r.left + p(6), r.top, r.left + p(34), r.bottom), if on { k.accent } else { k.dim }); g.text(if on { BOLD } else { BODY }, &u(q.1), &rc(r.left + p(40), r.top, r.right, r.bottom), k.text); }
+        for (i, q) in PAGES.iter().enumerate() { let y = 57 + i as i32 * 28 + if i >= OURS { 21 } else { 0 }; if i == OURS { g.text(SMALL, &u("Windows"), &g.r(26, y - 21, SIDE, y), k.dim); } let r = g.r(14, y, SIDE, y + 27); let on = !found && i == self.page; g.row(&r, 10, 10 + i as u32, on); g.sym(14, q.2, &rc(r.left + p(6), r.top, r.left + p(34), r.bottom), if on { k.accent } else { k.dim }); g.text(if on { BOLD } else { BODY }, &u(q.1), &rc(r.left + p(40), r.top, r.right, r.bottom), k.text); }
         g.text((18, 600), &u(if found { "Found" } else { PAGES[self.page].1 }), &g.r(SIDE + 30, 14, 800, 50), k.text); g.button(13, 0xE711, &g.r(WIDE - 50, 14, WIDE - 14, 50), 1);
         let v = g.r(SIDE + 14, TOP, WIDE - 8, TALL - 12); g.clip(Some(v)); let mut y = TOP - self.pos as i32; let list = self.list(); if list.is_empty() { g.text(BODY, &u("Nothing found"), &g.r(SIDE + 30, TOP, 700, TOP + 40), k.dim); }
         for (i, r) in list.iter().enumerate() {
@@ -229,6 +229,7 @@ impl View for Set {
     fn msg(&mut self, m: u32, w: usize, l: isize) { unsafe {
         match m {
             WM_TIMER if w == 5 => { KillTimer(sheet::window(), 5); self.load(); sheet::again(); } WM_TIMER if w == 6 => { if winset::count_down() { self.load(); } sheet::again(); }
+            crate::protect::WM_GUARD => { crate::protect::heard(l); self.load(); sheet::again(); }
             crate::update::WM_UP => { crate::update::heard(w, l); self.load(); sheet::again(); }
             WM_PAGE => self.go(w), winset::WM_GOT => { winset::got(l); if self.pull.is_none() { self.load(); } sheet::again(); }
             // The tests choose from a list without opening it.

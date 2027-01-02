@@ -55,8 +55,8 @@ pub fn entry(handle: usize) {
         CoInitializeEx(null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32);
         let mut ok = true;
         match verb.as_str() {
-            "open" => { for f in &a { open(f, null()); } linger(); return; }
-            "admin" => { for f in &a { open(f, uz("runas").as_ptr()); } linger(); return; }
+            "open" => { for f in &a { if !crate::protect::instead(f) && !crate::guest::open(f) { open(f, null()); } } linger(); return; }
+            "admin" => { for f in &a { if crate::protect::instead(f) || crate::guest::open(f) { continue; } open(f, uz("runas").as_ptr()); } linger(); return; }
             "exec" => { let home = z(&env("USERPROFILE")); let args = z(a.get(1).map_or(&[][..], |v| v)); let (file, rest) = split(&a[0]); exec_ui(&z(&file), &if args.len() > 1 { args } else { z(&rest) }, &home); linger(); return; }
             // The standard Run box.
             "run" => { let m = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(uz("shell32.dll").as_ptr()); if let Some(f) = windows_sys::Win32::System::LibraryLoader::GetProcAddress(m, 61 as _) { core::mem::transmute::<_, unsafe extern "system" fn(HWND, HICON, *const u16, *const u16, *const u16, u32) -> i32>(f)(null_mut(), null_mut(), null(), null(), null(), 0); } linger(); return; }

@@ -3,7 +3,7 @@
 #![no_main]
 #![allow(static_mut_refs, non_snake_case, clippy::missing_safety_doc)]
 extern crate alloc;
-mod arc; mod bar; mod beam; mod boot; mod clips; mod cmd; mod copy; mod desk; mod desks; mod diff; mod edit; mod ext; mod extras; mod settings; mod winset; mod emoji; mod fs; mod gauge; mod glass; mod goto; mod help; mod helper; mod home; mod icons; mod ini; mod jobs; mod jump; mod keep; mod links; mod media; mod more; mod ocr; mod panel; mod pip; mod play; mod qr; mod rec; mod rt; mod seek; mod setup; mod shape; mod sheet; mod shell; mod shellreg; mod shot; mod snap; mod space; mod start; mod stick;
+mod arc; mod bar; mod beam; mod boot; mod clips; mod cmd; mod copy; mod desk; mod desks; mod diff; mod edit; mod ext; mod extras; mod settings; mod winset; mod emoji; mod fs; mod gauge; mod glass; mod goto; mod guest; mod help; mod helper; mod home; mod icons; mod ini; mod jobs; mod jump; mod keep; mod links; mod media; mod more; mod ocr; mod panel; mod pip; mod play; mod protect; mod qr; mod rec; mod rt; mod seek; mod setup; mod shape; mod sheet; mod shell; mod shellreg; mod shot; mod snap; mod space; mod start; mod stick;
 mod extra; mod switch; mod table; mod tasks; mod theme; mod tip; mod tools; mod ui; mod update; mod view; mod vitals; mod wm; mod zip;
 use rt::*;
 use windows_sys::Win32::System::Threading::ExitProcess;
@@ -24,6 +24,7 @@ fn place(a: &[W], i: usize) -> (i32, i32, i32) { let n = |i: usize, d: i32| a.ge
         Some(a) if is(a, "--shell") => shell::enter(),
         Some(a) if is(a, "--shell-run") => bar::run(true),
         Some(a) if is(a, "--guard") && args.len() > 1 => shell::guard(num(&args[1]) as u32),
+        Some(a) if is(a, "--guest") && args.len() > 1 => guest::run(&args[1]),
         Some(a) if is(a, "--desktop") => desk::run(),
         Some(a) if is(a, "--icons") && args.len() > 1 => icons::serve(num(&args[1]) as usize),
         Some(a) if is(a, "--index") => start::index(),
