@@ -5,7 +5,7 @@ About 1.8 megabytes, a few megabytes of memory, no runtime, framework or service
 
 ![The Start menu, the file manager and the taskbar](docs/desktop.webp)
 
-**Early version.** It has been tested on one Windows 11 PC. The file manager is the safest part to start with; replacing Explorer is experimental.
+**Tested on a real Windows 11 PC**, where it runs in place of Explorer: taskbar, Start menu, desktop, panels, settings, file manager and update checks. The file manager is the safest part to start with; replacing Explorer is the biggest step.
 
 ## Pictures
 Taken from the running program with demo files, then placed on a plain background.
