@@ -37,14 +37,14 @@ pub unsafe fn open(what: &[u16]) -> bool {
 unsafe fn find(c: &str) -> HWND { FindWindowW(uz(c).as_ptr(), null()) }
 unsafe fn until(ms: u64, f: impl Fn() -> bool) -> bool { let t = GetTickCount64(); while !f() { if GetTickCount64() - t > ms { return false; } Sleep(60); } true }
 /// Windows that end with Explorer: those of hosted apps, also on other desktops, and Explorer's own folders.
-unsafe fn open_windows() -> usize {
-    struct C { n: usize, desks: P }
+unsafe fn open_windows(folders: bool) -> usize {
+    struct C { n: usize, desks: P, folders: bool }
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> i32 {
-        let c = &mut *(l as *mut C); if IsWindowVisible(h) == 0 { return 1; } let mut b = [0u16; 64]; let n = GetClassNameW(h, b.as_mut_ptr(), 64) as usize; let k = &b[..n]; if !is(k, "applicationframewindow") && !is(k, "cabinetwclass") { return 1; }
+        let c = &mut *(l as *mut C); if IsWindowVisible(h) == 0 { return 1; } let mut b = [0u16; 64]; let n = GetClassNameW(h, b.as_mut_ptr(), 64) as usize; let k = &b[..n]; if !is(k, "applicationframewindow") && !(c.folders && is(k, "cabinetwclass")) { return 1; }
         // A closed app leaves its frame behind, hidden by Windows and on no desktop.
         let mut v = 0u32; DwmGetWindowAttribute(h, DWMWA_CLOAKED as u32, &mut v as *mut _ as _, 4); if v != 0 { let mut g: windows_sys::core::GUID = zeroed(); if c.desks.is_null() || vt::<unsafe extern "system" fn(P, HWND, *mut windows_sys::core::GUID) -> i32>(c.desks, 4)(c.desks, h, &mut g) < 0 || g.data1 == 0 { return 1; } } c.n += 1; 1
     }
-    let mut c = C { n: 0, desks: null_mut() }; CoCreateInstance(&guid(0xaa509086, 0x5ca9, 0x4c25, [0x8f, 0x95, 0x58, 0x9d, 0x3c, 0x07, 0xb4, 0x8a]), null_mut(), CLSCTX_INPROC_SERVER, &guid(0xa5cd92ff, 0x29be, 0x454c, [0x8d, 0x04, 0xd8, 0x28, 0x79, 0xfb, 0x3f, 0x1b]), &mut c.desks); EnumWindows(Some(each), &mut c as *mut _ as isize); if !c.desks.is_null() { vt::<unsafe extern "system" fn(P) -> u32>(c.desks, 2)(c.desks); } c.n
+    let mut c = C { n: 0, desks: null_mut(), folders }; CoCreateInstance(&guid(0xaa509086, 0x5ca9, 0x4c25, [0x8f, 0x95, 0x58, 0x9d, 0x3c, 0x07, 0xb4, 0x8a]), null_mut(), CLSCTX_INPROC_SERVER, &guid(0xa5cd92ff, 0x29be, 0x454c, [0x8d, 0x04, 0xd8, 0x28, 0x79, 0xfb, 0x3f, 0x1b]), &mut c.desks); EnumWindows(Some(each), &mut c as *mut _ as isize); if !c.desks.is_null() { vt::<unsafe extern "system" fn(P) -> u32>(c.desks, 2)(c.desks); } c.n
 }
 unsafe fn show(what: &[u16]) -> bool { if let Some((id, true)) = app(what) { return start(&id).is_some(); } let w = z(what); let mut e: SHELLEXECUTEINFOW = zeroed(); e.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32; e.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI; e.lpFile = w.as_ptr(); e.nShow = SW_SHOWNORMAL; ShellExecuteExW(&mut e) != 0 }
 /// `--guest <what>`: Explorer back, Feather's taskbar over it, the app, and once that is closed Feather alone again.
@@ -58,12 +58,13 @@ pub unsafe fn run(what: &[u16]) {
         // Holding this keeps the guard from starting a second Explorer.
         let m = CreateMutexW(null(), 0, uz("FeatherRestore").as_ptr()); WaitForSingleObject(m, 10_000);
         PostMessageW(find("FeatherBar"), WM_CLOSE, 0, 0); until(6000, || find("FeatherBar").is_null()); let d = find("FeatherDesktop"); if !d.is_null() { PostMessageW(d, WM_CLOSE, 0, 0); until(3000, || find("FeatherDesktop").is_null()); }
-        if find("Shell_TrayWnd").is_null() { shell::launch(&mut join(&env("WINDIR"), &uz("explorer.exe"))); } let up = until(15_000, || !find("Shell_TrayWnd").is_null()); ReleaseMutex(m); CloseHandle(m); if !up { return; }
+        // Windows often starts it by itself; a second start would only open a folder window.
+        if !until(3000, || !find("Shell_TrayWnd").is_null()) { shell::launch(&mut join(&env("WINDIR"), &uz("explorer.exe"))); } let up = until(15_000, || !find("Shell_TrayWnd").is_null()); ReleaseMutex(m); CloseHandle(m); if !up { return; }
         shell::me("--bar"); until(8000, || !find("FeatherBar").is_null()); PostMessageW(find("FeatherBar"), bar::WM_SAY, 11, 0);
     }
-    // Explorer needs a moment before it can show apps.
-    let ok = until(20_000, || show(what)); let came = ok && until(20_000, || open_windows() > 0); let mut none = 0;
-    while none < 4 { Sleep(1000); if open_windows() > 0 { none = 0; } else { none += 1; } }
+    // Explorer needs a moment before it can show apps. One that was started too early runs without a window until it is asked again.
+    let mut came = false; for _ in 0..8 { came = show(what) && until(3000, || open_windows(false) > 0); if came { break; } Sleep(300); } let mut none = 0;
+    while none < 4 { Sleep(1000); if open_windows(true) > 0 { none = 0; } else { none += 1; } }
     // The user may have gone back to Windows, or to Feather, in the meantime.
     if !find("FeatherBar").is_null() && !shell::active() { shell::me("--shell"); } if !came { crate::helper::message("This app did not open. Windows did not say why."); }
 }
