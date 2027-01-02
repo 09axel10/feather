@@ -1,6 +1,6 @@
 [package]
 name = "feather"
-version = "0.7.1"
+version = "0.7.2"
 edition = "2021"
 description = "Feather By Bori3Design: superlight file manager, taskbar, Start menu and tiling window manager for Windows"
 publish = false

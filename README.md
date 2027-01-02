@@ -1,7 +1,7 @@
 # Feather By Bori3Design
 
 A superlight file manager, taskbar, Start menu, desktop and tiling window manager for Windows 10/11 in one small Rust program.
-About 2.1 megabytes, a few megabytes of memory, no runtime, framework or services. It only goes online when you press a button for it: looking for updates.
+About 2.2 megabytes, a few megabytes of memory, no runtime, framework or services. It only goes online when you press a button for it: looking for updates.
 
 ![The Start menu, the file manager and the taskbar](docs/desktop.webp)
 
