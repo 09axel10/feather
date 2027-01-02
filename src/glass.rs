@@ -176,6 +176,9 @@ impl Canvas {
     }
     /// Lays another canvas of the same size on this one, inside a rounded rectangle.
     pub unsafe fn lay(&mut self, o: &Canvas, r: &RECT, rad: i32, a: u32) { let w = o.w; let p = o.px; self.shape(r, rad as f32, |d, x, y, k| over_pre(d, *p.add((y * w + x) as usize), k * a >> 8)); }
+    pub unsafe fn copy(&self, to: HDC, x: i32, y: i32) { GdiFlush(); BitBlt(to, x, y, self.w, self.h, self.dc, 0, 0, SRCCOPY); }
+    /// Less light: `k` of 256 stays.
+    pub unsafe fn darker(&mut self, k: u32) { for c in core::slice::from_raw_parts_mut(self.px, (self.w * self.h) as usize) { *c = *c & 0xff00_0000 | (*c & 0xff00ff) * k >> 8 & 0xff00ff | ((*c >> 8 & 255) * k) & 0xff00; } }
     /// Hands over only the part `r`; the rest of the window stays as it is.
     pub unsafe fn show_part(&self, h: HWND, r: &RECT) { let (p, s, o) = (POINT { x: self.at.0, y: self.at.1 }, SIZE { cx: self.w, cy: self.h }, POINT { x: 0, y: 0 }); let b = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: 1 }; GdiFlush(); let i = UPDATELAYEREDWINDOWINFO { cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32, hdcDst: null_mut(), pptDst: &p, psize: &s, hdcSrc: self.dc, pptSrc: &o, crKey: 0, pblend: &b, dwFlags: ULW_ALPHA, prcDirty: r }; UpdateLayeredWindowIndirect(h, &i); }
     /// Hands the picture to the window. Windows keeps its own copy, so this one can go.

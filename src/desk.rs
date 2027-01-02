@@ -165,6 +165,12 @@ unsafe fn command(id: u32) {
         cmd::HOLLOW => { helper::run(h, "hollow", &[d]); }
         cmd::SPACE | cmd::SAME => { shell::launch(&mut cat(&[&[34], &exe(), &u(if id == cmd::SPACE { "\" --space \"" } else { "\" --same \"" }), &d, &[34, 0]])); }
         cmd::REFRESH => { for i in core::mem::take(&mut st().items) { DeleteObject(i.bmp as _); } load(); }
+        cmd::TOJPG => on("tojpg"), cmd::TOPNG => on("topng"), cmd::TOPDF => on("topdf"), cmd::CLEAN => on("clean"), cmd::SUMS => on("sums"), cmd::INUSE => on("inuse"), cmd::UNITE => on("unite"), cmd::VERIFY => on("verify"),
+        cmd::SEAL => on("seal"), cmd::BACKUP => on("backup"), cmd::TOICO => on("toico"), cmd::WORDS => on("words"), cmd::BESIDE => on("beside"), cmd::BELOW => on("below"),
+        cmd::NAMES => if !f.is_empty() { ui::clip_text(h, &f.iter().map(|p| base(p).to_vec()).collect::<Vec<W>>().join(&[13u16, 10][..])); },
+        cmd::PLAY => if let Some(p) = f.first() { shell::launch(&mut cat(&[&[34], &exe(), &u("\" --play \""), p, &[34, 0]])); },
+        cmd::TABLE => if let Some(p) = f.first() { shell::launch(&mut cat(&[&[34], &exe(), &u("\" --table \""), p, &[34, 0]])); },
+        cmd::ONLYREAD | cmd::HIDE => { let bit = if id == cmd::HIDE { FILE_ATTRIBUTE_HIDDEN } else { FILE_ATTRIBUTE_READONLY }; for p in &f { let a = GetFileAttributesW(lp(p).as_ptr()); if a != INVALID_FILE_ATTRIBUTES { let a = (a ^ bit) & 0x31A7; SetFileAttributesW(lp(p).as_ptr(), if a == 0 { FILE_ATTRIBUTE_NORMAL } else { a }); } } }
         _ => {}
     }
 }

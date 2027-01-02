@@ -51,7 +51,7 @@ const STYLES: [(&str, &str, &[(&str, i64)]); 6] = [
     ("Clear", "Windows behind it shine through", &[("solid", 55), ("tint", 45)]), ("Blocks", "Square corners, no gaps", &[("round", 0), ("gap", 0), ("mark", 2)])];
 fn look() -> Rows {
     let b = Bar::now(); let mut v = vec![head("Style")];
-    for (i, s) in STYLES.iter().enumerate() { v.push(go(s.0, s.1, "Use", move || { let b = Bar::now(); let mut kv: Vec<(&str, W)> = STYLES[i].2.iter().map(|x| (x.0, u(&format!("{}", x.1)))).collect(); let classic = ["apps", "pill", "cpu", "mem", "disk", "net", "tray", "quick"];
+    for (i, s) in STYLES.iter().enumerate() { v.push(go(s.0, s.1, "Use", move || { let b = Bar::now(); let mut kv: Vec<(&str, W)> = STYLES[i].2.iter().map(|x| (x.0, u(&format!("{}", x.1)))).collect(); let classic = ["apps", "pill", "cpu", "gpu", "mem", "disk", "net", "tray", "quick"];
         // The classic strip has the apps first and the clock last. Any other style undoes that, but no order the user made.
         let mut keys = LOOKS.to_vec(); let o = bar::order(&b.0); if s.0 == "Classic" { keys.push("row"); kv.extend(classic.iter().map(|c| ("row", u(c)))); } else if o.iter().zip(classic).all(|(a, c)| is(a, c)) { keys.push("row"); } bar::put(&keys, kv); tell(); })); }
     v.extend([head("Place"), choice(&b, "Edge of the screen", "", "top", &["Bottom", "Top"]), choice(&b, "Apps stand", "", "align", &["In the middle", "On the left", "On the right"]), flag(&b, "One strip across the whole screen", "Instead of separate islands", "full", false), flag(&b, "Space around the taskbar", "Lifts it off the edge and makes the home pill larger", "roomy", false),
@@ -64,13 +64,14 @@ fn look() -> Rows {
 fn parts() -> Rows {
     let b = Bar::now(); let o = bar::order(&b.0); let mut v = vec![head("Order, from left to right")];
     for k in o.iter() { let Some(r) = bar::ROW.iter().find(|r| is(k, r.0)) else { continue }; let key = r.0; let on = match key { "apps" => true, "quick" => !(b.off("status") && b.off("clock")), "net" => b.num("net", 0) == 1, _ => !b.off(key) };
-        v.push(row(r.1, match key { "apps" => "Start, pinned and open apps; always there", "pill" => "Greeting, music, timers and short notes", "tray" => "Only while Explorer is not running", "quick" => "Sound, network, battery, date and time", _ => "" }, Kind::Move(on), move |what| match what {
+        v.push(row(r.1, match key { "apps" => "Start, pinned and open apps; always there", "pill" => "Greeting, music, timers and short notes", "tray" => "Only while Explorer is not running", "gpu" => "Load and temperature", "quick" => "Sound, network, battery, date and time", _ => "" }, Kind::Move(on), move |what| match what {
             2 | 3 => { let mut o = bar::order(&Bar::now().0); if let Some(i) = o.iter().position(|x| is(x, key)) { let j = if what == 2 { i.saturating_sub(1) } else { (i + 1).min(o.len() - 1) }; o.swap(i, j); } bar::put(&["row"], o.into_iter().map(|x| ("row", x)).collect()); tell(); }
             _ if key == "apps" => {} on if key == "quick" => { show("status", on != 0); show("clock", on != 0); } on => show(key, on != 0) })); }
     v.extend([head("Apps"), island(&b, "Start button", "The Windows key opens Start as well", "start"), flag(&b, "Pinned apps", "", "pins", true), flag(&b, "One icon per program", "Its windows share it", "group", true), flag(&b, "Every taskbar lists all windows", "Instead of those on its own screen", "every", false), island(&b, "Show desktop button", "In the corner; also switches desktops", "desktop"),
         head("Clock and status"), island(&b, "Clock", "", "clock"), island(&b, "Sound, network, battery", "", "status"), choice(&b, "Time", "", "hours", &["As Windows writes it", "24 hours", "12 hours"]), flag(&b, "Seconds", "", "seconds", false), choice(&b, "Date", "", "date", &["Fri 1", "Fri 1 Jan", "As Windows writes it", "Friday, 1 January", "No date"]),
         head("Home pill"), choice(&b, "When nothing is going on, it shows", "", "says", &["A greeting", "The date", "My own text", "Nothing, and hides"]), go("My own text", &String::from_utf16_lossy(b.word("word").map_or(&[], |w| w)), "Change", || unsafe { let now = Bar::now(); if let Some(t) = crate::arc::ask("Home pill", "Text to show:", Some(now.word("word").map_or(&[][..], |w| w))) { bar::put(&["word", "says"], vec![("word", t[..t.len().min(60)].to_vec()), ("says", u("2"))]); tell(); } }),
-        flag(&b, "What is playing, with buttons", "", "music", true)]); v
+        flag(&b, "What is playing, with buttons", "", "music", true),
+        head("Vitals"), go("Everything at a glance", "Also a click on processor, memory or graphics", "Open", || unsafe { shell::me(&format!("--vitals{}", bar::bottom(null_mut()))); }), go("Dashboard for a side screen", "Comes back with Feather until you close it", "Open", || unsafe { shell::me("--board"); })]); v
 }
 fn pins() -> Rows {
     let (now, all) = (bar::pins(), crate::start::names()); let n = crate::start::APPS.len(); let id = |p: &W| -> W { if p.len() > n && eqi(&p[..n], &u(crate::start::APPS)) { p[n..].to_vec() } else { p.clone() } };
@@ -109,7 +110,7 @@ fn behave() -> Rows { unsafe {
     if !mons.is_empty() { for s in all { let on = mons.contains(&s.0); let id = s.0.clone(); v.push(sw(&s.1, &s.2, on, move |v| { let mut m: Vec<W> = Bar::now().0.into_iter().filter(|x| x.0 == "monitor" && x.1 != id).map(|x| x.1).collect(); if v { m.push(id.clone()); } if !m.is_empty() { bar::put(&["monitor"], m.into_iter().map(|x| ("monitor", x)).collect()); tell(); } })); } }
     v.extend([head("Pointing at an app"), flag(&b, "Show a live picture of its windows", "", "tips", true), pick("After", "", &["0.1 seconds", "0.3 seconds", "0.45 seconds", "0.8 seconds", "1.5 seconds"], near(&wait, b.num("tipwait", 450)), move |i| put("tipwait", wait[i as usize])),
         head("Keys"), flag(&b, "Alt+Tab with live windows", "Instead of the one Windows has", "tabs", true), flag(&b, "Clipboard list with Win+V", "", "clipboard", true), flag(&b, "These settings with Win+I", "Instead of the Settings app", "winkeys", true),
-        head("Notices"), flag(&b, "Quiet", "No notices until you turn this off", "quiet", false), flag(&b, "Keep the PC awake", "Until Feather is closed", "awake", false),
+        head("Notices"), flag(&b, "Caps Lock and Num Lock", "Say so when they are turned on or off", "locks", true), flag(&b, "Microphone and camera", "Say which program begins to use them", "sense", true), flag(&b, "Quiet", "No notices until you turn this off", "quiet", false), flag(&b, "Keep the PC awake", "Until Feather is closed", "awake", false),
         head("Saving power"), pick("Less movement, slower meters", "Animations stop, and the meters change every 10 seconds instead of 2", &["With battery saver", "Always", "Never"], b.num("thrift", 0).clamp(0, 2) as usize, |i| { put("thrift", i); glass::ask_thrift(); }),
         sw("Full input methods", "For dictation or other typing tools that miss Feather's fields. Takes more memory, from the next window on", b.num("ime", 0) == 1, |v| { put("ime", v as i64); }),
         head("Starting"), pick("With Windows", "", &["Do not start", "Taskbar, next to Explorer", "Instead of Explorer"], if shellreg::bar_autostart() { shellreg::bar_mode() as usize } else { 0 }, |i| shellreg::set_bar_autostart(i != 0, i == 2)),
@@ -137,13 +138,13 @@ pub const ADV: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\A
 // ------------------------------------------------------------------------------------------------ the window
 /// Short name for `--settings`, title, symbol, rows, and words the search finds the page by.
 pub type Page = (&'static str, &'static str, u16, fn() -> Rows);
-const PAGES: [Page; 20] = [("look", "Taskbar look", 0xE790, look), ("parts", "Taskbar parts", 0xE8FD, parts), ("pins", "Taskbar apps", 0xE718, pins), ("behave", "Taskbar behaviour", 0xE713, behave), ("keys", "Shortcuts and corners", 0xE765, keys), ("help", "All shortcuts", 0xE897, crate::help::page), ("files", "Files and tiling", 0xE8B7, files),
+const PAGES: [Page; 22] = [("look", "Taskbar look", 0xE790, look), ("parts", "Taskbar parts", 0xE8FD, parts), ("pins", "Taskbar apps", 0xE718, pins), ("behave", "Taskbar behaviour", 0xE713, behave), ("keys", "Shortcuts and corners", 0xE765, keys), ("help", "All shortcuts", 0xE897, crate::help::page), ("files", "Files and tiling", 0xE8B7, files),
     ("display", "Display", 0xE7F4, winset::display), ("sound", "Sound", 0xE767, winset::sound), ("network", "Network", 0xE701, winset::network), ("bluetooth", "Bluetooth and devices", 0xE702, winset::devices), ("personal", "Background and effects", 0xE771, winset::personal), ("input", "Mouse and keyboard", 0xE962, winset::input), ("power", "Power", 0xE83F, winset::power),
-    ("apps", "Apps", 0xE71D, winset::apps), ("storage", "Storage", 0xEDA2, winset::storage), ("time", "Time and language", 0xE775, winset::time), ("privacy", "Privacy and security", 0xE72E, winset::privacy), ("access", "Accessibility", 0xE776, winset::access), ("about", "About and accounts", 0xE946, winset::about)];
+    ("apps", "Apps", 0xE71D, winset::apps), ("storage", "Storage", 0xEDA2, winset::storage), ("time", "Time and language", 0xE775, winset::time), ("privacy", "Privacy and security", 0xE72E, winset::privacy), ("access", "Accessibility", 0xE776, winset::access), ("variables", "Environment variables", 0xE943, winset::vars), ("update", "Updates", 0xE777, crate::update::page), ("about", "About and accounts", 0xE946, winset::about)];
 const OURS: usize = 7;
 const SIDE: i32 = 226;
 const WIDE: i32 = 920;
-const TALL: i32 = 716;
+const TALL: i32 = 726;
 const TOP: i32 = 62;
 /// `all`: rows of every page while searching. `pull`: the slider being moved and where to. `at`: the row the keyboard is on.
 struct Set { page: usize, rows: Rows, all: Vec<(usize, Row)>, f: Field, pos: f32, to: f32, pull: Option<(usize, i32)>, at: usize, keys: bool }
@@ -183,7 +184,7 @@ impl View for Set {
     fn size(&mut self) -> (i32, i32) { (WIDE, TALL) }
     fn draw(&mut self, g: &mut Ui) {
         let k = pal(); let p = sheet::rounded; g.field(&self.f, "Search all settings", 0xE721, &g.r(14, 14, SIDE, 48)); let found = !self.f.text.is_empty();
-        for (i, q) in PAGES.iter().enumerate() { let y = 60 + i as i32 * 31 + if i >= OURS { 22 } else { 0 }; if i == OURS { g.text(SMALL, &u("Windows"), &g.r(26, y - 21, SIDE, y), k.dim); } let r = g.r(14, y, SIDE, y + 30); let on = !found && i == self.page; g.row(&r, 10, 10 + i as u32, on); g.sym(14, q.2, &rc(r.left + p(6), r.top, r.left + p(34), r.bottom), if on { k.accent } else { k.dim }); g.text(if on { BOLD } else { BODY }, &u(q.1), &rc(r.left + p(40), r.top, r.right, r.bottom), k.text); }
+        for (i, q) in PAGES.iter().enumerate() { let y = 58 + i as i32 * 29 + if i >= OURS { 22 } else { 0 }; if i == OURS { g.text(SMALL, &u("Windows"), &g.r(26, y - 21, SIDE, y), k.dim); } let r = g.r(14, y, SIDE, y + 28); let on = !found && i == self.page; g.row(&r, 10, 10 + i as u32, on); g.sym(14, q.2, &rc(r.left + p(6), r.top, r.left + p(34), r.bottom), if on { k.accent } else { k.dim }); g.text(if on { BOLD } else { BODY }, &u(q.1), &rc(r.left + p(40), r.top, r.right, r.bottom), k.text); }
         g.text((18, 600), &u(if found { "Found" } else { PAGES[self.page].1 }), &g.r(SIDE + 30, 14, 800, 50), k.text); g.button(13, 0xE711, &g.r(WIDE - 50, 14, WIDE - 14, 50), 1);
         let v = g.r(SIDE + 14, TOP, WIDE - 8, TALL - 12); g.clip(Some(v)); let mut y = TOP - self.pos as i32; let list = self.list(); if list.is_empty() { g.text(BODY, &u("Nothing found"), &g.r(SIDE + 30, TOP, 700, TOP + 40), k.dim); }
         for (i, r) in list.iter().enumerate() {
@@ -228,6 +229,7 @@ impl View for Set {
     fn msg(&mut self, m: u32, w: usize, l: isize) { unsafe {
         match m {
             WM_TIMER if w == 5 => { KillTimer(sheet::window(), 5); self.load(); sheet::again(); } WM_TIMER if w == 6 => { if winset::count_down() { self.load(); } sheet::again(); }
+            crate::update::WM_UP => { crate::update::heard(w, l); self.load(); sheet::again(); }
             WM_PAGE => self.go(w), winset::WM_GOT => { winset::got(l); if self.pull.is_none() { self.load(); } sheet::again(); }
             // The tests choose from a list without opening it.
             WM_TEST if cfg!(feature = "hidden-desktop-tests") => self.turn(w, l as i64), _ => {}

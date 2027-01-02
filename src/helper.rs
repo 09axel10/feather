@@ -69,6 +69,16 @@ pub fn entry(handle: usize) {
             "lnk" | "link" if a.len() > 1 => { ok = crate::links::make(verb == "link", &a[0], &a[1..]); }
             "inuse" => { crate::tools::in_use(&a); return; }
             "shrink" => { match crate::tools::shrink(num(&a[0]) as i32, &a[1..]) { None => ok = false, Some((m, s)) => { let n = a.len() - 1; if m < n { message(&format!("{} of {} pictures made smaller.{}{}", m, n, if s > 0 { format!(" {} already small enough.", s) } else { String::new() }, if m + s < n { format!(" {} could not be read or saved.", n - m - s) } else { String::new() })); } } } }
+            "seal" => ok = crate::jobs::sealed(&a),
+            "backup" => ok = crate::jobs::backup(&a),
+            "kinds" => { crate::jobs::kinds(&a[0]); return; }
+            "dead" => { crate::jobs::dead(&a[0]); return; }
+            "exact" if a.len() > 1 => { crate::jobs::exact(&a[0], &a[1]); return; }
+            "tree" => { match crate::jobs::tree(&a[0]) { Some((t, n)) => { crate::ui::clip_text(window(), &t); message(&format!("Copied the names of {} file(s) and folder(s) as a tree.", n)); } None => message("There is nothing in this folder.") } return; }
+            "toico" => crate::jobs::icon(&a),
+            "tofilm" if a.len() > 1 => ok = crate::jobs::film(num(&a[0]).clamp(2, 6000) as u64, &a[1..]),
+            "beside" | "below" => ok = crate::jobs::together(verb == "below", &a),
+            "words" => { crate::jobs::words(&a); return; }
             "swap" if a.len() > 1 => crate::more::swap(&a[0], &a[1..]),
             "clean" => crate::more::clean(&a),
             "tojpg" | "topng" => crate::more::convert(verb == "tojpg", &a),
@@ -164,7 +174,7 @@ unsafe extern "system" fn menu_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
     }
     DefWindowProcW(h, m, w, l)
 }
-unsafe fn window() -> HWND {
+pub unsafe fn window() -> HWND {
     let cls = uz("FeatherHelper"); let mut wc: WNDCLASSW = zeroed(); wc.lpfnWndProc = Some(menu_proc); wc.lpszClassName = cls.as_ptr(); RegisterClassW(&wc);
     CreateWindowExW(WS_EX_TOOLWINDOW, cls.as_ptr(), cls.as_ptr(), WS_POPUP, 0, 0, 0, 0, null_mut(), null_mut(), null_mut(), null())
 }
@@ -193,27 +203,29 @@ unsafe fn menu(main: HWND, background: bool, x: i32, y: i32, dark: bool, items: 
     thread_ref();
     let h = window(); let hm = CreatePopupMenu(); let mut cm: P;
     let one = items.len() == 1; let isdir = GetFileAttributesW(lp(&items[0]).as_ptr()) & fs::DIR != 0; let root = items[0].len() <= 3; let virt = items[0].starts_with(&[58, 58]);
+    let desk = { let mut c = [0u16; 40]; let n = GetClassNameW(main, c.as_mut_ptr(), 40); is(&c[..n as usize], "featherdesktop") };
     if background {
         let id = pidl(&items[0]); let mut sf: P = null_mut(); cm = null_mut();
         if SHBindToObject(null_mut(), id, null_mut(), &IID_FOLDER, &mut sf) >= 0 { vt::<unsafe extern "system" fn(P, HWND, *const GUID, *mut P) -> i32>(sf, 8)(sf, h, &IID_MENU, &mut cm); }
         add(hm, cmd::REFRESH, "Refresh\tF5"); add(hm, cmd::PASTE, "Paste\tCtrl+V"); if windows_sys::Win32::System::DataExchange::IsClipboardFormatAvailable(windows_sys::Win32::System::Ole::CF_HDROP as u32) != 0 { add(hm, cmd::PASTELNK, "Paste as shortcut\tCtrl+Shift+V"); add(hm, cmd::PASTELINK, "Paste as link"); } add(hm, cmd::NEWDIR, "New folder\tCtrl+Shift+N"); add(hm, cmd::TERM, "Open in Terminal");
-        let mut c = [0u16; 40]; let n = GetClassNameW(main, c.as_mut_ptr(), 40); let desk = is(&c[..n as usize], "featherdesktop"); if desk { add(hm, cmd::LINEUP, "Line up the icons"); } else { add(hm, cmd::SIZES, "Calculate folder sizes\tF6"); } add(hm, cmd::SPACE, "What takes the space here"); add(hm, cmd::SAME, "Find duplicate files here"); add(hm, cmd::HOLLOW, "Remove empty folders here..."); if !desk { add(hm, cmd::TIDY, "Sort files into folders..."); } add(hm, 0, "");
+        if desk { add(hm, cmd::LINEUP, "Line up the icons"); } else { add(hm, cmd::SIZES, "Calculate folder sizes\tF6"); } add(hm, cmd::SPACE, "What takes the space here"); add(hm, cmd::SAME, "Find duplicate files here"); add(hm, cmd::HOLLOW, "Remove empty folders here..."); if !desk { add(hm, cmd::TIDY, "Sort files into folders..."); let sub = CreatePopupMenu(); for (i, t) in [(cmd::MANY, "New folders from a pattern..."), (cmd::FRESH, "New file from a template..."), (0, ""), (cmd::KINDS, "What kinds of files are here"), (cmd::DEAD, "Find broken shortcuts"), (cmd::TREE, "Copy the folder tree as text"), (cmd::NOTES, "All notes on files")] { add(sub, i, t); } AppendMenuW(hm, MF_POPUP, sub as usize, uz("More").as_ptr()); } add(hm, 0, "");
     } else if virt { cm = ui_object(h, items, &IID_MENU, false); } else {
         cm = ui_object(h, items, &IID_MENU, false);
         if isdir && one { add(hm, cmd::OPENTAB, "Open in new tab"); add(hm, cmd::PIN, "Pin to / unpin from sidebar"); }
         if !root {
-            if one && !isdir && crate::edit::takes(&items[0]) { add(hm, cmd::EDIT, "Edit text\tCtrl+E"); }
+            if items.iter().all(|f| crate::play::plays(f)) { add(hm, cmd::PLAY, "Play in Feather"); } if one && !isdir && crate::table::takes(&items[0]) { add(hm, cmd::TABLE, "Show as a table"); } if one && !isdir && crate::edit::takes(&items[0]) { add(hm, cmd::EDIT, "Edit text\tCtrl+E"); }
             if one && !isdir { if is_archive(&items[0]) { add(hm, cmd::INSIDE, "Open like a folder"); add(hm, cmd::UNZIP, "Extract to folder"); add(hm, cmd::UNZIPHERE, "Extract here"); } add(hm, cmd::HASH, "SHA-256 checksum"); }
             add(hm, cmd::ZIP, "Compress to ZIP");
-            let sub = CreatePopupMenu(); for (i, (t, _)) in crate::arc::WRITE.iter().enumerate() { add(sub, cmd::PACK + i as u32, t); } AppendMenuW(hm, MF_POPUP, sub as usize, uz("Compress to other format").as_ptr());
+            let sub = CreatePopupMenu(); for (i, (t, _)) in crate::arc::WRITE.iter().enumerate() { add(sub, cmd::PACK + i as u32, t); } add(sub, 0, ""); add(sub, cmd::SEAL, "ZIP with a password..."); add(sub, cmd::BACKUP, "Backup: ZIP with the date in its name"); AppendMenuW(hm, MF_POPUP, sub as usize, uz("Compress to other format").as_ptr());
         }
         if !root {
-            if items.iter().all(|i| crate::view::shows(i)) { let sub = CreatePopupMenu(); add(sub, cmd::SHRINK, "Make smaller copies..."); add(sub, cmd::TOJPG, "Write as JPG"); add(sub, cmd::TOPNG, "Write as PNG"); add(sub, cmd::TOPDF, if one { "Write as PDF" } else { "Put into one PDF" }); add(sub, cmd::CLEAN, "Copy without private details"); AppendMenuW(hm, MF_POPUP, sub as usize, uz("Pictures").as_ptr()); }
-            let sub = CreatePopupMenu(); add(sub, cmd::REDATE, "Change the date..."); if items.len() == 2 && items.iter().all(|f| GetFileAttributesW(lp(f).as_ptr()) & FILE_ATTRIBUTE_DIRECTORY == 0) { add(sub, cmd::DIFF, "Compare the two texts"); } if one && !isdir { add(sub, cmd::SPLIT, "Split into parts..."); if crate::more::is_part(&items[0]) { add(sub, cmd::UNITE, "Join the parts"); } if crate::more::is_list(&items[0]) { add(sub, cmd::VERIFY, "Check the files in this list"); } } if items.iter().all(|f| GetFileAttributesW(lp(f).as_ptr()) & FILE_ATTRIBUTE_DIRECTORY == 0) { add(sub, cmd::SWAP, "Replace text..."); } else if isdir { add(sub, cmd::FLAT, "Bring the files out of it..."); } add(sub, cmd::SUMS, "Make a checksum list"); add(sub, cmd::INUSE, "What is using this?"); AppendMenuW(hm, MF_POPUP, sub as usize, uz("File tools").as_ptr());
+            if items.iter().all(|i| crate::view::shows(i)) { let sub = CreatePopupMenu(); add(sub, cmd::SHRINK, "Make smaller copies..."); add(sub, cmd::TOJPG, "Write as JPG"); add(sub, cmd::TOPNG, "Write as PNG"); add(sub, cmd::TOPDF, if one { "Write as PDF" } else { "Put into one PDF" }); add(sub, cmd::CLEAN, "Copy without private details"); add(sub, 0, ""); add(sub, cmd::WORDS, "Copy the text in it"); add(sub, cmd::TOICO, "Make an icon (.ico)"); if !one { add(sub, cmd::TOFILM, "Make a moving GIF..."); add(sub, cmd::BESIDE, "Join side by side"); add(sub, cmd::BELOW, "Join one below the other"); } AppendMenuW(hm, MF_POPUP, sub as usize, uz("Pictures").as_ptr()); }
+            let sub = CreatePopupMenu(); add(sub, cmd::REDATE, "Change the date..."); if items.len() == 2 && items.iter().all(|f| GetFileAttributesW(lp(f).as_ptr()) & FILE_ATTRIBUTE_DIRECTORY == 0) { add(sub, cmd::DIFF, "Compare the two texts"); } if one && !isdir { add(sub, cmd::SPLIT, "Split into parts..."); if crate::more::is_part(&items[0]) { add(sub, cmd::UNITE, "Join the parts"); } if crate::more::is_list(&items[0]) { add(sub, cmd::VERIFY, "Check the files in this list"); } } if items.iter().all(|f| GetFileAttributesW(lp(f).as_ptr()) & FILE_ATTRIBUTE_DIRECTORY == 0) { add(sub, cmd::SWAP, "Replace text..."); } else if isdir { add(sub, cmd::FLAT, "Bring the files out of it..."); } add(sub, cmd::SUMS, "Make a checksum list"); add(sub, cmd::INUSE, "What is using this?"); add(sub, 0, ""); if one && !isdir && crate::edit::takes(&items[0]) { add(sub, cmd::COPYTEXT, "Copy what is in it"); } if one { add(sub, cmd::NOTE, "Write a note..."); } if one && !isdir { add(sub, cmd::KEEPNEW, "Keep as a template"); add(sub, cmd::ALIKE, "Select all with this ending"); } add(sub, cmd::ONLYREAD, "Read-only"); add(sub, cmd::HIDE, "Hidden"); { let at = GetFileAttributesW(lp(&items[0]).as_ptr()); if at & FILE_ATTRIBUTE_READONLY != 0 { CheckMenuItem(sub, cmd::ONLYREAD, MF_CHECKED); } if at & FILE_ATTRIBUTE_HIDDEN != 0 { CheckMenuItem(sub, cmd::HIDE, MF_CHECKED); } } if items.iter().take(50).any(|f| marked(f)) { add(sub, cmd::TRUST, "Remove the mark of a downloaded file..."); } AppendMenuW(hm, MF_POPUP, sub as usize, uz("File tools").as_ptr());
         }
-        if !root { let sub = CreatePopupMenu(); for (i, t) in cmd::TAGS.iter().enumerate() { add(sub, cmd::TAG0 + i as u32, t); } AppendMenuW(hm, MF_POPUP, sub as usize, uz("Colour").as_ptr()); }
+        if !root && !desk { let sub = CreatePopupMenu(); for (i, t) in cmd::TAGS.iter().enumerate() { add(sub, cmd::TAG0 + i as u32, t); } AppendMenuW(hm, MF_POPUP, sub as usize, uz("Colour").as_ptr()); }
         add(hm, cmd::COPYPATH, "Copy path\tCtrl+Shift+C"); if !root { add(hm, cmd::NAMES, "Copy name"); add(hm, cmd::GATHER, "Put into a new folder...\tCtrl+G"); add(hm, cmd::COPYTO, "Copy to a folder...\tShift+F7"); add(hm, cmd::MOVETO, "Move to a folder...\tShift+F8"); } add(hm, 0, "");
     }
+    if !background { if desk { for i in cmd::NODESK { DeleteMenu(hm, i, MF_BYCOMMAND); } } }
     // CMF_CANRENAME; Shift shows the extended verbs, as in Explorer.
     if !cm.is_null() { query_menu(cm, hm, if background { 0 } else { 0x10 } | if GetKeyState(16) < 0 { 0x100 } else { 0 }); CM3 = query(cm, &IID_MENU3); CM2 = query(cm, &IID_MENU2); }
     SetForegroundWindow(h);
@@ -404,6 +416,8 @@ unsafe fn unzip(a: &[W], here: bool) -> bool {
     }
     all
 }
+/// Whether Windows holds a file to be from the internet.
+pub fn marked(f: &[u16]) -> bool { unsafe { GetFileAttributesW(lp(&cat(&[f, &u(":Zone.Identifier")])).as_ptr()) != INVALID_FILE_ATTRIBUTES } }
 /// Copies the "downloaded from the internet" mark onto extracted files, so SmartScreen and Office still check them.
 unsafe fn mark(archive: &[u16], out: &[u16]) {
     let z = u(":Zone.Identifier"); let Some(b) = fs::read(&cat(&[archive, &z]), 4096) else { return };

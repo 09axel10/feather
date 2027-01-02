@@ -92,9 +92,24 @@ I\tDetails\tSize, date, camera
 S\tSlide show\t
 P\tStop a moving GIF, or go on\t
 T\tRow of small pictures\t
+G\tGrey\t
+B / D\tBrighter, darker\tSaving a copy keeps it
 F11\tFull screen\t
 Ctrl+Shift+C\tCopy the picture\t
 Delete\tTo the Recycle Bin\t
+#Music player
+Space\tPlay or pause\t
+Left / Right\tFive seconds back or on\t
+Up / Down\tLouder, quieter\t
+N / P\tNext, previous song\t
+S / R\tIn any order, over and over\t
+#Table
+Click a heading\tSort by it\tAgain turns the order around, a third time takes it back
+Ctrl+C\tCopy the row\t
+Enter\tShow the file of that row\tWhere the table lists files
+#Sticky notes
+Drag the strip\tMove a note\tThe edges change its size
+Ctrl+N\tNew note\t
 #Text editor
 Ctrl+S\tSave\tWith Shift under another name
 Ctrl+F / H\tFind, replace\t
@@ -111,6 +126,14 @@ Ctrl+Plus / Minus\tLarger, smaller letters\t
 Click\tCopy the size shown\tIt reaches to where the colour changes
 Drag\tMeasure from one point to another\t
 Esc\tStop\t
+#Vitals
+Click processor, memory or graphics\tLoad, temperatures, clock, network, drives\t
+Side screen\tThe same as a dashboard\tRight-click it for colours and more
+F11 or double-click\tFill the screen\t
+D\tDim it for the night\t
+#Task Manager
+Right-click a program\tPause, priority, connections\t
+Delete\tEnd it\tTwice, to be sure
 #Comparing two texts
 N / P	Next, previous difference	F8 and Shift+F8 do the same
 Left / Right	Move along long lines	

@@ -36,9 +36,23 @@ pub fn remind(q: &str) -> Option<(i32, String)> {
     if w.first().is_some_and(|x| same(x, &["me"])) { w.remove(0); } if w.first().is_some_and(|x| same(x, &["to", "about"])) { w.remove(0); } let at = at?; Some((at / 1440, format!("{:02}:{:02} {}", at / 60 % 24, at % 60, if w.is_empty() { String::from("Reminder") } else { w.join(" ") })))
 }
 fn two(c: u32) -> u32 { c & 255 }
+/// "remind me every day at 9:30 to stretch", "remind every monday 10:00 bins", "remind every 30 min drink": the key it gets in the list of events, and the text.
+pub fn often(q: &str) -> Option<(String, String)> {
+    let mut w: Vec<&str> = q.split_whitespace().collect(); if w.len() < 3 || !w[0].eq_ignore_ascii_case("remind") { return None; } let i = w.iter().position(|x| x.eq_ignore_ascii_case("every"))?; let a = w.get(i + 1)?.to_lowercase(); let mut used = 2;
+    let key = match &*a { "day" | "morning" | "evening" => String::from("*d"), "weekday" | "workday" => String::from("*w"), "hour" => String::from("~60"),
+        _ => if let Some(k) = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"].iter().position(|d| a.len() > 2 && (d.starts_with(&*a) || a.strip_suffix('s') == Some(*d))) { format!("*{}", k + 1) } else {
+            let e = a.find(|c: char| !c.is_ascii_digit()).unwrap_or(a.len()); let n: u32 = a[..e].parse().ok()?; let unit = if e < a.len() { String::from(&a[e..]) } else { used = 3; w.get(i + 2)?.to_lowercase() }; let n = match &*unit { "m" | "min" | "mins" | "minute" | "minutes" => n, "h" | "hr" | "hour" | "hours" => n.checked_mul(60)?, _ => return None }; if !(5..=720).contains(&n) { return None; } format!("~{}", n) } };
+    w.drain(i..i + used); if key.starts_with('*') { return remind(&w.join(" ")).map(|r| (key, r.1)); } w.remove(0); for s in ["me", "to", "about"] { if w.first().is_some_and(|x| x.eq_ignore_ascii_case(s)) { w.remove(0); } } Some((key, if w.is_empty() { String::from("Reminder") } else { w.join(" ") }))
+}
+/// How such a key reads.
+pub fn often_text(k: &str) -> String { let n = k.get(1..).and_then(|n| n.parse::<usize>().ok()); match (k.as_bytes().first(), n) { (Some(b'*'), Some(n)) if (1..=7).contains(&n) => format!("every {}", ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][n - 1]), (Some(b'*'), _) => String::from(if k == "*w" { "every weekday" } else { "every day" }), (Some(b'~'), Some(60)) => String::from("every hour"), (Some(b'~'), Some(n)) => format!("every {} minutes", n), _ => String::new() } }
+const LOREM: &str = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.";
 /// Anything else that can be worked out from `q`, in small letters.
 pub fn answer(q: &str) -> Option<W> {
     let mut now: SYSTEMTIME = unsafe { zeroed() }; unsafe { GetLocalTime(&mut now); } let t = ticks(&now)?; let today = t - t % DAY; let days = |n: u64| format!("{} day{}", n, if n == 1 { "" } else { "s" }); if let Some(r) = chance(q) { return Some(r); }
+    match q { "uptime" => { let m = unsafe { GetTickCount64() } / 60_000; let mut t = String::new(); if m >= 1440 { t += &format!("{}, ", days(m / 1440)); } return Some(u(&format!("{}{} h {} min since the PC was started", t, m / 60 % 24, m % 60))); } "ip" | "my ip" => { let t: Vec<String> = unsafe { crate::winset::adapters() }.into_iter().filter(|a| !a.1.is_empty()).map(|a| a.1).collect(); return if t.is_empty() { None } else { Some(u(&t.join(", "))) }; } "lorem" | "lorem ipsum" => return Some(u(LOREM)), _ => {} }
+    if let Some(d) = if q == "week" || q == "week number" { Some(today) } else { q.strip_prefix("week of ").and_then(|d| date(d, today, false)) } { let s = stamp(d)?; let wd = (s.wDayOfWeek as u64 + 6) % 7; let th = d + 3 * DAY - wd * DAY; let y = stamp(th)?.wYear; let mut f: SYSTEMTIME = unsafe { zeroed() }; (f.wYear, f.wMonth, f.wDay) = (y, 1, 1); return Some(u(&format!("Week {} of {}", (th - ticks(&f)?) / DAY / 7 + 1, y))); }
+    if let Some(d) = q.strip_prefix("age ") { let b = date(d.trim_start_matches("of "), today, true).filter(|b| *b <= today)?; let (a, n) = (stamp(b)?, stamp(today)?); let y = n.wYear - a.wYear - ((n.wMonth, n.wDay) < (a.wMonth, a.wDay)) as u16; return Some(u(&format!("{} year{}, {}", y, if y == 1 { "" } else { "s" }, days((today - b) / DAY)))); }
     if q == "uuid" || q == "guid" { let mut b = random::<16>()?; b[6] = b[6] & 15 | 64; b[8] = b[8] & 63 | 128; let mut s = String::new(); for (i, x) in b.iter().enumerate() { if [4, 6, 8, 10].contains(&i) { s.push('-'); } s += &format!("{:02x}", x); } return Some(u(&s)); }
     if let Some(d) = q.strip_prefix("days until ").or_else(|| q.strip_prefix("days to ")) { let d = date(d, today, false)?; return Some(u(&if d >= today { days((d - today) / DAY) } else { format!("{} ago", days((today - d) / DAY)) })); }
     if let Some(d) = q.strip_prefix("days since ") { let d = date(d, today, true)?; return Some(u(&if d <= today { days((today - d) / DAY) } else { format!("still {} to go", days((d - today) / DAY)) })); }
@@ -50,14 +64,27 @@ pub fn answer(q: &str) -> Option<W> {
     if q.starts_with("0x") || q.starts_with("0b") { return number(q).map(|n| u(&format!("{}", n))); }
     q.strip_prefix("time in ").and_then(|c| elsewhere(c.trim()))
 }
+const SIGNS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+pub fn base64(t: &[u8]) -> String { let mut o = String::new(); for c in t.chunks(3) { let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32; for i in 0..4 { o.push(if i <= c.len() { SIGNS[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' }); } } o }
+pub fn unbase64(t: &str) -> Option<String> { let (mut n, mut k, mut o) = (0u32, 0, vec![]); for b in t.trim().trim_end_matches('=').bytes().filter(|b| !b.is_ascii_whitespace()) { let b = match b { b'-' => b'+', b'_' => b'/', b => b }; n = n << 6 | SIGNS.iter().position(|&x| x == b)? as u32; k += 6; if k >= 8 { k -= 8; o.push((n >> k) as u8); } } let s = String::from(core::str::from_utf8(&o).ok()?); if s.is_empty() || s.chars().any(|c| c.is_control() && !c.is_whitespace()) { None } else { Some(s) } }
+/// As a part of a web address.
+pub fn web(t: &str) -> String { let mut o = String::new(); for b in t.bytes() { if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { o.push(b as char); } else { o += &format!("%{:02X}", b); } } o }
+pub fn unweb(t: &str) -> Option<String> { let b = t.as_bytes(); let (mut o, mut i) = (vec![], 0); while i < b.len() { if b[i] == b'%' { o.push(u8::from_str_radix(t.get(i + 1..i + 3)?, 16).ok()?); i += 3; } else { o.push(if b[i] == b'+' { b' ' } else { b[i] }); i += 1; } } String::from_utf8(o).ok() }
 /// What is done with the text as it was typed, capitals included: base64, and how long it is.
 pub fn text(q: &str) -> Option<W> {
-    let (w, t) = q.trim_start().split_once(' ')?; if t.is_empty() { return None; } const SIGNS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let (w, t) = q.trim_start().split_once(' ')?; if t.is_empty() { return None; }
     match &*w.to_lowercase() {
-        "base64" => { let mut o = String::new(); for c in t.as_bytes().chunks(3) { let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32; for i in 0..4 { o.push(if i <= c.len() { SIGNS[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' }); } } Some(u(&o)) }
-        "unbase64" => { let t = t.trim().trim_end_matches('='); let (mut n, mut k, mut o) = (0u32, 0, vec![]); for b in t.bytes() { let b = match b { b'-' => b'+', b'_' => b'/', b => b }; n = n << 6 | SIGNS.iter().position(|&x| x == b)? as u32; k += 6; if k >= 8 { k -= 8; o.push((n >> k) as u8); } } let s = core::str::from_utf8(&o).ok()?; if s.is_empty() || s.chars().any(|c| c.is_control() && !c.is_whitespace()) { None } else { Some(u(s)) } }
+        "base64" => Some(u(&base64(t.as_bytes()))), "unbase64" => unbase64(t).map(|t| u(&t)), "urlencode" => Some(u(&web(t))), "urldecode" => unweb(t).map(|t| u(&t)), "upper" | "uppercase" => Some(crate::shape::shape(70, &u(t))?), "lower" | "lowercase" => Some(low(&u(t))), "title" => crate::shape::shape(72, &u(t)), "reverse" => Some(u(&t.chars().rev().collect::<String>())),
+        "md5" => hex(0x21, 16, t), "sha1" => hex(0x31, 20, t), "sha256" | "hash" => hex(0x41, 32, t), "sha512" => hex(0x61, 64, t), "morse" => morse(t),
         "length" | "count" => Some(u(&format!("{} letters, {} words", t.chars().count(), t.split_whitespace().count()))), _ => None,
     }
+}
+fn hex(kind: usize, n: usize, t: &str) -> Option<W> { let mut d = [0u8; 64]; if unsafe { BCryptHash(kind as _, null(), 0, t.as_ptr(), t.len() as u32, d.as_mut_ptr(), n as u32) } < 0 { return None; } Some(u(&d[..n].iter().map(|x| format!("{:02x}", x)).collect::<String>())) }
+const MORSE: [&str; 36] = ["-----", ".----", "..---", "...--", "....-", ".....", "-....", "--...", "---..", "----.", ".-", "-...", "-.-.", "-..", ".", "..-.", "--.", "....", "..", ".---", "-.-", ".-..", "--", "-.", "---", ".--.", "--.-", ".-.", "...", "-", "..-", "...-", ".--", "-..-", "-.--", "--.."];
+/// Letters to Morse signs, or back if there are only signs.
+fn morse(t: &str) -> Option<W> {
+    if t.chars().all(|c| matches!(c, '.' | '-' | ' ' | '/')) { let mut o = String::new(); for w in t.split('/') { if !o.is_empty() { o.push(' '); } for c in w.split_whitespace() { let i = MORSE.iter().position(|m| *m == c)?; o.push(if i < 10 { b'0' + i as u8 } else { b'A' + i as u8 - 10 } as char); } } return Some(u(&o)); }
+    let v: Vec<String> = t.split_whitespace().map(|w| w.bytes().filter_map(|b| match b { b'0'..=b'9' => Some(MORSE[b as usize - 48]), b'a'..=b'z' => Some(MORSE[b as usize - 87]), b'A'..=b'Z' => Some(MORSE[b as usize - 55]), _ => None }).collect::<Vec<_>>().join(" ")).filter(|w| !w.is_empty()).collect(); if v.is_empty() { None } else { Some(u(&v.join(" / "))) }
 }
 /// A number from `a` to `b`, each as likely as the others.
 fn pick(a: u64, b: u64) -> Option<u64> { let n = (b - a).checked_add(1)?; let top = u64::MAX - u64::MAX % n; for _ in 0..100 { let r = u64::from_le_bytes(random::<8>()?); if r < top { return Some(a + r % n); } } None }
@@ -75,7 +102,7 @@ fn chance(q: &str) -> Option<W> {
 /// Large cities that Windows does not name in its list of time zones, and a word of the zone they are in.
 const CITIES: [(&str, &str); 6] = [("new york boston miami washington atlanta toronto montreal detroit philadelphia florida", "eastern time"), ("los angeles san francisco seattle vancouver san diego las vegas california", "pacific time"), ("chicago dallas houston austin texas new orleans winnipeg", "central time (us"), ("denver calgary salt lake city edmonton", "mountain time (us"), ("sao paulo rio de janeiro", "brasilia"), ("barcelona milan munich frankfurt zurich geneva oslo", "berlin")];
 /// The time in a city, from the time zones Windows knows.
-fn elsewhere(city: &str) -> Option<W> {
+pub fn elsewhere(city: &str) -> Option<W> {
     if city.chars().count() < 3 { return None; } let find = CITIES.iter().find(|c| format!(" {}", c.0).contains(&format!(" {}", city))).map_or(city, |c| c.1); let find = u(find); let root = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Time Zones"; let mut i = 0;
     unsafe { loop {
         let mut z: DYNAMIC_TIME_ZONE_INFORMATION = zeroed(); if EnumDynamicTimeZoneInformation(i, &mut z) != 0 { return None; } i += 1; let mut b = [0u16; 200]; let mut n = 400; if RegGetValueW(HKEY_LOCAL_MACHINE, uz(&format!("{}\\{}", root, String::from_utf16_lossy(cut(&z.TimeZoneKeyName)))).as_ptr(), uz("Display").as_ptr(), RRF_RT_REG_SZ, null_mut(), b.as_mut_ptr() as _, &mut n) != 0 { continue; }

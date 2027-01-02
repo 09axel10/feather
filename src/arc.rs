@@ -225,7 +225,7 @@ pub unsafe fn ask(title: &str, hint: &str, init: Option<&[u16]>) -> Option<W> {
     SendMessageW(e, WM_SETFONT, FONT as usize, 0); if init.is_none() { SendMessageW(e, EM_SETPASSWORDCHAR, 0x25CF, 0); } else { SendMessageW(e, windows_sys::Win32::UI::Controls::EM_SETSEL, 0, -1); }
     ShowWindow(h, SW_SHOW); SetForegroundWindow(h); SetFocus(e); let mut m: MSG = zeroed(); let mut out = None;
     while IsWindow(h) != 0 && GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
-        if m.message == WM_KEYDOWN && m.wParam == VK_RETURN as usize { let mut b = [0u16; 256]; let n = GetWindowTextW(e, b.as_mut_ptr(), 256); out = Some(b[..n as usize].to_vec()); break; }
+        if m.message == WM_KEYDOWN && m.wParam == VK_RETURN as usize { let mut b = vec![0u16; GetWindowTextLengthW(e).max(0) as usize + 1]; let n = GetWindowTextW(e, b.as_mut_ptr(), b.len() as i32); b.truncate(n.max(0) as usize); out = Some(b); break; }
         if m.message == WM_KEYDOWN && m.wParam == VK_ESCAPE as usize { break; }
         TranslateMessage(&m); DispatchMessageW(&m);
     }

@@ -14,6 +14,8 @@ pub unsafe fn device<R>(way: i32, f: impl FnOnce(P) -> R) -> Option<R> {
     vt::<unsafe extern "system" fn(P, i32, i32, *mut P) -> i32>(e, 4)(e, way, 1, &mut d); if !d.is_null() { vt::<unsafe extern "system" fn(P, *const GUID, u32, *const c_void, *mut P) -> i32>(d, 3)(d, &VOL, CLSCTX_ALL, null(), &mut v); }
     let r = if v.is_null() { None } else { Some(f(v)) }; for p in [v, d, e] { release(p); } r
 }
+/// As `by`: mutes the program, or takes that back.
+pub const HUSH: i32 = 900;
 /// `--loud`: changes how loud one program is, in all its processes, and tells the taskbar. -1: it is silent and has no volume yet.
 pub unsafe fn loud(app: &[u16], by: i32) {
     CoInitializeEx(null(), 2); let mut now = -1i32;
@@ -27,11 +29,12 @@ pub unsafe fn loud(app: &[u16], by: i32) {
         for i in 0..n {
             let (mut c, mut s, mut v): (P, P, P) = (null_mut(), null_mut(), null_mut()); vt::<unsafe extern "system" fn(P, i32, *mut P) -> i32>(l, 4)(l, i, &mut c); if c.is_null() { continue; }
             vt::<Ask>(c, 0)(c, &S2, &mut s); vt::<Ask>(c, 0)(c, &VOL, &mut v); let mut pid = 0u32; if !s.is_null() { vt::<unsafe extern "system" fn(P, *mut u32) -> i32>(s, 14)(s, &mut pid); }
-            if !v.is_null() && pid != 0 && eqi(&crate::bar::exe_by(pid), app) { let mut x = 0f32; vt::<unsafe extern "system" fn(P, *mut f32) -> i32>(v, 4)(v, &mut x); if now < 0 { now = ((x * 100.0 + 0.5) as i32 + by).clamp(0, 100); } vt::<unsafe extern "system" fn(P, f32, *const GUID) -> i32>(v, 3)(v, now as f32 / 100.0, null()); if by > 0 { vt::<unsafe extern "system" fn(P, i32, *const GUID) -> i32>(v, 5)(v, 0, null()); } }
+            if !v.is_null() && pid != 0 && eqi(&crate::bar::exe_by(pid), app) && by == HUSH { if now < 0 { let mut x = 0i32; vt::<unsafe extern "system" fn(P, *mut i32) -> i32>(v, 6)(v, &mut x); now = (x == 0) as i32; } if !crate::settings::done(&format!("hush {}", now)) { vt::<unsafe extern "system" fn(P, i32, *const GUID) -> i32>(v, 5)(v, now, null()); } }
+            else if !v.is_null() && pid != 0 && eqi(&crate::bar::exe_by(pid), app) { let mut x = 0f32; vt::<unsafe extern "system" fn(P, *mut f32) -> i32>(v, 4)(v, &mut x); if now < 0 { now = ((x * 100.0 + 0.5) as i32 + by).clamp(0, 100); } vt::<unsafe extern "system" fn(P, f32, *const GUID) -> i32>(v, 3)(v, now as f32 / 100.0, null()); if by > 0 { vt::<unsafe extern "system" fn(P, i32, *const GUID) -> i32>(v, 5)(v, 0, null()); } }
             for q in [v, s, c] { release(q); }
         }
     }
-    for q in [l, m, d, e] { release(q); } let w = FindWindowW(uz("FeatherBar").as_ptr(), null()); if !w.is_null() { PostMessageW(w, crate::bar::WM_SAY, 3, now as isize); }
+    for q in [l, m, d, e] { release(q); } let w = FindWindowW(uz("FeatherBar").as_ptr(), null()); if !w.is_null() { PostMessageW(w, crate::bar::WM_SAY, if by == HUSH { 9 } else { 3 }, now as isize); }
 }
 static mut MUTED: bool = false;
 /// Mute state when it was last asked for.

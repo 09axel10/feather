@@ -9,7 +9,7 @@ pub const WM_SAME: u32 = WM_APP + 49;
 pub const WM_HAND: u32 = WM_APP + 50;
 const TEST: bool = cfg!(feature = "hidden-desktop-tests");
 /// What a corner or a key can do.
-pub const DO: [(&str, &str); 20] = [("", "Nothing"), ("start", "Start menu"), ("windows", "All windows"), ("desktop", "Show the desktop"), ("quick", "Quick settings"), ("home", "Home panel"), ("files", "File manager"), ("seek", "Find files"), ("clips", "Clipboard list"), ("tasks", "Task Manager"), ("shot", "Take a screenshot"), ("film", "Record a GIF"), ("edit", "Text editor"), ("qr", "QR code"), ("live", "Live mini picture of this window"), ("ruler", "Screen ruler"), ("watch", "Stopwatch"), ("colour", "Pick a colour"), ("lock", "Lock the PC"), ("dark", "Turn the screen off")];
+pub const DO: [(&str, &str); 23] = [("", "Nothing"), ("start", "Start menu"), ("windows", "All windows"), ("desktop", "Show the desktop"), ("quick", "Quick settings"), ("home", "Home panel"), ("files", "File manager"), ("seek", "Find files"), ("clips", "Clipboard list"), ("tasks", "Task Manager"), ("shot", "Take a screenshot"), ("film", "Record a GIF"), ("edit", "Text editor"), ("qr", "QR code"), ("live", "Live mini picture of this window"), ("ruler", "Screen ruler"), ("watch", "Stopwatch"), ("stick", "New sticky note"), ("keepall", "Remember where all windows are"), ("putall", "Put all windows back there"), ("colour", "Pick a colour"), ("lock", "Lock the PC"), ("dark", "Turn the screen off")];
 pub const CORNERS: [(&str, &str); 4] = [("corner1", "Top left"), ("corner2", "Top right"), ("corner3", "Bottom left"), ("corner4", "Bottom right")];
 
 struct Hold { h: HWND, size: bool, left: bool, top: bool, from: POINT, r: RECT, max: bool, moved: bool, last: u64 }
@@ -118,6 +118,42 @@ pub unsafe fn places(now: &[(HWND, W)]) {
     }
     *known = stay;
 }
+/// Puts a window somewhere, if that is on a screen that is there.
+unsafe fn put(h: HWND, to: &Place) -> bool { if to.0.right <= to.0.left || to.0.bottom <= to.0.top || MonitorFromRect(&to.0, MONITOR_DEFAULTTONULL).is_null() { return false; } let mut w: WINDOWPLACEMENT = zeroed(); w.length = size_of::<WINDOWPLACEMENT>() as u32; GetWindowPlacement(h, &mut w); w.flags = WPF_ASYNCWINDOWPLACEMENT; w.rcNormalPosition = to.0; w.showCmd = if to.1 { SW_SHOWMAXIMIZED } else { SW_SHOWNOACTIVATE } as u32; SetWindowPlacement(h, &w) != 0 }
+/// `--layout`: tells the taskbar, which knows the windows.
+pub unsafe fn layout(keep: bool) { PostMessageW(FindWindowW(uz("FeatherBar").as_ptr(), null()), bar::WM_LAYOUT, keep as usize, 0); }
+/// Writes down where all windows are: app, title and place. Returns how many.
+pub unsafe fn keep_all(now: &[(HWND, W, W)]) -> usize { let v: Vec<(&str, W)> = now.iter().filter_map(|n| place(n.0).map(|p| ("w", cat(&[&u(&told(&p)), &[124], &n.1, &[124], &n.2])))).collect(); if !v.is_empty() { ini::save("layout.ini", &v); } v.len() }
+/// Puts them back: the window with the same title first, else another one of that program.
+pub unsafe fn put_all(now: &[(HWND, W, W)]) -> Option<usize> {
+    let f = ini::load("layout.ini"); if f.is_empty() { return None; } let mut left: Vec<&(HWND, W, W)> = now.iter().collect(); let mut n = 0; let all: Vec<Vec<&[u16]>> = f.iter().map(|x| x.1.splitn(3, |&c| c == 124).collect()).collect();
+    for exact in [true, false] { for (i, x) in all.iter().enumerate() { let [p, app, title] = x[..] else { continue }; if !exact && now.iter().any(|w| eqi(&w.1, app) && w.2 == title && !left.iter().any(|l| l.0 == w.0)) && all[..i].iter().all(|y| y[1..] != x[1..]) { continue; } let Some(k) = left.iter().position(|w| eqi(&w.1, app) && (!exact || w.2 == title)) else { continue };
+        let v: Vec<i32> = p.split(|&c| c == 44).map(|t| num(t) as i32).collect(); if v.len() != 5 { continue; } let w = left.remove(k); n += put(w.0, &(RECT { left: v[0], top: v[1], right: v[2], bottom: v[3] }, v[4] == 1)) as usize; } } Some(n)
+}
+
+// ------------------------------------------------------------------------------------------------ microphone and camera
+/// Windows writes down which program uses them. It tells when that changes, so nothing is read before then.
+struct Sense { key: windows_sys::Win32::System::Registry::HKEY, event: HANDLE, used: Vec<(bool, W)> }
+static mut SENSE: Option<Sense> = None;
+const STORE: &str = if TEST { "Software\\FeatherTest\\ConsentStore" } else { "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore" };
+unsafe fn in_use() -> Vec<(bool, W)> {
+    use windows_sys::Win32::System::Registry::*; let mut v = vec![];
+    for (cam, kind) in [(false, "microphone"), (true, "webcam")] { for deep in ["", "\\NonPackaged"] {
+        let root = format!("{}\\{}{}", STORE, kind, deep); let mut k = null_mut(); if RegOpenKeyExW(HKEY_CURRENT_USER, uz(&root).as_ptr(), 0, KEY_READ, &mut k) != 0 { continue; } let mut i = 0;
+        loop { let mut b = [0u16; 260]; let mut n = 260; if RegEnumKeyExW(k, i, b.as_mut_ptr(), &mut n, null(), null_mut(), null_mut(), null_mut()) != 0 { break; } i += 1; let time = |t: &str| { let (mut x, mut n) = (0u64, 8u32); if RegGetValueW(k, b.as_ptr(), uz(t).as_ptr(), RRF_RT_REG_QWORD, null_mut(), &mut x as *mut _ as _, &mut n) == 0 { Some(x) } else { None } };
+            if time("LastUsedTimeStart").is_some_and(|t| t > 0) && time("LastUsedTimeStop") == Some(0) { let name: W = b[..n as usize].iter().map(|&c| if c == 35 { 92 } else { c }).collect(); let name = if deep.is_empty() { let n = name.split(|&c| c == 95).next().unwrap_or(&name); n.rsplit(|&c| c == 46).next().unwrap_or(n).to_vec() } else { let b = base(&name); if is(ext(b), "exe") { b[..b.len() - 4].to_vec() } else { b.to_vec() } }; if !name.is_empty() { v.push((cam, name)); } } }
+        RegCloseKey(k);
+    } } v
+}
+/// What began to use the microphone (false) or camera (true) since it was last asked.
+pub unsafe fn sensed(on: bool) -> Option<(bool, W)> {
+    use windows_sys::Win32::System::{Registry::*, Threading::*}; let s = &mut *(&raw mut SENSE); if !on { if let Some(s) = s.take() { RegCloseKey(s.key); CloseHandle(s.event); } return None; }
+    let told = |s: &Sense| RegNotifyChangeKeyValue(s.key, 1, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, s.event, 1);
+    let Some(s) = s else { let mut k = null_mut(); if RegOpenKeyExW(HKEY_CURRENT_USER, uz(STORE).as_ptr(), 0, KEY_READ | KEY_NOTIFY, &mut k) != 0 { return None; } let n = Sense { key: k, event: CreateEventW(null(), 0, 0, null()), used: in_use() }; told(&n); *s = Some(n); return None };
+    if WaitForSingleObject(s.event, 0) != WAIT_OBJECT_0 { return None; } told(s); let now = in_use(); let new = now.iter().find(|n| !s.used.contains(n)).cloned(); s.used = now; new
+}
+/// Who uses them right now, for the hint at the clock.
+pub unsafe fn listening() -> String { (*(&raw const SENSE)).as_ref().map_or(String::new(), |s| s.used.iter().map(|x| format!("\n{}: {}", if x.0 { "Camera" } else { "Microphone" }, String::from_utf16_lossy(&x.1))).collect()) }
 pub fn forget() { ini::save("places.ini", &[]); }
 /// Runs one of Feather's own windows.
 pub unsafe fn open(what: &str) { if !done(&format!("me {}", what)) { shell::me(what); } }

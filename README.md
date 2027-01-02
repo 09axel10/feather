@@ -1,7 +1,7 @@
 # Feather By Bori3Design
 
 A superlight file manager, taskbar, Start menu, desktop and tiling window manager for Windows 10/11 in one small Rust program.
-About 1.8 megabytes, a few megabytes of memory, no runtime, framework, services or network access.
+About 1.8 megabytes, a few megabytes of memory, no runtime, framework or services. It only goes online when you press a button for it: looking for updates.
 
 ![The Start menu, the file manager and the taskbar](docs/desktop.webp)
 
@@ -30,7 +30,7 @@ Taken from the running program with demo files, then placed on a plain backgroun
 | ![Background and effects](docs/settings-personal.webp) | ![Mouse and keyboard](docs/settings-input.webp) |
 | ![Power](docs/settings-power.webp) | ![Accessibility](docs/settings-access.webp) |
 
-There are more pages for display, sound, network, Bluetooth, apps, storage, time and language, privacy, and about this PC.
+There are more pages for display, sound, network, Bluetooth, apps, storage, time and language, privacy, environment variables, updates, and about this PC.
 
 </details>
 
@@ -43,7 +43,7 @@ Download **FeatherSetup.exe** from the [latest release](../../releases/latest) a
 - Replace Windows Explorer (experimental)
 
 The program is not code-signed, so Windows may show a warning for an unknown publisher. `SHA256SUMS.txt` in the release has the checksum.
-Running a newer FeatherSetup.exe updates it and keeps your settings. For use without installing, take `feather.exe` instead.
+To update, use Settings > Updates > Look for updates, or run a newer FeatherSetup.exe; both keep your settings. For use without installing, take `feather.exe` instead.
 
 Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--default` to open folders with Feather.
 
@@ -60,6 +60,12 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
     feather.exe --shell      the same plus desktop and tray, with Explorer stopped
     feather.exe --bar-stop   back to Windows from either of these
     feather.exe --tasks      task manager
+    feather.exe --vitals     load, temperatures, clock, memory, network and drives
+    feather.exe --board      the same as a dashboard for a side screen
+    feather.exe --table "C:\list.csv"   CSV file as a table
+    feather.exe --play       music player (files or folders may follow)
+    feather.exe --stick      new sticky note
+    feather.exe --ports      which program uses the network
     feather.exe --space      what takes the space on a drive or in a folder
     feather.exe --seek       find files and folders on all drives (a text to look for may follow)
     feather.exe --same       duplicate files in a folder
@@ -120,6 +126,11 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
 - Bring the other pane up to date (`Ctrl+P`, then `update`): copies what is new or newer from this folder to the other one. It says what it would do first, and deletes nothing
 - The preview shows files that are not text as bytes, and the status line shows the Git branch of the folder
 - Text editor (Ctrl+E, or right-click > Edit text; "text editor" in Start): dark and light, find and replace, go to a line, undo of every step, zoom with Ctrl and the wheel. "Change the text" in its menu sorts lines, removes repeated or empty ones, changes upper and lower case, checks and indents JSON, and counts words; Alt+Up and Down move a line. A file is saved the way it was: same encoding, line ends, rights and links. It tells you when another program changes the file, and refuses files that are not text. Up to 32 MB
+- CSV files as a table: sort by any column, search, sums; 200,000 lines open in about 0.1 seconds
+- Music player for files and folders, with next, repeat and mixing
+- ZIP files with a password (AES-256), a backup of a folder with the date in its name, many new folders at once, new files from templates
+- Notes on files, and a list of all of them; marks for read-only, hidden and "from the internet"; folder comparison by content; shortcuts that lead nowhere
+- Pictures to icons or a moving GIF, two pictures side by side, and the text in a picture
 - Folder sizes (F6), hidden files, terminal here, empty Recycle Bin
 
 Files opened from an archive are read-only copies in `%TEMP%\Feather opened`. Those older than a day are removed the next time you open one.
@@ -149,7 +160,15 @@ The taskbar can hide until the mouse is at the edge of the screen, and hardly an
 - **Settings** (Win+I, the gear, or right-click the taskbar > Settings): one window with a search over everything, usable with the keyboard.
   - *Taskbar*: six ready-made styles (islands, classic strip, dock, compact, clear, blocks); size, icon size, room, round corners, see-through, light or dark, accent colour; which parts are shown and in which order; pinned apps and their order; clock and date; the home pill's text; hiding, screens, previews, keys, starting with Windows
   - *Windows*: screens (resolution, rate, scale, HDR, turning, arranging, night light; goes back by itself after 15 seconds unless you keep it), sound devices and the level of each app, Wi-Fi with passwords for new networks, proxy, Bluetooth, background, effects, mouse, keyboard, power, installed apps, drives, time zone, formats, privacy, accessibility, about this PC
-  - What only an administrator can change, and what has no public way in (Windows Update, VPN, new languages, PIN), opens the matching window of Windows. A few of those need Explorer
+  - *Updates*: looks for Windows updates and installs them, all or one by one, without Explorer. Installing needs an administrator, so Windows asks. Updates with terms to accept open Windows' own page. Below it, a button looks for a newer Feather on GitHub, loads its setup program, compares it with the published checksum and opens it
+  - What only an administrator can change, and what has no public way in (VPN, new languages, PIN), opens the matching window of Windows. A few of those need Explorer
+- **Vitals** (click processor, memory or graphics): load with a chart, temperature, clock, watts and fan of the graphics card, memory, network, drives and the busiest programs. This is [Vitals By Bori3Design](https://github.com/09axel10/vitals-by-bori3design), built in
+  - "Side screen" opens it as a dashboard of its own. Right-click it for full screen (F11), always on top, dim (D), colours and see-through. It comes back with Feather until you close it, and draws nothing while it is covered or the screen is off
+  - The temperature of the processor needs the [PawnIO](https://pawnio.eu) driver and an administrator. "Show temperature" starts a small helper for it, which ends with Feather; Windows asks each time
+  - Asking a graphics card for its load wakes it up. While it rests, the taskbar asks only once a minute
+- **Sticky notes** (`sticky note` in Start): small notes on the desktop that come back with Feather
+- **Window places** (`remember` in Start): keep where all windows are, and put them back later
+- **Second time zone** in the home panel, reminders that repeat (`remind every 30 min drink`), and a short note when Caps Lock or Num Lock changes or a program starts to use the microphone or camera
 - **Saving power**: while Windows' battery saver is on, animations stop and the meters change every 10 seconds instead of 2. Settings > Taskbar behaviour can make that always or never
 - **Dark in the evening** (Settings > Background and effects): Windows changes to dark in the evening and back in the morning, while the taskbar is running; off at first
 - **Settings in one file** (Settings > Taskbar behaviour): save the taskbar, pins, keys, file manager, colour marks and tiling, and bring them back later or on another PC. History, notes and passwords are not in it. Use only files you trust: they also set which programs your pins and keys open
@@ -200,12 +219,12 @@ The same item puts Explorer back, as does `feather.exe --default-off` (`--defaul
 ## Not included
 Without Explorer (`--shell`): the Windows Settings app, app notifications and some Store apps may not work; classic control
 panels open instead.
-Weather and other things that need the network. Creating RAR files, changing archives other than ZIP, encrypted 7z/rar, FTP, phone (MTP) browsing.
+Weather, and searching the web from Feather itself. Creating RAR files, changing archives other than ZIP, encrypted 7z/rar, FTP, phone (MTP) browsing.
 A move that replaced or merged existing files is not undoable for those files.
 Undoing a deletion takes the files out of the Recycle Bin, so it can't help after a permanent deletion or once the bin is emptied. It never replaces a file that has the same name now.
 
 ## Memory
-Taskbar, desktop and guard: measured with 0.5.0 (0.6.0 uses the same), about 25 seconds after starting, as shell with the music helper off. File manager window and emoji panel: after 0.5.0. Everything else: after 0.2.0. All on one Windows 11 PC;
+Taskbar, desktop and guard: measured with 0.5.0 (this version uses the same), about 25 seconds after starting, as shell with the music helper off. File manager window and emoji panel: after 0.5.0. Everything else: after 0.2.0. All on one Windows 11 PC;
 your numbers will depend on pins, icons and monitors. Settings > About shows what Feather uses at that moment.
 
 "Reserved" is what Feather has asked Windows for. "Private RAM in use" is the part that is in memory right now: at rest, Feather hands back what it only needed for starting, and it grows again while you use it.
@@ -222,6 +241,7 @@ your numbers will depend on pins, icons and monitors. Settings > About shows wha
 | Start menu, while open | 3.5 MB | 3.0 MB |
 | Quick settings, while open | 4.1 MB | 3.5 MB |
 | Home panel, clipboard, task manager, while open | 1.8 to 2.3 MB | 1.3 to 1.7 MB |
+| Vitals panel or dashboard, while open | 5.5 MB | 4.6 MB |
 | Duplicate finder, after a small folder | 4.9 MB | 3.6 MB |
 | Picture viewer, 24 megapixel photo fitted to the window | 11.3 MB | 10.1 MB |
 | Picture viewer, the same photo at full size | 96 MB | 95 MB |
@@ -252,4 +272,4 @@ The look of the taskbar and panels follows [Smooth](https://github.com/fursonek/
 [BatteryHub](https://github.com/ferloom/Wireless-Device-Battery-Monitor), [Favnyr](https://github.com/GlitchAwakened/Favnyr), [Solis](https://github.com/canraenn9/solis) [Wisp](https://github.com/SumirSeth/wisp) and [Rust Explorer](https://github.com/Kertik-Creative/rust-explorer). No code was taken from any of them.
 
 ## Third-party code
-microsoft/windows-rs (`windows-sys`, `windows-link`), `miniz_oxide` and `adler2`; see THIRD-PARTY-LICENSES.txt.
+microsoft/windows-rs (`windows-sys`, `windows-link`), `miniz_oxide` and `adler2`; and two modules of PawnIO for the processor's temperature; see THIRD-PARTY-LICENSES.txt.

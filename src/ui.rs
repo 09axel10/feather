@@ -30,7 +30,7 @@ struct App {
     h: HWND, addr: HWND, find: HWND, text: HWND, panes: [Pane; 2], act: usize, dual: bool, preview: bool, hidden: bool, view: u8, dark: bool, theme: u8,
     font: HFONT, bold: HFONT, glyph: HFONT, dpi: i32, side: Vec<Side>, pins: Vec<W>, scroll: i32, hits: Vec<Hit>, hover: Act, status: W, note: W,
     undo: Vec<Undo>, redo: Vec<Undo>, closed: Vec<W>, exts: BTreeMap<W, (i32, u16)>, types: Vec<W>, drag: Vec<W>, dropto: Option<W>, hilite: (usize, i32),
-    bmp: HBITMAP, pinfo: Vec<W>, pgen: u32, pfile: W, fieldbr: HBRUSH, bgbr: HBRUSH, track: bool, ole: bool, single: bool, photos: bool, tags: BTreeMap<W, u8>,
+    bmp: HBITMAP, pinfo: Vec<W>, pgen: u32, pfile: W, fieldbr: HBRUSH, bgbr: HBRUSH, track: bool, ole: bool, single: bool, photos: bool, tags: BTreeMap<W, u8>, notes: BTreeMap<W, W>,
     fixed: HFONT, git: Option<(W, Option<(W, String)>, u64)>, big: HIMAGELIST, blank: HIMAGELIST, pics: BTreeMap<W, Pic>, want: Vec<(W, W, u64)>, turn: u32, fetching: bool, visited: Vec<W>, going: (bool, Vec<W>),
     k: Colors, small: HIMAGELIST, tall: HIMAGELIST, base: Look, folders: BTreeMap<W, Look>, made: W,
     /// The parts of the path in the address bar (name, folder), whether it is being typed in instead, and the pane whose tab is being dragged.
@@ -319,8 +319,19 @@ unsafe fn rename(from: &[u16], name: &[u16]) {
     let bad = name.iter().any(|&c| c < 32 || "\\/:*?\"<>|".encode_utf16().any(|b| b == c)); if bad { note(&u("A name can't contain \\ / : * ? \" < > |")); return; }
     let to = join(&parent(from), name); if to == from || name.is_empty() { return; }
     let a = app(); let p = a.act;
-    if MoveFileW(lp(from).as_ptr(), lp(&to).as_ptr()) != 0 { if let Some(t) = a.tags.remove(&low(from)) { a.tags.insert(low(&to), t); save_tags(); } a.undo.push(Undo::Rename(vec![(from.to_vec(), to)])); a.redo.clear(); if a.panes[p].search { note(&u("Renamed. Search again to refresh the results.")); } else { select_after(p, &[name.to_vec()], false); reload(p, false); } }
+    if MoveFileW(lp(from).as_ptr(), lp(&to).as_ptr()) != 0 { if let Some(t) = a.tags.remove(&low(from)) { a.tags.insert(low(&to), t); save_tags(); } if let Some(t) = a.notes.remove(&low(from)) { a.notes.insert(low(&to), t); save_notes(); } a.undo.push(Undo::Rename(vec![(from.to_vec(), to)])); a.redo.clear(); if a.panes[p].search { note(&u("Renamed. Search again to refresh the results.")); } else { select_after(p, &[name.to_vec()], false); reload(p, false); } }
     else { let e = GetLastError(); if e == ERROR_ACCESS_DENIED { helper::run(a.h, "rename", &[from.to_vec(), name.to_vec()]); } else { note(&error_text(e)); } }
+}
+/// What a song says about itself. Kept while the names are being typed: reading it takes a moment.
+pub unsafe fn music(f: &[u16], k: &str) -> Option<W> {
+    use windows_sys::Win32::{Foundation::PROPERTYKEY, System::{Com::StructuredStorage::{PropVariantClear, PROPVARIANT}, LibraryLoader::*}, UI::Shell::PropertiesSystem::SHGetPropertyStoreFromParsingName};
+    static mut KEPT: BTreeMap<(W, String), W> = BTreeMap::new(); let id = (f.to_vec(), String::from(k)); if let Some(t) = KEPT.get(&id) { return Some(t.clone()).filter(|t| !t.is_empty()); }
+    let m = guid(0x56A3372E, 0xCE9C, 0x11D2, [0x9F, 0x0E, 0x00, 0x60, 0x97, 0xC6, 0x86, 0xF6]); let key = match k { "artist" => PROPERTYKEY { fmtid: m, pid: 2 }, "album" => PROPERTYKEY { fmtid: m, pid: 4 }, "year" => PROPERTYKEY { fmtid: m, pid: 5 }, "track" => PROPERTYKEY { fmtid: m, pid: 7 }, _ => PROPERTYKEY { fmtid: guid(0xF29F85E0, 0x4FF9, 0x1068, [0xAB, 0x91, 0x08, 0x00, 0x2B, 0x27, 0xB3, 0xD9]), pid: 2 } };
+    CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32); let mut s: P = null_mut(); let mut t: W = vec![]; let lib = LoadLibraryExW(uz("propsys.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if let (true, Some(show)) = (SHGetPropertyStoreFromParsingName(z(f).as_ptr(), null_mut(), 0, &crate::bar::STORE, &mut s) >= 0 && !s.is_null(), GetProcAddress(lib, b"PSFormatForDisplayAlloc\0".as_ptr())) {
+        let show: unsafe extern "system" fn(*const PROPERTYKEY, *const PROPVARIANT, i32, *mut *mut u16) -> i32 = core::mem::transmute(show); let mut v: PROPVARIANT = zeroed();
+        if vt::<unsafe extern "system" fn(P, *const PROPERTYKEY, *mut PROPVARIANT) -> i32>(s, 5)(s, &key, &mut v) >= 0 && v.Anonymous.Anonymous.vt != 0 { let mut q = null_mut(); if show(&key, &v, 0, &mut q) >= 0 && !q.is_null() { t = from_ptr(q).iter().copied().filter(|&c| c >= 32 && !(0x200e..=0x202e).contains(&c)).map(|c| if "\\/:*?\"<>|".encode_utf16().any(|b| b == c) { 95 } else { c }).collect(); CoTaskMemFree(q as _); } PropVariantClear(&mut v); }
+    } release(s); if k == "track" && t.len() == 1 { t.insert(0, 48); } KEPT.insert(id, t.clone()); Some(t).filter(|t| !t.is_empty())
 }
 /// What a word between < and > stands for in a new name.
 fn place(k: &str, stem: &[u16], file: &[u16]) -> Option<W> {
@@ -329,6 +340,7 @@ fn place(k: &str, stem: &[u16], file: &[u16]) -> Option<W> {
     match k {
         "date" => stamp(true), "time" => stamp(false), "upper" => Some(upper(stem)), "lower" => Some(low(stem)), "folder" => { let p = parent(file); Some(base(&p).iter().copied().filter(|&c| c != 58 && c != 92).collect()) }
         "title" => { let mut v = low(stem); let mut new = true; for i in 0..v.len() { if new { v[i] = upper(&v[i..i + 1])[0]; } new = [32, 45, 95, 46, 40].contains(&v[i]); } Some(v) }
+        "artist" | "song" | "album" | "track" | "year" => unsafe { music(file, k) },
         "taken" => crate::more::taken(&fs::read(file, 256 << 10).unwrap_or_default()).map(|t| u(&t)),
         // Some letters of the old name: <3>, <1-4> or <5->.
         _ => { let (a, b) = k.split_once('-').unwrap_or((k, k)); let a = if a.is_empty() { 1 } else { a.parse::<usize>().ok()? }; let b = if b.is_empty() { usize::MAX } else { b.parse::<usize>().ok()? }; if a == 0 || b < a || k == "-" { return None; } Some(stem.iter().copied().skip(a - 1).take(b - a + 1).collect()) }
@@ -347,13 +359,14 @@ fn pattern(pat: &[u16], file: &[u16], n: usize) -> W {
 unsafe fn plan(pat: &[u16], files: &[W]) -> (Vec<W>, W) {
     let to: Vec<W> = files.iter().enumerate().map(|(i, f)| join(&parent(f), &pattern(pat, f, i + 1))).collect();
     let bad = if to.iter().any(|t| { let n = base(t); n.windows(7).any(|w| is(w, "<taken>")) }) { u("Some of these have no note of when they were taken") }
+        else if to.iter().any(|t| ["<artist>", "<song>", "<album>", "<track>", "<year>"].iter().any(|k| base(t).windows(k.len()).any(|w| is(w, k)))) { u("Some of these don't say that about their music") }
         else if to.iter().any(|t| { let n = base(t); n.is_empty() || n.iter().any(|&c| c < 32 || [34, 42, 47, 58, 60, 62, 63, 124].contains(&c)) }) || pat.contains(&92) { u("A name can't be empty or contain \\ / : * ? \" < > |") }
         else if to.iter().map(|t| low(t)).collect::<BTreeSet<W>>().len() != to.len() { u("Two files would get the same name. Add a # counter") }
         else if let Some((_, t)) = files.iter().zip(&to).find(|(f, t)| !eqi(f, t) && exists(t)) { cat(&[&u("Already exists: "), base(t)]) } else { vec![] };
     (to, bad)
 }
 unsafe fn bulk(files: Vec<W>) {
-    let Some(pat) = prompt("Rename several files", "* old name   ### counter   <date> <time> <taken> <lower> <upper> <title> <folder> <1-4>      or:  old => new", &u("* (#)"), &files) else { return };
+    let Some(pat) = prompt("Rename several files", "* old name   ### counter   <date> <time> <taken> <lower> <upper> <title> <folder> <1-4>  songs: <track> <artist> <song> <album>  or:  old => new", &u("* (#)"), &files) else { return };
     let (to, bad) = plan(&pat, &files); if !bad.is_empty() { note(&cat(&[&u("Nothing renamed: "), &bad])); return; }
     let mut done = vec![]; let mut err = 0;
     for (f, t) in files.iter().zip(&to) { if f == t { continue; } if MoveFileW(lp(f).as_ptr(), lp(t).as_ptr()) == 0 { err = GetLastError(); break; } done.push((f.clone(), t.clone())); }
@@ -417,8 +430,8 @@ unsafe fn command(id: u32) {
                 a.made = t.clone(); if let Some(o) = old { v.push(u("rename")); let to = if d.is_empty() { t } else { join(&d, &t) }; if o == to { return; } v.push(o); v.push(to); } else { v.push(u("folder")); v.push(t); } }
             note(&u("Changing the archive...")); helper::run(h, "zipedit", &v); return;
         }
-        cmd::NEWDIR | cmd::NEWFILE | cmd::CUT | cmd::PASTE | cmd::PASTELNK | cmd::PASTELINK | cmd::DELETE | cmd::PURGE | cmd::RENAME | cmd::GATHER | cmd::TIDY | cmd::HOLLOW | cmd::SWAP | cmd::FLAT => { note(&u(locked(&f))); return; }
-        cmd::PROPS | cmd::TERM | cmd::ZIP | cmd::UNZIP | cmd::HASH | cmd::EDIT | cmd::PACK..=cmd::PACK5 | cmd::SPACE | cmd::SAME | cmd::PIN | cmd::INSIDE | cmd::SHRINK | cmd::INUSE | cmd::UPDATE | cmd::DIFF | cmd::TOJPG..=cmd::VERIFY => { note(&u("That does not work inside an archive")); return; }
+        cmd::NEWDIR | cmd::NEWFILE | cmd::CUT | cmd::PASTE | cmd::PASTELNK | cmd::PASTELINK | cmd::DELETE | cmd::PURGE | cmd::RENAME | cmd::GATHER | cmd::TIDY | cmd::HOLLOW | cmd::SWAP | cmd::FLAT | cmd::MANY | cmd::FRESH | cmd::ONLYREAD | cmd::HIDE => { note(&u(locked(&f))); return; }
+        cmd::PROPS | cmd::TERM | cmd::ZIP | cmd::UNZIP | cmd::HASH | cmd::EDIT | cmd::PACK..=cmd::PACK5 | cmd::SPACE | cmd::SAME | cmd::PIN | cmd::INSIDE | cmd::SHRINK | cmd::INUSE | cmd::UPDATE | cmd::DIFF | cmd::TOJPG..=cmd::VERIFY | cmd::CLEAN | cmd::SEAL | cmd::BACKUP | cmd::TRUST..=cmd::NOTE | cmd::DEAD..=cmd::PLAY => { note(&u("That does not work inside an archive")); return; }
         _ => {}
     } }
     match id {
@@ -548,6 +561,52 @@ unsafe fn command(id: u32) {
             if s.len() != 2 { note(&u("Select two files, or one on each side")); return; } crate::shell::launch(&mut cat(&[&[34], &exe(), &u("\" --diff \""), &s[0], &u("\" \""), &s[1], &[34, 0]])); }
         cmd::FILM => { crate::shell::me("--gif"); }
         cmd::QR => { crate::shell::me("--qr"); } cmd::RULER => { crate::shell::me("--ruler"); }
+        cmd::SEAL | cmd::BACKUP => { let mut s = picked(p); if s.is_empty() && id == cmd::BACKUP { s.push(a.panes[p].path().clone()); } if s.is_empty() || s[0].len() < 4 { note(&u("Select something first")); return; } note(&u(if id == cmd::BACKUP { "Making the backup..." } else { "Compressing..." })); helper::run(h, if id == cmd::SEAL { "seal" } else { "backup" }, &s); }
+        cmd::MANY => {
+            let d = a.panes[p].path().clone(); if d.is_empty() || a.panes[p].search { note(&u("Open the folder first")); return; } let Some(t) = prompt("New folders", "Week {01..10}     2027\\{Jan,Feb,Mar}     one; two; three", &[], &[]) else { return };
+            let Some(v) = crate::jobs::names(&String::from_utf16_lossy(&t)) else { note(&u("That gives no names, or more than 1000. Write it like this: Week {01..10}")); return }; if v.iter().any(|n| n.split('\\').any(|q| q.trim_matches([' ', '.']).is_empty()) || n.chars().any(|c| c < ' ' || ":*?\"<>|".contains(c))) { note(&u("A name can't have any of these: : * ? \" < > |")); return; }
+            let (mut made, mut err, mut top) = (0, 0, vec![]); for n in &v { let mut q = d.clone(); for (i, k) in n.split('\\').enumerate() { q = join(&q, &u(k.trim())); if i == 0 { top.push(u(k.trim())); } if CreateDirectoryW(lp(&q).as_ptr(), null()) != 0 { made += 1; } else { let e = GetLastError(); if e != ERROR_ALREADY_EXISTS { err = e; } } } } top.dedup();
+            select_after(p, &top, false); reload(p, false); note(&if err != 0 { cat(&[&u(&format!("{} folder(s) made. ", made)), &error_text(err)]) } else { u(&format!("{} folder(s) made", made)) });
+        }
+        cmd::FRESH => {
+            let d = a.panes[p].path().clone(); if d.is_empty() || a.panes[p].search { note(&u("Open the folder first")); return; } let dir = join(&env("APPDATA"), &u("Feather\\templates")); let mut v = vec![]; fs::each(&dir, |n, at, _, _, _| { if at & DIR == 0 && v.len() < 400 { v.push(n.to_vec()); } true }); v.sort_by(|a, b| fs::natcmp(a, b));
+            const OWN: [(&str, &str, &str); 6] = [("Text", "New file.txt", ""), ("Markdown", "New file.md", "# Title\r\n\r\n"), ("Web page", "New page.html", "<!DOCTYPE html>\r\n<html lang=\"en\">\r\n<head>\r\n  <meta charset=\"utf-8\">\r\n  <title>Title</title>\r\n</head>\r\n<body>\r\n\r\n</body>\r\n</html>\r\n"), ("Table (CSV)", "New table.csv", "Name,Value\r\n"), ("Batch file", "New script.bat", "@echo off\r\n\r\n"), ("PowerShell script", "New script.ps1", "")];
+            let m = CreatePopupMenu(); for (i, n) in v.iter().enumerate() { add(m, 10 + i as u32, &String::from_utf16_lossy(n).replace('&', "&&")); } if !v.is_empty() { add(m, 0, ""); } for (i, o) in OWN.iter().enumerate() { add(m, 1 + i as u32, o.0); } add(m, 0, ""); add(m, 8, "Keep the selected file as a template"); add(m, 9, "Open the folder with the templates");
+            let mut r = zeroed(); GetWindowRect(a.panes[p].list, &mut r); let k = TrackPopupMenuEx(m, TPM_RETURNCMD, r.left + 40, r.top + 40, h, null()) as usize; DestroyMenu(m);
+            let (name, body) = match k { 0 => return, 8 => return command(cmd::KEEPNEW), 9 => { CreateDirectoryW(z(&dir).as_ptr(), null()); return new_tab(p, dir, true); } 1..=6 => (u(OWN[k - 1].1), Some(OWN[k - 1].2)), _ => (v[k - 10].clone(), None) };
+            let e = ext(&name); let s = if e.is_empty() { &name[..] } else { &name[..name.len() - e.len() - 1] }; let to = helper::unique(&d, s, &if e.is_empty() { String::new() } else { format!(".{}", String::from_utf16_lossy(e)) }); let ok = match body { Some(b) => fs::write(&to, b.as_bytes()), None => CopyFileW(lp(&join(&dir, &name)).as_ptr(), lp(&to).as_ptr(), 1) != 0 };
+            if ok { select_after(p, &[base(&to).to_vec()], true); reload(p, false); } else { note(&error_text(GetLastError())); }
+        }
+        cmd::KEEPNEW => { let s = picked(p); let [f] = &s[..] else { note(&u("Select one file first")); return }; if is_dir(f) { note(&u("Select one file first")); return; } let dir = join(&env("APPDATA"), &u("Feather\\templates")); CreateDirectoryW(z(&join(&env("APPDATA"), &u("Feather"))).as_ptr(), null()); CreateDirectoryW(z(&dir).as_ptr(), null()); let to = join(&dir, base(f)); if exists(&to) && !ask("There is a template with this name. Replace it?") { return; } note(&if CopyFileW(lp(f).as_ptr(), lp(&to).as_ptr(), 0) != 0 { u("Kept: \"New file from a template\" offers it now") } else { error_text(GetLastError()) }); }
+        cmd::ONLYREAD | cmd::HIDE => {
+            let s = picked(p); if s.is_empty() || a.panes[p].path().is_empty() { note(&u("Select something first")); return; } let bit = if id == cmd::HIDE { FILE_ATTRIBUTE_HIDDEN } else { FILE_ATTRIBUTE_READONLY }; let on = attrs(&s[0]) & bit == 0; let mut n = 0;
+            for f in &s { let t = attrs(f); if t == INVALID_FILE_ATTRIBUTES { continue; } let t = (if on { t | bit } else { t & !bit }) & 0x31A7; if SetFileAttributesW(lp(f).as_ptr(), if t == 0 { FILE_ATTRIBUTE_NORMAL } else { t }) != 0 { n += 1; } }
+            note(&u(&format!("{} {} now {}{}", n, if n == 1 { "item is" } else { "items are" }, if on { "" } else { "not " }, if id == cmd::HIDE { "hidden" } else { "read-only" }))); reload(p, true);
+        }
+        cmd::TRUST => {
+            let mut s = picked(p); s.retain(|f| helper::marked(f)); if s.is_empty() { note(&u("None of these is marked as downloaded")); return; } if !ask(&format!("Remove the mark of a downloaded file from {} file(s)?\n\nWindows and Office then open them without their warnings and checks. Do this only if you know where they come from.", s.len())) { return; }
+            let n = s.iter().filter(|f| DeleteFileW(lp(&cat(&[f, &u(":Zone.Identifier")])).as_ptr()) != 0).count(); note(&u(&format!("Removed the mark from {} of {}", n, s.len())));
+        }
+        cmd::COPYTEXT => {
+            let mut s = picked(p); s.retain(|f| !is_dir(f)); if s.is_empty() { note(&u("Select a text file first")); return; } let mut t: W = vec![]; for f in &s { let Some(b) = fs::read(f, 16 << 20) else { continue }; if b.len() == 16 << 20 { note(&u("That is too long for the clipboard")); return; } let w = crate::edit::decode(&b).0; if w.contains(&0) { note(&cat(&[base(f), &u(" is not a text")])); return; } if !t.is_empty() { t.extend([13, 10]); } for (i, &c) in w.iter().enumerate() { if c == 10 && (i == 0 || w[i - 1] != 13) { t.push(13); } t.push(c); if c == 13 && w.get(i + 1) != Some(&10) { t.push(10); } } }
+            clip_text(h, &t); note(&u(&format!("Copied {} letters", t.len())));
+        }
+        cmd::TOICO | cmd::WORDS | cmd::BESIDE | cmd::BELOW | cmd::TOFILM => {
+            let mut s = picked(p); s.retain(|f| crate::view::shows(f)); let many = !matches!(id, cmd::TOICO | cmd::WORDS); if s.is_empty() || many && s.len() < 2 { note(&u(if many { "Select two or more pictures first" } else { "Select pictures first" })); return; }
+            if id == cmd::TOFILM { let Some(t) = prompt("Make a moving GIF", "Seconds for each picture", &u("0.5"), &[]) else { return }; let t = String::from_utf16_lossy(&t).replace(',', "."); let (x, y) = t.trim().split_once('.').unwrap_or((t.trim(), "")); let y = format!("{:0<2}", y); let (Ok(x), Some(Ok(y))) = (x.parse::<u32>(), y.get(..2).map(|y| y.parse::<u32>())) else { note(&u("Type a number such as 0.5")); return }; if x > 60 || x * 100 + y < 2 { note(&u("From 0.02 to 60 seconds")); return; } s.insert(0, u(&format!("{}", x * 100 + y))); }
+            note(&u("Working on the pictures...")); helper::run(h, match id { cmd::TOICO => "toico", cmd::WORDS => "words", cmd::BESIDE => "beside", cmd::BELOW => "below", _ => "tofilm" }, &s);
+        }
+        cmd::EXACT => { if !a.dual { note(&u("Turn on dual pane first (Ctrl+D)")); return; } let (s, t) = (a.panes[0].path().clone(), a.panes[1].path().clone()); if s.is_empty() || t.is_empty() || eqi(&s, &t) || arc::inside(&s).is_some() || arc::inside(&t).is_some() { note(&u("Open a different folder on each side first")); return; } note(&u("Reading both folders...")); helper::run(h, "exact", &[s, t]); }
+        cmd::KINDS | cmd::TREE | cmd::DEAD => { let t = picked(p).into_iter().next().filter(|f| is_dir(f)).unwrap_or_else(|| a.panes[p].path().clone()); if t.is_empty() { note(&u("Open a folder first")); return; } note(&u("Looking through the folders...")); helper::run(h, match id { cmd::KINDS => "kinds", cmd::TREE => "tree", _ => "dead" }, &[t]); }
+        cmd::NOTE => {
+            let s = picked(p); let [f] = &s[..] else { note(&u("Select one file or folder first")); return }; if a.panes[p].path().is_empty() { return; } let k = low(f); let old = a.notes.get(&k).cloned().unwrap_or_default();
+            // An empty text is no answer for the small window, so a single - takes the note away.
+            let Some(t) = prompt("Note", if old.is_empty() { "What do you want to remember about it?" } else { "What do you want to remember about it?   A single - removes the note" }, &old, &[]) else { return }; let t: W = t.into_iter().map(|c| if c < 32 { 32 } else { c }).collect(); if is(&t, "-") { a.notes.remove(&k); note(&u("Note removed")); } else { a.notes.insert(k, t); } save_notes(); status();
+        }
+        cmd::NOTES => { if a.notes.is_empty() { note(&u("There are no notes yet. Right-click a file, File tools, Write a note")); } else { crate::shell::me("--notes"); } }
+        cmd::ALIKE => { let Some(&r) = rows(p).first() else { note(&u("Select a file first")); return }; let l = a.panes[p].list; let g = &a.panes[p].l; let Some(e) = g.at(r) else { return }; let (x, dir) = (low(ext(g.name(e))), e.attr & DIR); let v: Vec<usize> = (0..g.view.len()).filter(|&i| g.at(i).is_some_and(|e| e.attr & DIR == dir && (dir != 0 || eqi(ext(g.name(e)), &x)))).collect(); for i in &v { state(l, *i as i32, 2, 2); } status(); note(&u(&format!("Selected {}", v.len()))); }
+        cmd::PLAY => { let mut s = picked(p); s.retain(|f| is_dir(f) || crate::play::plays(f)); if s.len() > 1 { s.retain(|f| !is_dir(f)); } if s.is_empty() { s.push(a.panes[p].path().clone()); } if s[0].is_empty() { note(&u("Open a folder with music first")); return; } let mut l = cat(&[&[34], &exe(), &u("\" --play")]); for f in &s { if l.len() + f.len() > 30_000 { break; } l.extend([32, 34]); l.extend_from_slice(f); if f.last() == Some(&92) { l.push(92); } l.push(34); } l.push(0); crate::shell::launch(&mut l); }
+        cmd::TABLE => match picked(p).into_iter().find(|f| !is_dir(f)) { Some(f) => { crate::shell::launch(&mut cat(&[&[34], &exe(), &u("\" --table \""), &f, &[34, 0]])); } None => note(&u("Select a CSV file first")) },
         cmd::SETS => sets(),
         cmd::SEEK => { let mut l = cat(&[&[34], &exe(), &u("\" --seek\0")]); launch(&mut l); }
         cmd::INSIDE => if let Some(f) = picked(p).into_iter().next().filter(|f| helper::is_archive(f)) { navigate(p, f); },
@@ -572,6 +631,11 @@ unsafe fn sets() {
 }
 /// Colour marks of files and folders, by lower-case path.
 fn load_tags() -> BTreeMap<W, u8> { ini::load("tags.ini").into_iter().filter_map(|(k, v)| k.parse().ok().filter(|n| (1..=6).contains(n)).map(|n| (v, n))).collect() }
+/// Notes on files, by lower-case path.
+fn save_notes() { let v: Vec<(&str, W)> = app().notes.iter().map(|(p, n)| ("f", cat(&[p, &[124], n]))).collect(); ini::save("remarks.ini", &v); }
+fn load_notes() -> BTreeMap<W, W> { ini::load("remarks.ini").into_iter().filter_map(|(_, v)| v.iter().position(|&c| c == 124).map(|i| (v[..i].to_vec(), v[i + 1..].to_vec()))).collect() }
+/// `--notes`: all of them in a table.
+pub unsafe fn notes() { let mut t = crate::table::Table::new("Notes on files", &["Note", "File", "Where"], Some(2), "Enter shows the file in its folder"); for (k, v) in load_notes() { t.add(&[&v, base(&k), &k]); } crate::table::show(t); }
 fn save_tags() { let names = ["0", "1", "2", "3", "4", "5", "6"]; let v: Vec<(&str, W)> = app().tags.iter().map(|(p, n)| (names[*n as usize], p.clone())).collect(); ini::save("tags.ini", &v); }
 /// Selects, on both sides, what the other side lacks or has in an older or different version.
 unsafe fn compare() {
@@ -732,6 +796,7 @@ unsafe fn status() {
     if p.search && p.l.ents.len() >= MAX_FOUND { t += " (stopped at the limit)"; }
     if !s.is_empty() { let mut sum = 0u64; for &r in &s { if let Some(e) = p.l.at(r) { if e.size != NOSIZE { sum += e.size; } } } t += &format!("   |   {} selected", s.len()); if sum > 0 && !p.path().is_empty() { t += &format!(", {}", size_text(sum)); } }
     if !p.busy && p.path().len() > 2 && p.path()[1] == 58 { let mut f = 0u64; if GetDiskFreeSpaceExW([p.path()[0], 58, 92, 0].as_ptr(), &mut f, null_mut(), null_mut()) != 0 { t += &format!("   |   {} free", size_text(f)); } }
+    if let (1, false) = (s.len(), a.notes.is_empty()) { if let Some(n) = full(a.act, s[0]).and_then(|f| a.notes.get(&low(&f)).cloned()) { t += &format!("   |   Note: {}", String::from_utf16_lossy(&n)); } }
     // The folder's Git branch. Looked for once in a folder, and read again after a while, as switching branches happens elsewhere.
     if !p.busy && !p.search && p.path().get(1) == Some(&58) && arc::inside(p.path()).is_none() {
         let now = windows_sys::Win32::System::SystemInformation::GetTickCount64(); match &mut a.git { Some(g) if g.0 == *p.path() && now < g.2 => {} Some(g) if g.0 == *p.path() && g.1.is_some() => { g.2 = now + 2000; if let Some(b) = &mut g.1 { match crate::more::head(&b.0) { Some(n) => b.1 = n, None => g.1 = None } } } _ => a.git = Some((p.path().clone(), crate::more::branch(p.path()), now + 2000)) }
@@ -1078,7 +1143,7 @@ pub unsafe fn run(open: Option<W>, find: Option<W>) {
     let opt = ints("options"); let o = |i: usize| if i == 0 && open.is_some() { 0 } else { opt.get(i).copied().unwrap_or(0) };
     APP = Box::into_raw(Box::new(App { fixed: null_mut(), git: None, h: null_mut(), addr: null_mut(), find: null_mut(), text: null_mut(), panes: [pane(), pane()], act: 0, dual: o(0) != 0, preview: o(1) != 0, hidden: o(2) != 0, view: o(3).clamp(0, 2) as u8, dark: false, theme: o(4).clamp(0, 3) as u8,
         font: null_mut(), bold: null_mut(), glyph: null_mut(), dpi: 96, side: vec![], pins: vec![], scroll: 0, hits: vec![], hover: Act::None, status: vec![], note: vec![], undo: vec![], redo: vec![], closed: vec![], exts: BTreeMap::new(), types: vec![], drag: vec![], dropto: None, hilite: (0, -1),
-        bmp: null_mut(), pinfo: vec![], pgen: 0, pfile: vec![], fieldbr: null_mut(), bgbr: null_mut(), track: false, tags: load_tags(), ole: false, single: open.is_some(), photos: o(5) == 0, big: 0, blank: 0, pics: BTreeMap::new(), want: vec![], turn: 0, fetching: false, visited: vec![], going: (false, vec![]),
+        bmp: null_mut(), pinfo: vec![], pgen: 0, pfile: vec![], fieldbr: null_mut(), bgbr: null_mut(), track: false, tags: load_tags(), notes: load_notes(), ole: false, single: open.is_some(), photos: o(5) == 0, big: 0, blank: 0, pics: BTreeMap::new(), want: vec![], turn: 0, fetching: false, visited: vec![], going: (false, vec![]),
         k: theme::DARK, small: 0, tall: 0, base: (o(3).clamp(0, 2) as u8, o(6).clamp(0, 3) as u8, o(7) != 0), folders: ini::load("views.ini").into_iter().map(|(k, v)| (v, read_look(&k))).collect(), made: vec![], crumbs: vec![], typing: false, pull: None }));
     let a = app(); let w = ints("window"); let ok = w.len() == 5 && w[2] - w[0] > 300 && !MonitorFromRect(&rc(w[0], w[1], w[2], w[3]), MONITOR_DEFAULTTONULL).is_null();
     let (x, y, cx, cy) = if ok { (w[0], w[1], w[2] - w[0], w[3] - w[1]) } else { (CW_USEDEFAULT, 0, 1100, 680) };

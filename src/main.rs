@@ -3,8 +3,8 @@
 #![no_main]
 #![allow(static_mut_refs, non_snake_case, clippy::missing_safety_doc)]
 extern crate alloc;
-mod arc; mod bar; mod beam; mod boot; mod clips; mod cmd; mod copy; mod desk; mod desks; mod diff; mod edit; mod ext; mod extras; mod settings; mod winset; mod emoji; mod fs; mod glass; mod goto; mod help; mod helper; mod home; mod icons; mod ini; mod jump; mod keep; mod links; mod media; mod more; mod ocr; mod panel; mod pip; mod qr; mod rec; mod rt; mod seek; mod setup; mod shape; mod sheet; mod shell; mod shellreg; mod shot; mod snap; mod space; mod start;
-mod extra; mod switch; mod tasks; mod theme; mod tip; mod tools; mod ui; mod view; mod wm; mod zip;
+mod arc; mod bar; mod beam; mod boot; mod clips; mod cmd; mod copy; mod desk; mod desks; mod diff; mod edit; mod ext; mod extras; mod settings; mod winset; mod emoji; mod fs; mod gauge; mod glass; mod goto; mod help; mod helper; mod home; mod icons; mod ini; mod jobs; mod jump; mod keep; mod links; mod media; mod more; mod ocr; mod panel; mod pip; mod play; mod qr; mod rec; mod rt; mod seek; mod setup; mod shape; mod sheet; mod shell; mod shellreg; mod shot; mod snap; mod space; mod start; mod stick;
+mod extra; mod switch; mod table; mod tasks; mod theme; mod tip; mod tools; mod ui; mod update; mod view; mod vitals; mod wm; mod zip;
 use rt::*;
 use windows_sys::Win32::System::Threading::ExitProcess;
 
@@ -45,12 +45,24 @@ fn place(a: &[W], i: usize) -> (i32, i32, i32) { let n = |i: usize, d: i32| a.ge
         Some(a) if is(a, "--words") => shot::run(2, 0),
         #[cfg(feature = "hidden-desktop-tests")] Some(a) if is(a, "--zipedit") => { let a = &args[1..]; use zip::{edit, Edit}; let e = match &*String::from_utf16_lossy(&a[2]) { "add" => Edit::Add(&a[3..]), "delete" => Edit::Delete(&a[3..]), "rename" => Edit::Rename(&a[3], &a[4]), _ => Edit::Folder(&a[3]) }; let r = edit(&a[0], &a[1], e, &mut |_| env("FEATHER_NO").is_empty()); ExitProcess(match r { Ok(true) => 0, Ok(false) => 2, Err(e) => { fs::write(&join(&env("APPDATA"), &u("ziperr.txt")), e.as_bytes()); 3 } }); }
         Some(a) if is(a, "--ruler") => shot::run(3, 0),
+        Some(a) if is(a, "--stick") => stick::run(args.get(1).is_some_and(|a| is(a, "all"))),
+        Some(a) if is(a, "--layout") && args.len() > 1 => extras::layout(is(&args[1], "keep")),
+        Some(a) if is(a, "--end") && args.len() > 1 => tasks::stop(&args[1..]),
+        Some(a) if is(a, "--ports") => tasks::ports(&args[1..]),
+        Some(a) if is(a, "--notes") => ui::notes(),
+        Some(a) if is(a, "--play") && args.len() > 1 => play::run(&args[1..]),
+        Some(a) if is(a, "--table") && args.len() > 1 => table::run(&args[1]),
         Some(a) if is(a, "--diff") && args.len() > 2 => diff::run(&args[1], &args[2]),
         Some(a) if is(a, "--pip") && args.len() > 1 => pip::run(num(&args[1]) as usize as _),
         Some(a) if is(a, "--gif") => shot::run(4, 0),
         Some(a) if is(a, "--qr") => qr::run(args.get(1).map_or(&[][..], |v| v)),
         Some(a) if is(a, "--stopwatch") => bar::stopwatch(),
         Some(a) if is(a, "--tasks") => tasks::run(),
+        Some(a) if is(a, "--vitals") => { let (x, y, w) = place(&args, 1); vitals::run(x, y, w) }
+        Some(a) if is(a, "--board") => vitals::board(),
+        Some(a) if is(a, "--update-windows") && args.len() > 1 => windows_sys::Win32::System::Threading::ExitProcess(update::install(&args[1]) as u32),
+        Some(a) if is(a, "--watts") => gauge::watts(),
+        Some(a) if is(a, "--heat") => gauge::serve(),
         Some(a) if is(a, "--boot") => boot::run(),
         Some(a) if is(a, "--boot-set") && args.len() > 3 => ExitProcess(!boot::set(&args[1..]) as u32),
         Some(a) if is(a, "--emoji") => { let (x, y, w) = place(&args, 1); emoji::run(x, y, w) }

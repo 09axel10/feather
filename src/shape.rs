@@ -1,12 +1,12 @@
 //! What the editor can do to a piece of text: letters, lines, JSON. Lines end with 13 here.
 use crate::{fs::natcmp, rt::*};
 
-pub const ACTS: [(u32, &str); 16] = [(70, "UPPER CASE\tCtrl+Shift+U"), (71, "lower case\tCtrl+U"), (72, "First Letters Large"), (0, ""), (73, "Sort lines"), (74, "Sort lines, last first"), (75, "Remove repeated lines"), (76, "Remove empty lines"), (77, "Remove spaces at line ends"), (78, "Join lines"), (0, ""), (79, "Tabs to spaces"), (80, "Indent JSON"), (81, "JSON in one line"), (0, ""), (82, "Count words")];
+pub const ACTS: [(u32, &str); 24] = [(70, "UPPER CASE\tCtrl+Shift+U"), (71, "lower case\tCtrl+U"), (72, "First Letters Large"), (0, ""), (73, "Sort lines"), (74, "Sort lines, last first"), (75, "Remove repeated lines"), (76, "Remove empty lines"), (77, "Remove spaces at line ends"), (78, "Join lines"), (90, "Remove spaces around lines"), (91, "Number the lines"), (92, "Turn the order of lines around"), (0, ""), (79, "Tabs to spaces"), (80, "Indent JSON"), (81, "JSON in one line"), (0, ""), (93, "Write as in a web address (%20)"), (94, "Read a web address"), (95, "To Base64"), (96, "From Base64"), (0, ""), (82, "Count words")];
 fn upper(c: u16) -> u16 { let mut b = [c]; unsafe { windows_sys::Win32::UI::WindowsAndMessaging::CharUpperBuffW(b.as_mut_ptr(), 1); } b[0] }
 fn blank(c: u16) -> bool { matches!(c, 32 | 9 | 13 | 10 | 160 | 12) }
 fn letter(c: u16) -> bool { c > 127 && c != 160 && !(0x2000..0x2070).contains(&c) || (c as u8 as char).is_ascii_alphanumeric() && c < 128 }
 /// Whether `id` works on whole lines.
-pub fn lines(id: u32) -> bool { (73..=78).contains(&id) }
+pub fn lines(id: u32) -> bool { (73..=78).contains(&id) || (90..=92).contains(&id) }
 /// Nothing if it is not what `id` needs.
 pub fn shape(id: u32, t: &[u16]) -> Option<W> {
     // A line end at the very end stays where it is.
@@ -20,9 +20,15 @@ pub fn shape(id: u32, t: &[u16]) -> Option<W> {
         78 => { let mut o: W = vec![]; for l in all() { let a = l.iter().position(|&c| !blank(c)); let Some(a) = a else { continue }; let z = l.iter().rposition(|&c| !blank(c)).unwrap_or(a) + 1; if !o.is_empty() { o.push(32); } o.extend_from_slice(&l[a..z]); } o }
         79 => { let mut o = Vec::with_capacity(t.len()); let mut n = 0; for &c in t { if c == 9 { loop { o.push(32); n += 1; if n % 4 == 0 { break; } } } else { o.push(c); n = if c == 13 { 0 } else { n + 1 }; } } o }
         80 | 81 => { let mut j = Json { t, i: 0, o: Vec::with_capacity(t.len() * 2), one: id == 81 }; j.value(0)?; j.gap(); if j.i < t.len() { return None; } j.o }
+        90 => join(all().into_iter().map(|l| match l.iter().position(|&c| !blank(c)) { Some(a) => &l[a..=l.iter().rposition(|&c| !blank(c)).unwrap_or(a)], None => &[] }).collect()),
+        91 => { let v = all(); let w = format!("{}", v.len()).len(); let mut o: W = vec![]; for (i, l) in v.iter().enumerate() { if i > 0 { o.push(13); } o.extend(u(&format!("{:>w$}  ", i + 1, w = w))); o.extend_from_slice(l); } o }
+        92 => { let mut v = all(); v.reverse(); join(v) }
+        93 => u(&crate::extra::web(&plain(t))), 94 => lined(&crate::extra::unweb(&plain(t))?), 95 => u(&crate::extra::base64(plain(t).as_bytes())), 96 => lined(&crate::extra::unbase64(&plain(t))?),
         _ => return None };
     if end { o.push(13); } Some(o)
 }
+fn plain(t: &[u16]) -> String { String::from_utf16_lossy(t).replace('\r', "\n") }
+fn lined(t: &str) -> W { u(&t.replace("\r\n", "\r").replace('\n', "\r")) }
 /// Words, signs and lines of a text.
 pub fn count(t: &[u16]) -> String { let words = t.split(|&c| blank(c)).filter(|w| w.iter().any(|&c| letter(c))).count(); let signs = t.iter().filter(|&&c| c != 13 && !(0xDC00..0xE000).contains(&c)).count(); let n = t.iter().filter(|&&c| c == 13).count() + (t.last().is_some_and(|&c| c != 13)) as usize; format!("{} words, {} characters, {} lines", words, signs, n) }
 

@@ -1,5 +1,6 @@
 //! ZIP writer and reader: UTF-8 names, ZIP64, streaming (about 1 MB of buffers whatever the file size).
 use crate::{fs, rt::*};
+use windows_sys::Win32::Security::Cryptography::*;
 use miniz_oxide::{deflate::{core::{create_comp_flags_from_zip_params, CompressorOxide}, stream::deflate}, inflate::stream::{inflate, InflateState}, DataFormat, MZError, MZFlush, MZStatus};
 use windows_sys::Win32::{Foundation::*, Globalization::*, Storage::FileSystem::*, System::WindowsProgramming::*};
 
@@ -25,9 +26,9 @@ fn crc(mut c: u32, b: &[u8]) -> u32 { for &x in b { c = CRC[((c ^ x as u32) & 25
 
 fn dos(t: u64) -> u32 { unsafe { let f = FILETIME { dwLowDateTime: t as u32, dwHighDateTime: (t >> 32) as u32 }; let mut l = zeroed(); let (mut d, mut m) = (0u16, 0u16); FileTimeToLocalFileTime(&f, &mut l); if FileTimeToDosDateTime(&l, &mut d, &mut m) == 0 { return 0x21 << 16; } (d as u32) << 16 | m as u32 } }
 /// Header fields shared by the local and central records.
-fn common(flagver: u16, method: u16, time: u32, crc: u32, comp: u64, size: u64, name: usize, extra: usize) -> Vec<u8> {
+fn common(flagver: u16, flags: u16, method: u16, time: u32, crc: u32, comp: u64, size: u64, name: usize, extra: usize) -> Vec<u8> {
     let s = |n: u64| (n.min(0xFFFF_FFFF) as u32).to_le_bytes(); let mut h = vec![];
-    h.extend(flagver.to_le_bytes()); h.extend(0x800u16.to_le_bytes()); h.extend(method.to_le_bytes()); h.extend(time.to_le_bytes()); h.extend(crc.to_le_bytes()); h.extend(s(comp)); h.extend(s(size)); h.extend((name as u16).to_le_bytes()); h.extend((extra as u16).to_le_bytes()); h
+    h.extend(flagver.to_le_bytes()); h.extend((0x800 | flags).to_le_bytes()); h.extend(method.to_le_bytes()); h.extend(time.to_le_bytes()); h.extend(crc.to_le_bytes()); h.extend(s(comp)); h.extend(s(size)); h.extend((name as u16).to_le_bytes()); h.extend((extra as u16).to_le_bytes()); h
 }
 
 /// Files and folders on their way into an archive: path, name in the archive, attributes, time. `pre` goes in front of the names.
@@ -46,41 +47,61 @@ impl Walk {
     }
 }
 /// An archive being written; `dir` is the list that goes at its end.
-struct Out { z: File, pos: u64, count: u64, dir: Vec<u8> }
-pub fn create(out: &[u16], root: &[u16], items: &[W]) -> R<()> { let mut o = Out { z: File::create(out)?, pos: 0, count: 0, dir: vec![] }; o.add(&mut Walk::new(root, items, "")?)?; o.finish(&[]) }
+struct Out { z: File, pos: u64, count: u64, dir: Vec<u8>, key: Option<W> }
+pub fn create(out: &[u16], root: &[u16], items: &[W]) -> R<()> { seal(out, root, items, None) }
+/// The same, with a password if there is one: what is in the files is encrypted (AES-256, as WinZip does it, which 7-Zip and WinRAR read); their names are not.
+pub fn seal(out: &[u16], root: &[u16], items: &[W], key: Option<&[u16]>) -> R<()> { let mut o = Out { z: File::create(out)?, pos: 0, count: 0, dir: vec![], key: key.map(|k| k.to_vec()) }; o.add(&mut Walk::new(root, items, "")?)?; o.finish(&[]) }
+/// What encrypts one file: the key for the data, and the sum that shows whether anyone has changed it.
+struct Lock { aes: BCRYPT_KEY_HANDLE, mac: BCRYPT_HASH_HANDLE, n: u64, left: Vec<u8> }
+impl Drop for Lock { fn drop(&mut self) { unsafe { if !self.aes.is_null() { BCryptDestroyKey(self.aes); } if !self.mac.is_null() { BCryptDestroyHash(self.mac); } } } }
+impl Lock {
+    /// The lock, and the 18 bytes in front of the data: salt, and two that tell a wrong password.
+    fn new(word: &[u16]) -> Option<(Lock, Vec<u8>)> { unsafe {
+        let salt = crate::extra::random::<16>()?; let word = String::from_utf16_lossy(word); let mut k = [0u8; 66]; if BCryptDeriveKeyPBKDF2(0xA1 as _, word.as_ptr(), word.len() as u32, salt.as_ptr(), 16, 1000, k.as_mut_ptr(), 66, 0) < 0 { return None; }
+        let mut l = Lock { aes: null_mut(), mac: null_mut(), n: 0, left: vec![] }; if BCryptGenerateSymmetricKey(0x1B1 as _, &mut l.aes, null_mut(), 0, k.as_ptr(), 32, 0) < 0 || BCryptCreateHash(0xA1 as _, &mut l.mac, null_mut(), 0, k[32..].as_ptr(), 32, 0) < 0 { return None; } let mut h = salt.to_vec(); h.extend(&k[64..]); Some((l, h))
+    } }
+    fn run(&mut self, b: &mut [u8]) -> bool { unsafe {
+        let mut at = 0; while at < b.len() {
+            if self.left.is_empty() { let n = (b.len() - at).div_ceil(16).min(4096); let mut c = vec![0u8; n * 16]; for q in c.chunks_exact_mut(16) { self.n += 1; q[..8].copy_from_slice(&self.n.to_le_bytes()); } let mut got = 0; if BCryptEncrypt(self.aes, c.as_ptr(), c.len() as u32, null(), null_mut(), 0, c.as_mut_ptr(), c.len() as u32, &mut got, 0) < 0 || got as usize != c.len() { return false; } self.left = c; }
+            let n = self.left.len().min(b.len() - at); for (x, k) in b[at..at + n].iter_mut().zip(&self.left) { *x ^= k; } self.left.drain(..n); at += n;
+        } BCryptHashData(self.mac, b.as_ptr(), b.len() as u32, 0) >= 0
+    } }
+    fn end(&mut self) -> Option<[u8; 20]> { let mut d = [0u8; 20]; if unsafe { BCryptFinishHash(self.mac, d.as_mut_ptr(), 20, 0) } < 0 { None } else { Some(d) } }
+}
 impl Out {
 fn write(&mut self, b: &[u8]) -> R<()> { self.z.write(b)?; self.pos += b.len() as u64; Ok(()) }
 fn add(&mut self, w: &mut Walk) -> R<()> {
-    let Out { z, pos, count, dir } = self; let (mut ib, mut ob) = (vec![0u8; BUF], vec![0u8; BUF]);
+    let Out { z, pos, count, dir, key } = self; let (mut ib, mut ob) = (vec![0u8; BUF], vec![0u8; BUF]);
     while let Some((p, name, attr, time)) = w.next()? {
         let isdir = attr & fs::DIR != 0;
         let src = if isdir { None } else { Some(File::open(&p)?) }; let size = src.as_ref().map_or(0, |f| f.size());
         // Already compressed formats are stored as they are.
         let packed = ["jpg", "jpeg", "png", "gif", "webp", "heic", "mp3", "m4a", "aac", "ogg", "flac", "mp4", "mkv", "mov", "avi", "webm", "zip", "7z", "rar", "gz", "xz", "zst", "cab", "jar", "apk", "docx", "xlsx", "pptx"].iter().any(|e| is(ext(&p), e));
-        let method = if size == 0 || packed { 0u16 } else { 8 }; let big = size >= 0xF000_0000; let ver = if big { 45 } else { 20 }; let (start, t) = (*pos, dos(time));
-        let head = |c: u32, comp: u64, size: u64| { let mut h = b"PK\x03\x04".to_vec(); let m = if big { u64::MAX } else { 0 }; h.extend(common(ver, method, t, c, comp | m, size | m, name.len(), if big { 20 } else { 0 })); h.extend(name.bytes()); if big { h.extend([1, 0, 16, 0]); h.extend(size.to_le_bytes()); h.extend(comp.to_le_bytes()); } h };
-        let h = head(0, 0, 0); z.write(&h)?; *pos += h.len() as u64; let data = *pos; let (mut c, mut total) = (!0u32, 0u64);
+        let method = if size == 0 || packed { 0u16 } else { 8 }; let big = size >= 0xF000_0000; let sealed = key.is_some() && !isdir; let ver = if sealed { 51 } else if big { 45 } else { 20 }; let (shown, flag) = if sealed { (99, 1) } else { (method, 0) }; let mut note = vec![]; if sealed { note.extend([1, 0x99, 7, 0, 2, 0, b'A', b'E', 3, method as u8, 0]); } let (start, t) = (*pos, dos(time));
+        let head = |c: u32, comp: u64, size: u64| { let mut h = b"PK\x03\x04".to_vec(); let m = if big { u64::MAX } else { 0 }; h.extend(common(ver, flag, shown, t, c, comp | m, size | m, name.len(), if big { 20 } else { 0 } + note.len())); h.extend(name.bytes()); if big { h.extend([1, 0, 16, 0]); h.extend(size.to_le_bytes()); h.extend(comp.to_le_bytes()); } h.extend(&note); h };
+        let h = head(0, 0, 0); z.write(&h)?; *pos += h.len() as u64; let data = *pos; let (mut c, mut total) = (!0u32, 0u64); let mut lock = None; if let Some(k) = key.as_ref().filter(|_| sealed) { let (l, h) = Lock::new(k).ok_or_else(|| String::from("Windows could not encrypt this."))?; z.write(&h)?; *pos += 18; lock = Some(l); } let mut seal = |b: &mut [u8]| -> R<()> { if let Some(l) = &mut lock { if !l.run(b) { return Err(String::from("Windows could not encrypt this.")); } } Ok(()) };
         if let Some(f) = &src {
             let mut cx = if method == 8 { Some(Box::new(CompressorOxide::new(create_comp_flags_from_zip_params(4, -15, 0)))) } else { None };
             loop {
                 let n = f.read(&mut ib)?; c = crc(c, &ib[..n]); total += n as u64;
                 match &mut cx {
-                    None => { z.write(&ib[..n])?; *pos += n as u64; }
-                    Some(cx) => { let mut k = 0; loop { let r = deflate(cx, &ib[k..n], &mut ob, if n == 0 { MZFlush::Finish } else { MZFlush::None }); k += r.bytes_consumed; z.write(&ob[..r.bytes_written])?; *pos += r.bytes_written as u64; match r.status { Ok(MZStatus::StreamEnd) => break, Ok(_) | Err(MZError::Buf) => if n != 0 && k == n && r.bytes_written < ob.len() { break; }, Err(_) => return Err(String::from("Compression failed.")) } } }
+                    None => { seal(&mut ib[..n])?; z.write(&ib[..n])?; *pos += n as u64; }
+                    Some(cx) => { let mut k = 0; loop { let r = deflate(cx, &ib[k..n], &mut ob, if n == 0 { MZFlush::Finish } else { MZFlush::None }); k += r.bytes_consumed; seal(&mut ob[..r.bytes_written])?; z.write(&ob[..r.bytes_written])?; *pos += r.bytes_written as u64; match r.status { Ok(MZStatus::StreamEnd) => break, Ok(_) | Err(MZError::Buf) => if n != 0 && k == n && r.bytes_written < ob.len() { break; }, Err(_) => return Err(String::from("Compression failed.")) } } }
                 }
                 if n == 0 { break; }
             }
         }
+        if let Some(l) = &mut lock { let d = l.end().ok_or_else(|| String::from("Windows could not encrypt this."))?; z.write(&d[..10])?; *pos += 10; }
         let comp = *pos - data; if !big && total >= 0xFFFF_FFFF { return Err(format!("{} grew while it was being compressed.", name)); }
-        let c = !c; z.seek(start)?; z.write(&head(c, comp, total))?; z.seek(*pos)?;
-        let (o64, extra) = (start >= 0xFFFF_FFFF, { let mut e = vec![]; if big { e.extend(total.to_le_bytes()); e.extend(comp.to_le_bytes()); } if start >= 0xFFFF_FFFF { e.extend(start.to_le_bytes()); } if !e.is_empty() { let mut x = vec![1, 0]; x.extend((e.len() as u16).to_le_bytes()); x.extend(e); e = x; } e });
+        let c = if sealed { 0 } else { !c }; z.seek(start)?; z.write(&head(c, comp, total))?; z.seek(*pos)?;
+        let (o64, extra) = (start >= 0xFFFF_FFFF, { let mut e = vec![]; if big { e.extend(total.to_le_bytes()); e.extend(comp.to_le_bytes()); } if start >= 0xFFFF_FFFF { e.extend(start.to_le_bytes()); } if !e.is_empty() { let mut x = vec![1, 0]; x.extend((e.len() as u16).to_le_bytes()); x.extend(e); e = x; } e.extend(&note); e });
         let m = if big { u64::MAX } else { 0 };
-        dir.extend(b"PK\x01\x02"); dir.extend(45u16.to_le_bytes()); dir.extend(common(if o64 { 45 } else { ver }, method, t, c, comp | m, total | m, name.len(), extra.len())); dir.extend([0u8; 6]); dir.extend((attr & 0x37).to_le_bytes()); dir.extend((start.min(0xFFFF_FFFF) as u32).to_le_bytes()); dir.extend(name.bytes()); dir.extend(extra); *count += 1;
+        dir.extend(b"PK\x01\x02"); dir.extend(45u16.to_le_bytes()); dir.extend(common(if o64 { ver.max(45) } else { ver }, flag, shown, t, c, comp | m, total | m, name.len(), extra.len())); dir.extend([0u8; 6]); dir.extend((attr & 0x37).to_le_bytes()); dir.extend((start.min(0xFFFF_FFFF) as u32).to_le_bytes()); dir.extend(name.bytes()); dir.extend(extra); *count += 1;
     } Ok(())
 }
 /// Writes the list and the end. `note`: the comment of the archive.
 fn finish(&mut self, note: &[u8]) -> R<()> {
-    let Out { z, pos, count, dir } = self; let (at, count) = (*pos, *count); for b in dir.chunks(1 << 24) { z.write(b)?; } let len = dir.len() as u64; let mut e = vec![];
+    let Out { z, pos, count, dir, .. } = self; let (at, count) = (*pos, *count); for b in dir.chunks(1 << 24) { z.write(b)?; } let len = dir.len() as u64; let mut e = vec![];
     if at >= 0xFFFF_FFFF || count >= 0xFFFF || len >= 0xFFFF_FFFF {
         e.extend(b"PK\x06\x06"); e.extend(44u64.to_le_bytes()); e.extend([45, 0, 45, 0]); e.extend([0u8; 8]); for v in [count, count, len, at] { e.extend(v.to_le_bytes()); }
         e.extend(b"PK\x06\x07"); e.extend([0u8; 4]); e.extend((at + len).to_le_bytes()); e.extend(1u32.to_le_bytes());
@@ -161,7 +182,7 @@ pub fn edit(archive: &[u16], cwd: &[u16], e: Edit, ask: &mut dyn FnMut(usize) ->
     }
     let tmp = cat(&[archive, &u(&format!(".feather-{}.tmp", unsafe { windows_sys::Win32::System::Threading::GetCurrentProcessId() }))]);
     let r = (|| -> R<()> {
-        let mut o = Out { z: File::create(&tmp)?, pos: 0, count: 0, dir: vec![] }; let mut b = vec![0u8; BUF];
+        let mut o = Out { z: File::create(&tmp)?, pos: 0, count: 0, dir: vec![], key: None }; let mut b = vec![0u8; BUF];
         for (i, x) in old.iter().enumerate() {
             if !keep[i] { continue; } let mut rec = d[x.rec..x.rec + x.len].to_vec(); let start = o.pos; let (mut from, mut left) = (x.off, x.span);
             if let Some((a, n)) = ren.as_ref().filter(|r| x.key == r.0 || under(&x.key, &r.0)) {

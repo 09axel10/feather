@@ -21,7 +21,7 @@ use Code::*;
 const CODES: [(Code, &str); 5] = [(Utf8, "UTF-8"), (Bom, "UTF-8 with mark"), (Le, "UTF-16"), (Be, "UTF-16 BE"), (Ansi, "ANSI")];
 const ENDS: [(&str, &str); 3] = [("\r\n", "Windows lines"), ("\n", "Unix lines"), ("\r", "Old Mac lines")];
 /// `wrap`: long lines continue below. `time`: of the file when it was read or written last. `starts`: where the lines begin.
-struct Ed { h: HWND, t: HWND, find: HWND, repl: HWND, path: W, code: Code, end: usize, locked: bool, wrap: bool, bar: u8, exact: bool, size: i32, note: W, time: u64, told: u64, starts: Vec<u32>, stale: bool, dark: bool, k: Colors, dpi: i32, brush: HBRUSH, hits: Vec<(RECT, u32)> }
+struct Ed { h: HWND, t: HWND, find: HWND, repl: HWND, path: W, code: Code, end: usize, locked: bool, wrap: bool, bar: u8, exact: bool, size: i32, note: W, time: u64, told: u64, starts: Vec<u32>, stale: bool, dark: bool, k: Colors, dpi: i32, brush: HBRUSH, hits: Vec<(RECT, u32)>, follow: bool, size_was: u64 }
 static mut E: *mut Ed = null_mut();
 fn ed() -> &'static mut Ed { unsafe { &mut *E } }
 unsafe fn send(h: HWND, m: u32, w: usize, l: isize) -> isize { SendMessageW(h, m, w, l) }
@@ -92,6 +92,8 @@ unsafe fn save(other: bool) -> bool {
 }
 /// Asks about unsaved text; true: go on.
 unsafe fn leave() -> bool { if !changed() { return true; } match MessageBoxW(ed().h, uz(&format!("Save the changes to {}?", String::from_utf16_lossy(&name()))).as_ptr(), uz("Feather").as_ptr(), MB_YESNOCANCEL | MB_ICONQUESTION) { IDYES => save(false), IDNO => true, _ => false } }
+/// Reads a file again that has become longer, and goes to its end.
+unsafe fn grown() { let s = ed(); if s.path.is_empty() || changed() { return; } let now = about(&s.path); if let Some(a) = now.filter(|a| (a.0, a.1) != (s.time, s.size_was)) { let p = s.path.clone(); if a.1 <= MOST && load(&p) { s.size_was = a.1; pick(i32::MAX, i32::MAX); } } }
 unsafe fn outside() {
     let s = ed(); if s.path.is_empty() { return; } let now = about(&s.path).map_or(0, |a| a.0); if now == s.time || now == s.told { return; } s.told = now; if now == 0 { say("The file is gone. Ctrl+S writes it again"); return; }
     if changed() { say("Another program has changed the file. Ctrl+R reads it again"); } else { let (a, b) = sel(); let p = s.path.clone(); let y = send(s.t, EM_GETFIRSTVISIBLELINE, 0, 0); if load(&p) { pick(a, b); let n = send(s.t, EM_GETFIRSTVISIBLELINE, 0, 0); send(s.t, EM_LINESCROLL, 0, y - n); say("Read again: another program has changed the file"); } }
@@ -116,7 +118,7 @@ unsafe fn swap(all: bool) {
 unsafe fn tidy(id: u32) {
     let s = ed(); let t = text(); let n = t.len(); let (a, b) = sel(); let (mut a, mut b) = ((a.max(0) as usize).min(n), (b.max(0) as usize).min(n)); if id == 82 { let t = if a < b { &t[a..b] } else { &t[..] }; say(&shape::count(t)); return; } if s.locked { say("Only for reading"); return; }
     let first = |i: usize| t[..i].iter().rposition(|&c| c == 13).map_or(0, |i| i + 1); let last = |i: usize| t[i..].iter().position(|&c| c == 13).map_or(n, |k| i + k); let (x, y);
-    let new = if id >= 83 {
+    let new = if (83..=86).contains(&id) {
         // Whole lines; one that is only touched by the end of what is marked does not count.
         let (p, q) = (first(a), last(if b > a && t[b - 1] == 13 { b - 1 } else { b })); match id {
             83 => { let o = cat(&[&t[p..q], &[13], &t[p..q]]); let d = q - p + 1; (x, y) = (a + d, b + d); (a, b) = (p, q); o }
@@ -125,7 +127,7 @@ unsafe fn tidy(id: u32) {
             _ => { (a, b) = if q < n { (p, q + 1) } else { (p.saturating_sub(1), q) }; (x, y) = (p.min(n - (b - a)), p.min(n - (b - a))); vec![] }
         }
     } else {
-        let all = a == b; let was = a; if all { (a, b) = (0, n); } else if shape::lines(id) { a = first(a); if t[b - 1] != 13 { b = last(b); } } let Some(o) = shape::shape(id, &t[a..b]) else { say("This is not valid JSON"); return }; if o == t[a..b] { say("Nothing to change"); return; } (x, y) = if all { (was.min(o.len()), was.min(o.len())) } else { (a, a + o.len()) }; o
+        let all = a == b; let was = a; if all { (a, b) = (0, n); } else if shape::lines(id) { a = first(a); if t[b - 1] != 13 { b = last(b); } } let Some(o) = shape::shape(id, &t[a..b]) else { say(match id { 80 | 81 => "This is not valid JSON", 94 => "This is not a web address in this form", _ => "This is not Base64 of a text" }); return }; if o == t[a..b] { say("Nothing to change"); return; } (x, y) = if all { (was.min(o.len()), was.min(o.len())) } else { (a, a + o.len()) }; o
     };
     send(s.t, WM_SETREDRAW, 0, 0); pick(a as i32, b as i32); send(s.t, EM_REPLACESEL, 1, z(&new).as_ptr() as isize); pick(x as i32, y as i32); send(s.t, WM_SETREDRAW, 1, 0); InvalidateRect(s.t, null(), 1);
 }
@@ -136,10 +138,10 @@ unsafe fn bar(n: u8, with: Option<&str>) {
     ShowWindow(s.find, if n > 0 { SW_SHOW } else { SW_HIDE }); ShowWindow(s.repl, if n > 1 { SW_SHOW } else { SW_HIDE }); place(); if n > 0 { SetFocus(s.find); send(s.find, EM_SETSEL, if with.is_some() { usize::MAX } else { 0 }, -1); } else { SetFocus(s.t); } InvalidateRect(s.h, null(), 0);
 }
 unsafe fn place() { let s = ed(); let mut r: RECT = zeroed(); GetClientRect(s.h, &mut r); let top = if s.bar > 0 { px(44) } else { 0 }; MoveWindow(s.t, px(8), top + px(4), r.right - px(8), r.bottom - top - px(32), 1); MoveWindow(s.find, px(22), px(13), px(210), px(20), 1); MoveWindow(s.repl, px(266), px(13), px(190), px(20), 1); }
-const ACTS: [(u32, &str); 21] = [(1, "New\tCtrl+N"), (2, "Open...\tCtrl+O"), (3, "Save\tCtrl+S"), (4, "Save as...\tCtrl+Shift+S"), (5, "Read again\tCtrl+R"), (0, ""), (10, "Undo\tCtrl+Z"), (11, "Redo\tCtrl+Y"), (12, "Cut\tCtrl+X"), (13, "Copy\tCtrl+C"), (14, "Paste\tCtrl+V"), (15, "Select all\tCtrl+A"), (0, ""),
-    (20, "Find...\tCtrl+F"), (21, "Replace...\tCtrl+H"), (22, "Go to line...\tCtrl+G"), (23, "Date and time\tF5"), (0, ""), (30, "Wrap long lines\tAlt+Z"), (31, "Larger\tCtrl++"), (32, "Smaller\tCtrl+-")];
+const ACTS: [(u32, &str); 22] = [(1, "New\tCtrl+N"), (2, "Open...\tCtrl+O"), (3, "Save\tCtrl+S"), (4, "Save as...\tCtrl+Shift+S"), (5, "Read again\tCtrl+R"), (0, ""), (10, "Undo\tCtrl+Z"), (11, "Redo\tCtrl+Y"), (12, "Cut\tCtrl+X"), (13, "Copy\tCtrl+C"), (14, "Paste\tCtrl+V"), (15, "Select all\tCtrl+A"), (0, ""),
+    (20, "Find...\tCtrl+F"), (21, "Replace...\tCtrl+H"), (22, "Go to line...\tCtrl+G"), (23, "Date and time\tF5"), (0, ""), (30, "Wrap long lines\tAlt+Z"), (31, "Larger\tCtrl++"), (32, "Smaller\tCtrl+-"), (33, "Follow a file that grows")];
 unsafe fn menu(x: i32, y: i32, what: u8) {
-    let s = ed(); let m = CreatePopupMenu(); if what != 1 && what != 2 { for (i, t) in ACTS { add(m, i, t); } CheckMenuItem(m, 30, if s.wrap { MF_CHECKED } else { 0 }); add(m, 0, ""); }
+    let s = ed(); let m = CreatePopupMenu(); if what != 1 && what != 2 { for (i, t) in ACTS { add(m, i, t); } CheckMenuItem(m, 30, if s.wrap { MF_CHECKED } else { 0 }); CheckMenuItem(m, 33, if s.follow { MF_CHECKED } else { 0 }); add(m, 0, ""); }
     let sub = |from: u32, v: &mut dyn Iterator<Item = (&str, bool)>, to: HMENU| for (i, (t, on)) in v.enumerate() { add(to, from + i as u32, t); if on { CheckMenuItem(to, from + i as u32, MF_CHECKED); } };
     if what == 1 { sub(40, &mut CODES.iter().map(|c| (c.1, c.0 == s.code)), m); } else if what == 2 { sub(50, &mut ENDS.iter().enumerate().map(|(i, e)| (e.1, i == s.end)), m); } else { let a = CreatePopupMenu(); sub(40, &mut CODES.iter().map(|c| (c.1, c.0 == s.code)), a); AppendMenuW(m, MF_POPUP, a as usize, uz("Save as encoding").as_ptr()); let a = CreatePopupMenu(); sub(50, &mut ENDS.iter().enumerate().map(|(i, e)| (e.1, i == s.end)), a); AppendMenuW(m, MF_POPUP, a as usize, uz("Save with line ends").as_ptr()); let a = CreatePopupMenu(); for (i, t) in shape::ACTS { add(a, i, t); } AppendMenuW(m, MF_POPUP, a as usize, uz("Change the text").as_ptr()); }
     let id = TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, s.h, null()) as u32; DestroyMenu(m); act(id);
@@ -153,7 +155,7 @@ unsafe fn act(id: u32) {
         23 => { let mut t = zeroed(); GetLocalTime(&mut t); let (mut a, mut b) = ([0u16; 80], [0u16; 80]); GetTimeFormatEx(null(), TIME_NOSECONDS, &t, null(), a.as_mut_ptr(), 80); GetDateFormatEx(null(), DATE_SHORTDATE, &t, null(), b.as_mut_ptr(), 80, null()); send(s.t, EM_REPLACESEL, 1, cat(&[cut(&a), &[32], cut(&b), &[0]]).as_ptr() as isize); }
         30 => { s.wrap = !s.wrap; send(s.t, EM_SETTARGETDEVICE, 0, !s.wrap as isize); ini::save("edit.ini", &[("wrap", u(if s.wrap { "1" } else { "0" })), ("size", u(&format!("{}", s.size)))]); }
         31 | 32 => { let n = (s.size + if id == 31 { 1 } else { -1 }).clamp(6, 40); if n != s.size { s.size = n; let m = changed(); colours(); send(s.t, EM_SETMODIFY, m as usize, 0); ini::save("edit.ini", &[("wrap", u(if s.wrap { "1" } else { "0" })), ("size", u(&format!("{}", n)))]); } }
-        70..=86 => tidy(id),
+        70..=86 | 90..=96 => tidy(id), 33 => { s.follow = !s.follow; if s.follow { SetTimer(s.h, 4, 1000, None); say("Following: new lines at the end show up by themselves"); pick(i32::MAX, i32::MAX); } else { KillTimer(s.h, 4); say("No longer following"); } }
         40..=44 | 50..=52 => { if s.locked { return; } if id < 50 { s.code = CODES[id as usize - 40].0; } else { s.end = id as usize - 50; } send(s.t, EM_SETMODIFY, 1, 0); title(); strip(); } _ => {}
     }
 }
@@ -183,7 +185,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_CTLCOLOREDIT => { SetTextColor(w as _, s.k.text); SetBkColor(w as _, s.k.field); return s.brush as isize; }
         WM_COMMAND if (w >> 16) as u32 == EN_CHANGE && l as HWND == s.t => { s.stale = true; SetTimer(h, 1, 120, None); } WM_COMMAND if l == 0 => act(w as u32 & 0xffff),
         WM_NOTIFY => { let n = &*(l as *const NMHDR); if n.code == EN_SELCHANGE { SetTimer(h, 1, 30, None); } }
-        WM_TIMER => { KillTimer(h, w); match w { 1 => { title(); strip(); } 2 => { s.note = vec![]; strip(); } _ => outside() } }
+        WM_TIMER if w == 4 => grown(), WM_TIMER => { KillTimer(h, w); match w { 1 => { title(); strip(); } 2 => { s.note = vec![]; strip(); } _ => outside() } }
         WM_LBUTTONUP => { let (x, y) = (l as i16 as i32, (l >> 16) as i16 as i32); if let Some(&(r, id)) = s.hits.iter().find(|(r, _)| crate::glass::inside(r, x, y)) { match id { 60..=62 => { let mut p = POINT { x: r.left, y: r.top }; ClientToScreen(h, &mut p); menu(p.x, p.y, (id - 60) as u8); } _ => act(id) } } }
         WM_CONTEXTMENU => { let (mut x, mut y) = (l as i16 as i32, (l >> 16) as i16 as i32); if l == -1 { let mut r = zeroed(); GetWindowRect(s.t, &mut r); x = r.left + px(40); y = r.top + px(40); } menu(x, y, 0); }
         WM_GETMINMAXINFO => { let i = &mut *(l as *mut MINMAXINFO); i.ptMinTrackSize = POINT { x: px(420), y: px(220) }; }
@@ -204,7 +206,7 @@ pub unsafe fn run(p: &[u16]) {
     let box_ = |c: &str, s: u32| CreateWindowExW(0, uz(c).as_ptr(), null(), WS_CHILD | s, 0, 0, 10, 10, win, null_mut(), hi, null()); let set = ini::load("edit.ini"); let get = |k: &str| set.iter().find(|x| x.0 == k).map(|x| num(&x.1));
     // 8: no dragging of its own, so that files dropped here arrive at the window.
     let one = ES_AUTOHSCROLL as u32; let t = box_("RICHEDIT50W", WS_VISIBLE | WS_VSCROLL | WS_HSCROLL | (ES_MULTILINE | ES_NOHIDESEL | ES_AUTOVSCROLL | 8) as u32); if t.is_null() { return; }
-    E = Box::into_raw(Box::new(Ed { h: win, t, find: box_("EDIT", one), repl: box_("EDIT", one), path: vec![], code: Utf8, end: 0, locked: false, wrap: get("wrap") != Some(0), bar: 0, exact: false, size: get("size").unwrap_or(11).clamp(6, 40) as i32, note: vec![], time: 0, told: 0, starts: vec![0], stale: true, dark: false, k: theme::DARK, dpi, brush: null_mut(), hits: vec![] })); let s = ed();
+    E = Box::into_raw(Box::new(Ed { h: win, t, find: box_("EDIT", one), repl: box_("EDIT", one), path: vec![], code: Utf8, end: 0, locked: false, wrap: get("wrap") != Some(0), bar: 0, exact: false, size: get("size").unwrap_or(11).clamp(6, 40) as i32, note: vec![], time: 0, told: 0, starts: vec![0], stale: true, follow: false, size_was: 0, dark: false, k: theme::DARK, dpi, brush: null_mut(), hits: vec![] })); let s = ed();
     send(t, EM_SETTEXTMODE, (TM_PLAINTEXT | TM_MULTILEVELUNDO | TM_MULTICODEPAGE) as usize, 0); send(t, EM_EXLIMITTEXT, 0, (MOST * 2) as isize); send(t, EM_SETUNDOLIMIT, 500, 0); send(t, EM_SETTARGETDEVICE, 0, !s.wrap as isize); theme_now(); colours(); send(t, EM_SETEVENTMASK, 0, (ENM_CHANGE | ENM_SELCHANGE) as isize); send(t, EM_SETMODIFY, 0, 0);
     windows_sys::Win32::UI::Shell::DragAcceptFiles(win, 1); if !p.is_empty() && about(p).is_some() { if !load(p) { return; } } else if !p.is_empty() { s.path = p.to_vec(); say("A new file: it is written when you save"); } title(); place(); ShowWindow(win, SW_SHOWNORMAL); SetForegroundWindow(win); SetFocus(t);
     let mut m: MSG = zeroed(); while GetMessageW(&mut m, null_mut(), 0, 0) > 0 { if (m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN) && key(m.wParam as u16, m.hwnd) { continue; } if m.message == WM_CHAR && (m.hwnd == s.find || m.hwnd == s.repl) && matches!(m.wParam, 9 | 13 | 27) { continue; } TranslateMessage(&m); DispatchMessageW(&m); }

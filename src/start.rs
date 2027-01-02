@@ -93,7 +93,7 @@ pub unsafe fn index() {
 /// `group`: the Start menu folder it is in, as an index into `St::groups`.
 struct App { name: W, id: W, icon: usize, group: Option<usize> }
 #[derive(Clone, PartialEq)]
-enum Act { Code(W), App(usize), File(W), Setting(usize), Run, Find, Sum, Group(usize), Timer(u32), Do(usize), Site(W), Secret, Remind(i32, W) }
+enum Act { Code(W), App(usize), File(W), Setting(usize), Run, Find, Sum, Group(usize), Timer(u32), Do(usize), Site(W), Secret, Remind(i32, W), Often(String, W), End(W) }
 /// `at`: which page of the menu is open (a folder), `list`: names below each other instead of tiles.
 struct St { raw: Vec<u8>, apps: Vec<App>, groups: Vec<W>, files: Vec<W>, items: Vec<(Act, W, W)>, f: Field, sel: usize, at: Option<usize>, list: bool, busy: bool, pos: f32, to: f32, me: W }
 const WM_INDEXED: u32 = WM_APP + 1;
@@ -101,16 +101,16 @@ const WM_FILES: u32 = WM_APP + 2;
 
 /// Name, Settings page, classic control panel used while Explorer is not running (Settings needs it).
 /// Things that can be typed: name, symbol, and what `--power` or `--...` does. Those that end what is open ask first.
-const DO: [(&str, u16, &str); 20] = [("Lock the PC", 0xE72E, "--power 1"), ("Sleep", 0xE708, "--power 2"), ("Hibernate", 0xE708, "--power 7"), ("Sign out", 0xF3B1, "--power 103"), ("Restart the PC", 0xE777, "--power 105"), ("Shut down the PC", 0xE7E8, "--power 106"), ("Cancel the planned shutdown", 0xE7E8, "--power 9"),
-    ("Empty Recycle Bin", 0xE74D, "--power 200"), ("Take a screenshot", 0xE722, "--shot"), ("Take a screenshot in 5 seconds", 0xE916, "--shot 5"), ("Copy text from the screen", 0xE8D2, "--words"), ("Pick a colour", 0xEF3C, "--colour"), ("Text editor", 0xE70F, "--edit"), ("Startup apps", 0xE7B5, "--boot"), ("Emoji and signs", 0xE76E, "--emoji"), ("Choose screens", 0xE7F4, "--screens"), ("Stopwatch, start or stop", 0xE916, "--stopwatch"), ("Screen ruler", 0xED5E, "--ruler"), ("QR code", 0xED14, "--qr"), ("Record the screen as a GIF, start or stop", 0xE714, "--gif")];
-const SETTINGS: [(&str, &str, &str); 31] = [
+const DO: [(&str, u16, &str); 27] = [("Lock the PC", 0xE72E, "--power 1"), ("Sleep", 0xE708, "--power 2"), ("Hibernate", 0xE708, "--power 7"), ("Sign out", 0xF3B1, "--power 103"), ("Restart the PC", 0xE777, "--power 105"), ("Shut down the PC", 0xE7E8, "--power 106"), ("Cancel the planned shutdown", 0xE7E8, "--power 9"),
+    ("Empty Recycle Bin", 0xE74D, "--power 200"), ("Take a screenshot", 0xE722, "--shot"), ("Take a screenshot in 5 seconds", 0xE916, "--shot 5"), ("Copy text from the screen", 0xE8D2, "--words"), ("Pick a colour", 0xEF3C, "--colour"), ("Text editor", 0xE70F, "--edit"), ("Startup apps", 0xE7B5, "--boot"), ("Emoji and signs", 0xE76E, "--emoji"), ("Choose screens", 0xE7F4, "--screens"), ("Stopwatch, start or stop", 0xE916, "--stopwatch"), ("Screen ruler", 0xED5E, "--ruler"), ("QR code", 0xED14, "--qr"), ("Record the screen as a GIF, start or stop", 0xE714, "--gif"), ("New sticky note", 0xE70B, "--stick"), ("Remember where all windows are", 0xE8A9, "--layout keep"), ("Put all windows back in place", 0xE8A9, "--layout back"), ("Which program uses the network", 0xE968, "--ports"), ("All notes on files", 0xE70B, "--notes"), ("Vitals: processor, graphics, temperatures", 0xE9D9, "--vitals"), ("Vitals on a side screen", 0xE7F4, "--board")];
+const SETTINGS: [(&str, &str, &str); 33] = [
     ("Settings", "settings:", "settings:"), ("Display and resolution", "settings:display", "settings:display"), ("Sound", "settings:sound", "settings:sound"), ("Network and internet", "settings:network", "settings:network"),
     ("Wi-Fi", "settings:network", "settings:network"), ("Bluetooth and devices", "settings:bluetooth", "settings:bluetooth"), ("Printers", "ms-settings:printers", "control.exe|printers"), ("Mouse", "settings:input", "settings:input"),
     ("Keyboard", "settings:input", "settings:input"), ("Personalization, wallpaper", "settings:personal", "settings:personal"), ("Installed apps, uninstall", "settings:apps", "settings:apps"), ("Default apps", "ms-settings:defaultapps", "control.exe|/name Microsoft.DefaultPrograms"),
-    ("Power and sleep", "settings:power", "settings:power"), ("Storage", "settings:storage", "settings:storage"), ("Windows Update", "ms-settings:windowsupdate", "ms-settings:windowsupdate"),
+    ("Power and sleep", "settings:power", "settings:power"), ("Storage", "settings:storage", "settings:storage"), ("Windows Update", "settings:update", "settings:update"), ("Update Feather", "settings:update", "settings:update"),
     ("Date and time", "settings:time", "settings:time"), ("Language and region", "settings:time", "settings:time"), ("Accounts, sign-in", "settings:about", "settings:about"), ("Accessibility", "settings:access", "settings:access"),
     ("About this PC, system", "settings:about", "settings:about"), ("Device Manager", "devmgmt.msc", "devmgmt.msc"), ("Task Manager", "taskmgr.exe", "taskmgr.exe"), ("Control Panel", "control.exe", "control.exe"), ("Firewall", "firewall.cpl", "firewall.cpl"), ("Disk Management", "diskmgmt.msc", "diskmgmt.msc"),
-    ("Taskbar apps, pin and unpin", "settings:pins", "settings:pins"), ("All shortcuts, keyboard help", "settings:help", "settings:help"), ("Shortcut keys and screen corners", "settings:keys", "settings:keys"), ("Taskbar look, size and colours", "settings:look", "settings:look"), ("Taskbar parts, clock", "settings:parts", "settings:parts"), ("Privacy and security", "settings:privacy", "settings:privacy"),
+    ("Environment variables, PATH", "settings:variables", "settings:variables"), ("Taskbar apps, pin and unpin", "settings:pins", "settings:pins"), ("All shortcuts, keyboard help", "settings:help", "settings:help"), ("Shortcut keys and screen corners", "settings:keys", "settings:keys"), ("Taskbar look, size and colours", "settings:look", "settings:look"), ("Taskbar parts, clock", "settings:parts", "settings:parts"), ("Privacy and security", "settings:privacy", "settings:privacy"),
 ];
 const PLACES: [(&str, u16); 4] = [("Documents", 0xE8A5), ("Downloads", 0xE896), ("Pictures", 0xE8B9), ("", 0xE713)];
 
@@ -160,7 +160,10 @@ impl St {
             let mut hits: Vec<(i64, (Act, W, W))> = vec![]; if let Some(r) = crate::extra::answer(&String::from_utf16_lossy(&q)).or_else(|| sum(&q)).or_else(|| convert(&q)) { v.push((Act::Sum, r, u("Enter copies the result"))); }
             if let Some(r) = crate::extra::text(&String::from_utf16_lossy(&s.f.text)) { v.push((Act::Sum, r, u("Enter copies the result"))); }
             if let Some(t) = String::from_utf16_lossy(&s.f.text).trim().split_once(' ').filter(|t| t.0.eq_ignore_ascii_case("qr")).map(|t| u(t.1.trim())).filter(|t| !t.is_empty()) { v.push((Act::Code(t), u("Show as QR code"), u("Made on this PC"))); }
-            if let Some((d, t)) = crate::extra::remind(&String::from_utf16_lossy(&s.f.text)) { let t = u(&t); v.push((Act::Remind(d, t.clone()), t, u(match d { 0 => "Remind me today", 1 => "Remind me tomorrow", _ => "Remind me in some days" }))); }
+            if let Some((d, t)) = crate::extra::remind(&String::from_utf16_lossy(&s.f.text)).filter(|_| crate::extra::often(&String::from_utf16_lossy(&s.f.text)).is_none()) { let t = u(&t); v.push((Act::Remind(d, t.clone()), t, u(match d { 0 => "Remind me today", 1 => "Remind me tomorrow", _ => "Remind me in some days" }))); }
+            if let Some((k, t)) = crate::extra::often(&String::from_utf16_lossy(&s.f.text)) { let t = u(&t); v.push((Act::Often(k.clone(), t.clone()), t, u(&format!("Remind me {}", crate::extra::often_text(&k))))); }
+            if let Some(n) = [&u("kill ")[..], &u("end ")[..]].iter().find_map(|p| q.strip_prefix(*p)).filter(|n| n.len() > 1) { for (name, pids) in crate::tasks::named(n).into_iter().take(5) { let n = pids.split(|&c| c == 32).count(); v.push((Act::End(pids), cat(&[&u("End "), &name]), u(&if n > 1 { format!("{} processes", n) } else { String::from("Asks first") }))); } }
+            if let Some((site, name, words)) = keyword(&String::from_utf16_lossy(&s.f.text)) { v.push((Act::Site(site), u(&format!("{}: {}", name, words)), u("In your browser"))); }
             if let Some(r) = crate::extra::secret(&String::from_utf16_lossy(&q)) { v.push((Act::Secret, r, u("Enter copies it"))); }
             if let Some(n) = timer(&q) { v.push((Act::Timer(n), if n == 0 { u("Stop the timer") } else { u(&format!("Start a timer for {}", spell(n))) }, u(if n == 0 { "" } else { "It runs in the pill" }))); }
             for (i, a) in s.apps.iter().enumerate() { let mut n = score(&q, &a.name); if n > 0 { if a.name.len() > 9 && is(&a.name[..9], "uninstall") { n -= 90; } hits.push((n, (Act::App(i), a.name.clone(), a.group.map_or(vec![], |g| s.groups[g].clone())))); } }
@@ -188,8 +191,8 @@ impl St {
             Act::Run => { helper::run(h, "exec", &[s.f.text.clone(), vec![]]); }
             Act::Find => { let mut l = cat(&[&[34], &exe(), &u("\" --seek \""), &s.f.text.iter().copied().filter(|&c| c != 34).collect::<W>(), &[34, 0]]); shell::launch(&mut l); }
             Act::Sum => crate::ui::clip_text(h, &s.items[0].1.clone()), Act::Secret => crate::ui::clip_words(h, &s.items[0].1.clone(), true),
-            Act::Remind(d, t) => crate::home::remind(d, t), Act::Code(t) => { shell::launch(&mut cat(&[&[34], &exe(), &u("\" --qr "), &quoted(&t), &[0]])); }
-            Act::Do(i) => { let p = match DO[i].2 { "--emoji" | "--screens" => crate::bar::bottom(null_mut()), _ => String::new() }; shell::me(&format!("{}{}", DO[i].2, p)); } Act::Site(w) => open(w),
+            Act::Remind(d, t) => crate::home::remind(d, t), Act::Often(k, t) => crate::home::often(k, t), Act::End(p) => { shell::me(&format!("--end {}", String::from_utf16_lossy(&p))); } Act::Code(t) => { shell::launch(&mut cat(&[&[34], &exe(), &u("\" --qr "), &quoted(&t), &[0]])); }
+            Act::Do(i) => { let p = match DO[i].2 { "--emoji" | "--screens" | "--vitals" => crate::bar::bottom(null_mut()), _ => String::new() }; shell::me(&format!("{}{}", DO[i].2, p)); } Act::Site(w) => open(w),
             Act::Timer(n) => { PostMessageW(FindWindowW(uz("FeatherBar").as_ptr(), null()), crate::bar::WM_ALARM, n as usize, 0); }
             Act::Group(g) => { s.open(Some(g)); return; }
         }
@@ -223,6 +226,13 @@ fn site(t: &str) -> Option<W> {
     let t = t.trim(); if t.contains(|c: char| c.is_whitespace() || c == '\\' || c == '"' || c == '@' || c.is_control()) { return None; } if (t.starts_with("https://") || t.starts_with("http://")) && t.len() > 10 { return Some(u(t)); }
     let host = t.split(['/', '?', '#', ':']).next()?; let (name, end) = host.rsplit_once('.')?; let low = end.to_lowercase(); if name.is_empty() || name.starts_with('.') || end.len() < 2 || !end.bytes().all(|b| b.is_ascii_alphabetic()) || !name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '.') { return None; }
     if ["exe", "msc", "cpl", "bat", "cmd", "lnk", "txt", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "jpg", "jpeg", "png", "gif", "mp", "zip", "rar", "msi", "dll", "ini", "log", "json", "xml", "html", "htm", "js", "css", "csv", "ps", "wav", "mkv", "avi", "iso", "psd", "svg", "webp", "blend"].contains(&low.as_str()) { return None; } Some(u(&format!("https://{}", t)))
+}
+/// Places that are searched with a short word in front, such as "w rust". More of them, or others for these, come from start.ini: `key=x https://...%s`.
+const KEYS: [(&str, &str, &str); 10] = [("yt", "YouTube", "https://www.youtube.com/results?search_query=%s"), ("w", "Wikipedia", "https://en.wikipedia.org/w/index.php?search=%s"), ("gh", "GitHub", "https://github.com/search?q=%s"), ("maps", "Google Maps", "https://www.google.com/maps/search/%s"), ("img", "Pictures", "https://www.google.com/search?udm=2&q=%s"), ("ddg", "DuckDuckGo", "https://duckduckgo.com/?q=%s"), ("so", "Stack Overflow", "https://stackoverflow.com/search?q=%s"), ("rd", "Reddit", "https://www.reddit.com/search/?q=%s"), ("imdb", "IMDb", "https://www.imdb.com/find/?q=%s"), ("tr", "Translate", "https://translate.google.com/?text=%s")];
+fn keyword(t: &str) -> Option<(W, String, String)> {
+    let (k, words) = t.trim().split_once(' ')?; let words = words.trim(); if words.is_empty() || k.len() > 12 { return None; }
+    for x in crate::ini::load("start.ini").into_iter().filter(|x| x.0 == "key") { let x = String::from_utf16_lossy(&x.1); if let Some((a, b)) = x.split_once(' ') { if a.eq_ignore_ascii_case(k) && b.starts_with("https://") && b.contains("%s") { return Some((u(&b.replace("%s", &crate::extra::web(words))), String::from(b[8..].split('/').next()?), String::from(words))); } } }
+    KEYS.iter().find(|x| x.0.eq_ignore_ascii_case(k)).map(|x| (u(&x.2.replace("%s", &crate::extra::web(words))), String::from(x.1), String::from(words)))
 }
 /// Where a web search goes: `search=` in start.ini, with %s for the words, or Google. Nothing is sent before it is picked.
 fn search(t: &str) -> W {
@@ -270,7 +280,7 @@ impl View for St {
                 g.mid(SMALL, &t, &rc(r.left + p(7), r.bottom - p(32), r.right - p(7), r.bottom - p(8)), k.text);
             } else {
                 let c = rc(r.left, r.top + p(1), r.right, r.bottom - p(1)); g.row(&c, 12, id, sel); let z = rc(r.left + p(10), r.top + p(8), r.left + p(38), r.bottom - p(8));
-                match a { Act::App(n) => unsafe { let s = self.icon(n); g.c.pic(&s, PX, PX, &z, 0, 256); }, ref o => g.sym(18, match o { Act::Group(_) => 0xE8B7, Act::File(_) => 0xE8A5, Act::Setting(_) => 0xE713, Act::Find => 0xE721, Act::Sum => 0xE8EF, Act::Secret => 0xE72E, Act::Code(_) => 0xED14, Act::Remind(..) => 0xE787, Act::Timer(_) => 0xE916, Act::Do(i) => DO[*i].1, Act::Site(_) => 0xE774, _ => 0xE768 }, &z, k.accent) }
+                match a { Act::App(n) => unsafe { let s = self.icon(n); g.c.pic(&s, PX, PX, &z, 0, 256); }, ref o => g.sym(18, match o { Act::Group(_) => 0xE8B7, Act::File(_) => 0xE8A5, Act::Setting(_) => 0xE713, Act::Find => 0xE721, Act::Sum => 0xE8EF, Act::Secret => 0xE72E, Act::Code(_) => 0xED14, Act::Remind(..) | Act::Often(..) => 0xE787, Act::End(_) => 0xE711, Act::Timer(_) => 0xE916, Act::Do(i) => DO[*i].1, Act::Site(_) => 0xE774, _ => 0xE768 }, &z, k.accent) }
                 let e = if sub.is_empty() { r.right - p(14) } else { r.left + (r.right - r.left) * 6 / 10 }; g.text(if a == Act::Sum { HEAD } else { BODY }, &t, &rc(r.left + p(50), r.top, e, r.bottom), k.text); g.right(SMALL, &sub, &rc(e + p(8), r.top, r.right - p(14), r.bottom), k.dim);
             }
         }
