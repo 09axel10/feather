@@ -127,7 +127,7 @@ Turn the mouse wheel over an app to change the volume of that app only. Win+Ctrl
 Right-click an app for what it offers itself, such as "New window", as on the Windows taskbar; the file manager lists the folders you used last.
 "Move to the other monitor" is there too. The clock can show seconds; that draws it once a second, so it is off at first.
 The wheel over the desktop button goes to the next virtual desktop. Without Explorer, Feather has its own: see below.
-The taskbar can hide until the mouse is at the edge of the screen; nothing runs while it waits.
+The taskbar can hide until the mouse is at the edge of the screen, and hardly anything runs while it waits. It comes up by itself for a reminder, a timer that has ended, or a low battery.
 
 - **Pill**: click for the home panel with timer, to-do list, a shelf for files (drop them on the bar), notifications, calendar and your own events, and the playing song
 - **Start** (Win key): all apps as tiles in their folders, or as a list; search for apps, settings, files and commands; type a sum, or `5 km in miles`, to get the result; `timer 10` or `timer 1h 30` starts a timer. Also `time in tokyo`, `days until 25 dec`, `in 45 days`, `password 20`, `uuid`, `#ff8800`, `255 in hex`: Enter copies the answer. Passwords are made on this PC and kept out of the clipboard lists. `remind me in 20 min to eat` or `remind me tomorrow 9:30 dentist` puts it in the calendar and tells you at that time, while the taskbar is running. Commands work too: `lock`, `sleep`, `restart`, `shut down` (asks first), `empty recycle bin`.

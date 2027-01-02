@@ -138,7 +138,7 @@ unsafe fn refresh() {
         b.hidden = full || s.peek || s.hide && !b.near; if b.hidden { ShowWindow(b.h, SW_HIDE); }
     }
     // Seen again: go on with everything that had stopped.
-    let was = core::mem::replace(&mut s.lit, seen()); if was && !s.lit { SetTimer(s.main, T_REST, 60_000, None); } if !was && s.lit { measure(); if s.net { traffic(); } meters(); second(); sing(); }
+    let was = core::mem::replace(&mut s.lit, seen()); if was && !s.lit { SetTimer(s.main, T_REST, 60_000, None); } if !was && s.lit { s.online = connected(); measure(); if s.net { traffic(); } meters(); second(); sing(); }
     layout(); if s.active != switch::front() { switch::noted(s.active); } tip::sync(|h| st().tasks.iter().find(|t| t.h == h).map(|t| t.title.clone()));
 }
 /// Before, "hide" stood for hiding the bar as well as for programs that are not to be pinned.
@@ -283,6 +283,11 @@ unsafe fn day_text() -> W {
 }
 /// Shows something in the pill for a moment.
 pub unsafe fn note(glyph: u16, text: &str, level: Option<i32>, ms: u32) { st().note = Some(Note { glyph, text: u(text), level }); SetTimer(st().main, T_NOTE, ms, None); SetTimer(st().main, T_MOVE, 15, None); }
+/// A note that must not be missed, such as a reminder: a taskbar that hides itself comes up for as long as it lasts. Not over a full-screen program.
+unsafe fn announce(glyph: u16, text: &str, ms: u32) {
+    let s = st(); note(glyph, text, None, ms); if !s.hide || s.bars.iter().any(|b| b.near) { return; } let mut p = zeroed(); GetCursorPos(&mut p); let m = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST); let i = s.bars.iter().position(|b| b.mon == m).unwrap_or(0);
+    if let Some(b) = s.bars.get_mut(i) { b.near = true; SetTimer(s.main, T_HIDE, ms, None); refresh(); }
+}
 unsafe fn pill_width(dpi: i32) -> i32 { let p = |v: i32| v * dpi / 96; let (g, t, l) = pill_says(); if t.is_empty() && g == 0 { return 0; } (width(font(p(14), 600), &t).min(p(260)) + if g != 0 { p(28) } else { 0 } + if l.is_some() { p(104) } else { 0 } + p(40)).max(p(84)) }
 
 /// Works out where everything is, then draws it. All islands stand in one row in the middle.
@@ -299,7 +304,10 @@ unsafe fn arrange(parts: Option<&[Act]>) {
             let pin = if s.group && s.show_pins { s.pins.iter().position(|p| same(p, k)) } else { None };
             match t.iter_mut().find(|g| s.group && g.1 == pin && (pin.is_some() || eqi(g.0, &k.app))) { Some(g) => g.2.push(k.h), None => t.push((&k.app, pin, vec![k.h])) }
         }
-        b.groups = t.into_iter().map(|g| (g.1, g.2)).collect(); let n = if s.show_pins { s.pins.len() } else { 0 }; let bw = p(16 + 26 * s.look.icon / 100 + s.look.pad); let mut names = vec![]; let mut apps: Vec<(Act, bool)> = vec![];
+        b.groups = t.into_iter().map(|g| (g.1, g.2)).collect();
+        // The groups are needed for the keys, and a place once, for notices above it; the rest only when it can be seen.
+        if b.hidden && b.at.right > b.at.left { continue; }
+        let n = if s.show_pins { s.pins.len() } else { 0 }; let bw = p(16 + 26 * s.look.icon / 100 + s.look.pad); let mut names = vec![]; let mut apps: Vec<(Act, bool)> = vec![];
         // Pinned apps keep their place; an open one takes the button of its windows.
         for i in 0..n { apps.push(b.groups.iter().find(|g| g.0 == Some(i)).map_or((Act::Pin(i), false), |g| (Act::Task(g.1[0]), true))); } let split = n;
         for g in b.groups.iter().filter(|g| g.0.is_none()) { apps.push((Act::Task(g.1[0]), true)); }
@@ -453,7 +461,7 @@ unsafe fn snaps(h: HWND) {
 }
 /// Keeps a window above all others, or lets it go again.
 unsafe fn on_top(h: HWND) {
-    if !st().tasks.iter().any(|t| t.h == h) { return; } let was = GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0; let ok = SetWindowPos(h, if was { HWND_NOTOPMOST } else { HWND_TOPMOST }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) != 0;
+    if !st().tasks.iter().any(|t| t.h == h) { return; } let was = GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0; let ok = SetWindowPos(h, if was { HWND_NOTOPMOST } else { HWND_TOPMOST }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) != 0;
     note(0xE718, if !ok { "Windows does not allow that" } else if was { "No longer on top" } else { "Stays on top" }, None, 1800);
 }
 unsafe fn hotkey(id: usize, k: u32) {
@@ -493,7 +501,7 @@ unsafe fn show_tip() {
 /// The timer from the home panel: shown in the pill second by second, then a sound and a note.
 unsafe fn alarm() {
     use windows_sys::Win32::System::SystemInformation::GetTickCount64; let s = st(); if s.alarm == 0 { SetTimer(s.main, T_MOVE, 10, None); return; }
-    if GetTickCount64() >= s.alarm { s.alarm = 0; if s.focus { s.focus = false; set_flag("quiet", false); } windows_sys::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONEXCLAMATION); note(0xEA8F, "Time is up", None, 15_000); return; }
+    if GetTickCount64() >= s.alarm { s.alarm = 0; if s.focus { s.focus = false; set_flag("quiet", false); } windows_sys::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONEXCLAMATION); announce(0xEA8F, "Time is up", 15_000); return; }
     SetTimer(s.main, T_ALARM, 1000, None); let w = pill_width(96) as f32; if w - s.pill > 0.6 || s.pill - w > 0.6 { step(); } else { arrange(Some(&[Act::Pill])); }
 }
 /// Opens Feather's Start menu when the Win key is pressed on its own; every combination with it passes through untouched.
@@ -589,7 +597,7 @@ unsafe fn menu(a: Act) {
         (i, Act::Task(h)) if (151..160).contains(&i) || i == 162 => { let n = if i == 162 { desks::count() + 1 } else { i as usize - 150 }; for h in group(h) { desk_give(h, n); } }
         (160, _) => desk_new(null_mut()), (161, _) => desk_close(),
         (18, Act::Task(h)) => on_top(h),
-        (23, Act::Task(h)) => { if IsIconic(h) != 0 { ShowWindow(h, SW_RESTORE); } snaps(h); }
+        (23, Act::Task(h)) => { if IsIconic(h) != 0 { ShowWindowAsync(h, SW_RESTORE); } snaps(h); }
         (20, Act::Task(h)) => for h in group(h) { other_screen(h, 1); },
         (i, _) if i >= 200 && (i as usize - 200) < more.len() => { let (_, p, x) = more[i as usize - 200].clone(); if p.is_empty() { shell::launch(&mut cat(&[&[34], &exe(), &u("\" "), &if x.contains(&32) { cat(&[&[34], &x, &[34]]) } else { x }, &[0]])); } else { crate::jump::start(s.main, p, x); } }
         (11, _) => if let Some(i) = pin { helper::run(s.main, "admin", &[s.pins[i].path.clone()]); }
@@ -617,7 +625,11 @@ unsafe fn screens() {
     st().bars.sort_by_key(|b| { let mut m: MONITORINFO = zeroed(); m.cbSize = size_of::<MONITORINFO>() as u32; GetMonitorInfoW(b.mon, &mut m); m.dwFlags & 1 == 0 }); }
 /// Only while the clock shows seconds: draws it again, just after the second has changed.
 unsafe fn second() { let s = st(); if !s.secs || !seen() { return; } let mut t = zeroed(); windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t); SetTimer(s.main, T_SECS, 1005 - t.wMilliseconds.min(999) as u32, None); if s.bars.iter().any(|b| !b.hidden) { arrange(Some(&[Act::Clock])); } }
-unsafe fn clock() { let mut t = zeroed(); windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t); SetTimer(st().main, T_CLOCK, (60 - t.wSecond.min(59) as u32) * 1000 + 50, None); st().online = connected(); if t.wMinute % 10 == 0 && !cfg!(feature = "hidden-desktop-tests") { shell::me("--levels"); } measure_if_idle(); if let Some(t) = home::due() { note(0xE787, &String::from_utf16_lossy(&t), None, 20_000); windows_sys::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONEXCLAMATION); } layout(); }
+/// Whether a Bluetooth device has told how full its battery is since this was last asked.
+static mut HEARD: bool = true;
+/// Asks for the batteries of Bluetooth devices every ten minutes, or once an hour if there are none that tell.
+unsafe fn levels(minute: u16) { if (minute == 0 || minute % 10 == 0 && HEARD) && !cfg!(feature = "hidden-desktop-tests") { HEARD = false; shell::me("--levels"); } }
+unsafe fn clock() { let mut t = zeroed(); windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t); SetTimer(st().main, T_CLOCK, (60 - t.wSecond.min(59) as u32) * 1000 + 50, None); levels(t.wMinute); if seen() { st().online = connected(); measure_if_idle(); let s = st(); if s.music && s.player != 0 && s_gone() { sing(); } } if let Some(t) = home::due() { announce(0xE787, &String::from_utf16_lossy(&t), 20_000); windows_sys::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONEXCLAMATION); } layout(); }
 unsafe fn measure_if_idle() { let s = st(); if s.times.1 == 0 || !(on("cpu") || on("mem") || on("disk")) { measure(); } }
 
 unsafe extern "system" fn view(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -648,7 +660,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_SETTINGCHANGE => { if w == SPI_SETDESKWALLPAPER as usize { shell::me("--glass"); } if w == SPI_SETWORKAREA as usize && (s.top || s.hide) { SetTimer(h, T_WORK, 600, None); } let d = theme::system_dark(); if d != s.dark { s.dark = d; glass::reload(); layout(); } }
         glass::WM_GLASS => { glass::reload(); layout(); }
         WM_ALARM => { s.focus = l != 0; if l != 0 { options(); } s.alarm = if w == 0 { 0 } else { windows_sys::Win32::System::SystemInformation::GetTickCount64() + w as u64 * 1000 }; SetTimer(h, T_ALARM, 10, None); }
-        WM_COPYDATA => { let c = &*(l as *const windows_sys::Win32::System::DataExchange::COPYDATASTRUCT); if c.dwData == 0xFEA1 && s.music && c.cbData < 4000 { let t = if c.cbData < 4 { &[][..] } else { core::slice::from_raw_parts(c.lpData as *const u16, c.cbData as usize / 2) }; s.player = w as u32; s.playing = t.first() == Some(&1); s.song = t.get(1..).map_or(vec![], |t| t.to_vec()); layout(); SetTimer(h, T_MOVE, 10, None); return 1; } if c.dwData == crate::tools::LEVELS && c.cbData > 2 && c.cbData < 1000 { let t = core::slice::from_raw_parts(c.lpData as *const u16, c.cbData as usize / 2); let (l, n) = (t[0], t[1..].to_vec()); if l >= 30 { s.low.retain(|x| *x != n); } else if l <= 15 && !s.low.contains(&n) { note(0xE851, &format!("{}: {}% left", String::from_utf16_lossy(&n), l), None, 10_000); s.low.push(n); } return 1; } }
+        WM_COPYDATA => { let c = &*(l as *const windows_sys::Win32::System::DataExchange::COPYDATASTRUCT); if c.dwData == 0xFEA1 && s.music && c.cbData < 4000 { let t = if c.cbData < 4 { &[][..] } else { core::slice::from_raw_parts(c.lpData as *const u16, c.cbData as usize / 2) }; s.player = w as u32; s.playing = t.first() == Some(&1); s.song = t.get(1..).map_or(vec![], |t| t.to_vec()); layout(); SetTimer(h, T_MOVE, 10, None); return 1; } if c.dwData == crate::tools::LEVELS && c.cbData > 2 && c.cbData < 1000 { let t = core::slice::from_raw_parts(c.lpData as *const u16, c.cbData as usize / 2); let (l, n) = (t[0], t[1..].to_vec()); HEARD = true; if l >= 30 { s.low.retain(|x| *x != n); } else if l <= 15 && !s.low.contains(&n) { announce(0xE851, &format!("{}: {}% left", String::from_utf16_lossy(&n), l), 10_000); s.low.push(n); } return 1; } }
         WM_CLIPBOARDUPDATE => if s.clip { SetTimer(h, T_CLIP, 200, None); },
         WM_OPTIONS => { let now = || { let s = st(); (s.hide, s.top, s.roomy, s.look.scale, s.mons.clone()) }; let (was, song, clip, secs) = (now(), s.music, s.clip, s.secs); glass::ask_thrift(); options(); extras::options(h); if extras::places_on() { refresh(); } meters(); if s.net { traffic(); } if s.music && !song { sing(); } if !s.clip && clip { clips::forget(); } if s.secs && !secs { second(); } glass::reload(); if now() != was { s.fights = 0; SetTimer(h, T_SCREENS, 10, None); } s.pill = pill_width(96) as f32; layout(); }
         WM_SAY if w == 3 => { if l < 0 { note(0xE74F, "No sound from this app", None, 1500); } else { note(0xE767, &format!("App {}%", l), Some(l as i32), 1500); } }

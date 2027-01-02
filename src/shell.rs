@@ -15,6 +15,17 @@ unsafe fn owner(h: HWND) -> u32 { let mut p = 0; GetWindowThreadProcessId(h, &mu
 /// Windows alone can't tell: two that start at the same moment both see none. The settings folder keeps users and tests apart.
 pub unsafe fn only(what: &str, ms: u32) -> bool { let mut n = u(what); n.extend(env("APPDATA").iter().map(|&c| if c == 92 { 47 } else { c })); let m = CreateMutexW(null(), 0, z(&n).as_ptr()); m.is_null() || WaitForSingleObject(m, ms) != WAIT_TIMEOUT }
 
+/// When the user signed in, or 0 if Windows won't say.
+unsafe fn signed_in() -> u64 {
+    let m = LoadLibraryExW(uz("wtsapi32.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32); if m.is_null() { return 0; }
+    let (Some(ask), Some(free)) = (GetProcAddress(m, b"WTSQuerySessionInformationW\0".as_ptr()), GetProcAddress(m, b"WTSFreeMemory\0".as_ptr())) else { return 0 };
+    let ask: unsafe extern "system" fn(HANDLE, u32, i32, *mut *mut u8, *mut u32) -> i32 = core::mem::transmute(ask); let free: unsafe extern "system" fn(*mut u8) = core::mem::transmute(free);
+    // 24: WTSSessionInfo, a WTSINFOW of 216 bytes with the time at 200.
+    let (mut p, mut n) = (null_mut(), 0); if ask(null_mut(), u32::MAX, 24, &mut p, &mut n) == 0 || p.is_null() { return 0; } let t = if n >= 216 { (p.add(200) as *const u64).read_unaligned() } else { 0 }; free(p); t
+}
+/// How old, in milliseconds, an Explorer that started `after` sign-in must be before it is asked to leave. At sign-in it starts the user's own
+/// programs and needs its time; one that was started later, such as when Feather restarts, only has to be up.
+pub fn patience(after: Option<u64>) -> u64 { if after.is_some_and(|ms| ms > 180_000) { 8_000 } else { 60_000 } }
 /// `--shell`: starts shell mode as a child of Explorer, so it does not end with whatever program or terminal started it.
 pub unsafe fn enter() {
     let tray = find("Shell_TrayWnd"); if active() || !only("FeatherEnter", 0) { return; }
@@ -23,7 +34,7 @@ pub unsafe fn enter() {
     if p.is_null() { me("--shell-run"); return; }
     // Right after sign-in Explorer is still starting the user's own programs; let it finish that first.
     let (mut c, mut e, mut k, mut us, mut now): (FILETIME, FILETIME, FILETIME, FILETIME, FILETIME) = zeroed(); let t = |f: &FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
-    if GetProcessTimes(p, &mut c, &mut e, &mut k, &mut us) != 0 { GetSystemTimeAsFileTime(&mut now); let age = t(&now).saturating_sub(t(&c)) / 10_000; if age < 60_000 { me("--bar"); Sleep((60_000 - age) as u32); let b = find("FeatherBar"); if b.is_null() { return; } PostMessageW(b, WM_CLOSE, 0, 0); gone("FeatherBar", 5000); } }
+    if GetProcessTimes(p, &mut c, &mut e, &mut k, &mut us) != 0 { GetSystemTimeAsFileTime(&mut now); let age = t(&now).saturating_sub(t(&c)) / 10_000; let on = signed_in(); let wait = patience(if on == 0 || on > t(&now) { None } else { Some(t(&c).saturating_sub(on) / 10_000) }); if age < wait { me("--bar"); Sleep((wait - age) as u32); let b = find("FeatherBar"); if b.is_null() { return; } PostMessageW(b, WM_CLOSE, 0, 0); gone("FeatherBar", 5000); } }
     let mut n = 0; InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut n); let mut b = vec![0u64; n / 8 + 1]; let l = b.as_mut_ptr() as LPPROC_THREAD_ATTRIBUTE_LIST;
     let mut si: STARTUPINFOEXW = zeroed(); si.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32; let mut pi: PROCESS_INFORMATION = zeroed(); let mut line = cat(&[&[34], &exe(), &u("\" --shell-run"), &[0]]);
     let ok = InitializeProcThreadAttributeList(l, 1, 0, &mut n) != 0 && UpdateProcThreadAttribute(l, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS as usize, &p as *const _ as _, 8, null_mut(), null()) != 0

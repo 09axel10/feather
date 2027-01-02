@@ -89,7 +89,9 @@ unsafe fn from_file(w: i32, h: i32) -> HBITMAP {
         let f = CreateFileW(path.as_ptr(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, null(), if new { CREATE_ALWAYS } else { OPEN_EXISTING }, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, null_mut()); if f == INVALID_HANDLE_VALUE { return (null_mut(), false); }
         let mut n = 0i64; let fits = new || GetFileSizeEx(f, &mut n) != 0 && n as u64 == size; let m = if fits { CreateFileMappingW(f, null(), PAGE_READWRITE, (size >> 32) as u32, size as u32, null()) } else { null_mut() }; CloseHandle(f); if m.is_null() { return (null_mut(), false); }
         let v = MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, AT as usize); let k = v.Value as *mut Kept; let mut b = null_mut();
-        if !k.is_null() && (new || (*k).sum == sum && (*k).w == w && (*k).h == h) { let mut px = null_mut(); b = CreateDIBSection(null_mut(), &i, DIB_RGB_COLORS, &mut px, m, AT); if new && !b.is_null() { let dc = CreateCompatibleDC(null_mut()); let o = SelectObject(dc, b as _); wallpaper(dc); GdiFlush(); SelectObject(dc, o); DeleteDC(dc); *k = Kept { sum, w, h }; } }
+        if !k.is_null() && (new || (*k).sum == sum && (*k).w == w && (*k).h == h) { let mut px = null_mut(); b = CreateDIBSection(null_mut(), &i, DIB_RGB_COLORS, &mut px, m, AT); if new && !b.is_null() { let dc = CreateCompatibleDC(null_mut()); let o = SelectObject(dc, b as _); wallpaper(dc); GdiFlush(); SelectObject(dc, o); DeleteDC(dc);
+            // First the picture, then the word that it is complete: the power may go at any moment.
+            FlushViewOfFile(px, 0); *k = Kept { sum, w, h }; } }
         if !k.is_null() { UnmapViewOfFile(v); } CloseHandle(m); (b, true)
     };
     let (b, there) = open(false); if !b.is_null() { return b; }
@@ -226,6 +228,8 @@ pub unsafe fn run() {
     let mut m: MSG = zeroed();
     loop {
         let n = MsgWaitForMultipleObjectsEx(on.len() as u32, on.as_ptr(), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) as usize;
+        // A folder that can no longer be watched, such as one on a drive that is gone, must not keep this loop running.
+        if n == WAIT_FAILED as usize { on.clear(); Sleep(200); }
         if n < on.len() { SetTimer(h, T_LOAD, 250, None); if FindNextChangeNotification(on[n]) == 0 { on.remove(n); } continue; }
         while PeekMessageW(&mut m, null_mut(), 0, 0, PM_REMOVE) != 0 { if m.message == WM_QUIT { return; } TranslateMessage(&m); DispatchMessageW(&m); }
     }
