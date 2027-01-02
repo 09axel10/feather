@@ -79,7 +79,7 @@ pub unsafe fn run(to: usize, x: i32, y: i32, w: i32, files: usize) {
         for (k, v) in ini::load("feather.ini") { if k == "pin" { dir(v, 80, 0xE718); } }
         let me = env("USERPROFILE"); for n in ["Desktop", "Downloads", "Documents", "Pictures", "Music", "Videos"] { let p = join(&me, &u(n)); if GetFileAttributesW(z(&p).as_ptr()) != u32::MAX { dir(p, 40, 0xE8B7); } } dir(me, 30, 0xE77B);
         let d = fs::drives(); for e in &d.ents { dir(d.name(e).to_vec(), 20, 0xEDA2); }
-        for (id, t) in cmd::ITEMS { if files == 0 && id != 0 && id != cmd::GOTO { let (a, b) = t.split_once('\t').unwrap_or((t, "")); all.push(Row { text: u(a), side: u(b), glyph: 0xE756, what: What::Cmd(id), base: 0 }); } }
+        for (id, t) in cmd::ITEMS.into_iter().chain(cmd::MORE) { if files == 0 && id != 0 && id != cmd::GOTO { let (a, b) = t.split_once('\t').unwrap_or((t, "")); all.push(Row { text: u(a), side: u(b), glyph: 0xE756, what: What::Cmd(id), base: 0 }); } }
         if some && files == 0 { all.push(Row { text: u("Forget the folders I visited"), side: vec![], glyph: 0xE74D, what: What::Forget, base: -100 }); }
         let mut g = Go { to, files, all, show: vec![], f: Field::default(), sel: 0, pos: 0.0, goal: 0.0 }; g.find(); Box::new(g) });
 }

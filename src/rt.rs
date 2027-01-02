@@ -72,6 +72,14 @@ fn split_args(l: &[u16]) -> Vec<W> {
 /// For processes without text fields: no input method. Windows otherwise loads one (3 MB in some cases) when a window gets the keyboard.
 pub unsafe fn no_typing() { use windows_sys::Win32::System::LibraryLoader::*; if let Some(f) = GetProcAddress(LoadLibraryExA(b"imm32.dll\0".as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32), b"ImmDisableIME\0".as_ptr()) { core::mem::transmute::<_, unsafe extern "system" fn(u32) -> i32>(f)(u32::MAX); } }
 
+/// The same for panels with a text field, unless a keyboard is installed that may need an input method, such as those for Chinese, Japanese or
+/// Hindi. Languages that only need keys are listed; anything else keeps it. It is most of what opening a small panel costs.
+/// `ime=1` in bar.ini keeps it always.
+pub unsafe fn plain_typing() {
+    // Arabic to Hebrew, Indonesian and so on: the lower ten bits of a language.
+    const KEYS: [u16; 47] = [0x01, 0x02, 0x03, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1f, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x29, 0x2b, 0x2c, 0x2d, 0x2f, 0x36, 0x37, 0x38, 0x3a, 0x3c, 0x3e, 0x52, 0x56];
+    let mut l = [null_mut(); 64]; let n = windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutList(64, l.as_mut_ptr()); if n > 0 && l[..(n as usize).min(64)].iter().all(|&h| (h as usize >> 28 & 15) != 14 && KEYS.contains(&(h as usize as u16 & 0x3ff))) { if !crate::ini::load("bar.ini").iter().any(|x| x.0 == "ime" && is(&x.1, "1")) { no_typing(); } }
+}
 /// Runs a closure on a new thread.
 /// Gives back what was only needed until now: free heap pages, and pages nobody has touched since the start. For a process that now waits.
 pub unsafe fn calm() { let o = [1u32, 0]; HeapSetInformation(null_mut(), 3, o.as_ptr() as _, 8); SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX); }

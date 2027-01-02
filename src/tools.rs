@@ -21,7 +21,7 @@ unsafe fn users(files: &[W]) -> Option<Vec<(u32, W, bool)>> {
     end(h); out
 }
 /// Files in a folder and below, `most` at the most. Links are not followed.
-fn below(dir: &[u16], v: &mut Vec<W>, most: usize) { let mut dirs = vec![]; fs::each(dir, |n, a, _, _, _| { if a & fs::DIR == 0 { v.push(join(dir, n)); } else if a & 0x400 == 0 { dirs.push(join(dir, n)); } v.len() < most }); for d in dirs { if v.len() >= most { return; } below(&d, v, most); } }
+pub fn below(dir: &[u16], v: &mut Vec<W>, most: usize) { let mut dirs = vec![]; fs::each(dir, |n, a, _, _, _| { if a & fs::DIR == 0 { v.push(join(dir, n)); } else if a & 0x400 == 0 { dirs.push(join(dir, n)); } v.len() < most }); for d in dirs { if v.len() >= most { return; } below(&d, v, most); } }
 pub unsafe fn in_use(items: &[W]) {
     const MOST: usize = 5000; let mut v = vec![]; let mut dirs = false; for i in items { let a = windows_sys::Win32::Storage::FileSystem::GetFileAttributesW(lp(i).as_ptr()); if a != u32::MAX && a & fs::DIR != 0 { dirs = true; below(i, &mut v, MOST); } else { v.push(i.clone()); } }
     let some = if v.len() >= MOST { format!(" Only the first {} files were looked at.", MOST) } else { String::new() }; let hint = if dirs { " A program can also hold the folder itself, such as a terminal that is in it. Windows does not tell that." } else { "" };

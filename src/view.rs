@@ -152,7 +152,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 }
 /// `--view <picture>`
 pub unsafe fn run(p: &[u16]) {
-    CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32); let hi = GetModuleHandleW(null()); let c = uz("FeatherView"); let mut wc: WNDCLASSW = zeroed(); wc.style = CS_DBLCLKS; wc.lpfnWndProc = Some(proc); wc.hInstance = hi; wc.lpszClassName = c.as_ptr(); wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW); wc.hIcon = LoadIconW(hi, 1 as _); RegisterClassW(&wc);
+    no_typing(); CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32); let hi = GetModuleHandleW(null()); let c = uz("FeatherView"); let mut wc: WNDCLASSW = zeroed(); wc.style = CS_DBLCLKS; wc.lpfnWndProc = Some(proc); wc.hInstance = hi; wc.lpszClassName = c.as_ptr(); wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW); wc.hIcon = LoadIconW(hi, 1 as _); RegisterClassW(&wc);
     let dir = parent(p); let mut names = vec![]; fs::each(&dir, |n, a, _, _, _| { if a & (DIR | windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_HIDDEN) == 0 && shows(n) { names.push(n.to_vec()); } true }); names.sort_by(|a, b| fs::natcmp(a, b)); let at = names.iter().position(|n| eqi(n, base(p))).unwrap_or_else(|| { names.insert(0, base(p).to_vec()); 0 });
     let mut pt = zeroed(); GetCursorPos(&mut pt); let mut m: MONITORINFO = zeroed(); m.cbSize = size_of::<MONITORINFO>() as u32; GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mut m); let r = m.rcWork; let (w, h) = ((r.right - r.left) * 3 / 4, (r.bottom - r.top) * 4 / 5);
     let win = CreateWindowExW(0, c.as_ptr(), z(base(p)).as_ptr(), WS_OVERLAPPEDWINDOW, r.left + (r.right - r.left - w) / 2, r.top + (r.bottom - r.top - h) / 2, w, h, null_mut(), null_mut(), hi, null()); if win.is_null() { return; }

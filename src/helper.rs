@@ -69,6 +69,14 @@ pub fn entry(handle: usize) {
             "lnk" | "link" if a.len() > 1 => { ok = crate::links::make(verb == "link", &a[0], &a[1..]); }
             "inuse" => { crate::tools::in_use(&a); return; }
             "shrink" => { match crate::tools::shrink(num(&a[0]) as i32, &a[1..]) { None => ok = false, Some((m, s)) => { let n = a.len() - 1; if m < n { message(&format!("{} of {} pictures made smaller.{}{}", m, n, if s > 0 { format!(" {} already small enough.", s) } else { String::new() }, if m + s < n { format!(" {} could not be read or saved.", n - m - s) } else { String::new() })); } } } }
+            "tojpg" | "topng" => crate::more::convert(verb == "tojpg", &a),
+            "topdf" => crate::more::pdf(&a),
+            "redate" if a.len() > 1 => crate::more::redate(&a[0], &a[1..]),
+            "split" if a.len() > 1 => crate::more::split(&a[1], num(&a[0]).clamp(1, 1 << 40) as u64),
+            "update" if a.len() > 1 => crate::copy::update(&a[0], &a[1]),
+            "unite" => crate::more::unite(&a[0]),
+            "sums" => crate::more::list(&a),
+            "verify" => { crate::more::verify(&a[0]); return; }
             "purge" => ok = crate::copy::wipe(&a),
             "restore" => { ok = undelete(num64(&a[0]), &a[1..]); }
             "props" => { invoke_verb(&a, b"properties\0"); linger(); return; }
@@ -197,7 +205,10 @@ unsafe fn menu(main: HWND, background: bool, x: i32, y: i32, dark: bool, items: 
             add(hm, cmd::ZIP, "Compress to ZIP");
             let sub = CreatePopupMenu(); for (i, (t, _)) in crate::arc::WRITE.iter().enumerate() { add(sub, cmd::PACK + i as u32, t); } AppendMenuW(hm, MF_POPUP, sub as usize, uz("Compress to other format").as_ptr());
         }
-        if !root { if items.iter().all(|i| crate::view::shows(i)) { add(hm, cmd::SHRINK, "Make smaller copies..."); } add(hm, cmd::INUSE, "What is using this?"); }
+        if !root {
+            if items.iter().all(|i| crate::view::shows(i)) { let sub = CreatePopupMenu(); add(sub, cmd::SHRINK, "Make smaller copies..."); add(sub, cmd::TOJPG, "Write as JPG"); add(sub, cmd::TOPNG, "Write as PNG"); add(sub, cmd::TOPDF, if one { "Write as PDF" } else { "Put into one PDF" }); AppendMenuW(hm, MF_POPUP, sub as usize, uz("Pictures").as_ptr()); }
+            let sub = CreatePopupMenu(); add(sub, cmd::REDATE, "Change the date..."); if one && !isdir { add(sub, cmd::SPLIT, "Split into parts..."); if crate::more::is_part(&items[0]) { add(sub, cmd::UNITE, "Join the parts"); } if crate::more::is_list(&items[0]) { add(sub, cmd::VERIFY, "Check the files in this list"); } } add(sub, cmd::SUMS, "Make a checksum list"); add(sub, cmd::INUSE, "What is using this?"); AppendMenuW(hm, MF_POPUP, sub as usize, uz("File tools").as_ptr());
+        }
         if !root { let sub = CreatePopupMenu(); for (i, t) in cmd::TAGS.iter().enumerate() { add(sub, cmd::TAG0 + i as u32, t); } AppendMenuW(hm, MF_POPUP, sub as usize, uz("Colour").as_ptr()); }
         add(hm, cmd::COPYPATH, "Copy path\tCtrl+Shift+C"); if !root { add(hm, cmd::NAMES, "Copy name"); add(hm, cmd::GATHER, "Put into a new folder...\tCtrl+G"); add(hm, cmd::COPYTO, "Copy to a folder...\tShift+F7"); add(hm, cmd::MOVETO, "Move to a folder...\tShift+F8"); } add(hm, 0, "");
     }

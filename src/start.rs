@@ -93,7 +93,7 @@ pub unsafe fn index() {
 /// `group`: the Start menu folder it is in, as an index into `St::groups`.
 struct App { name: W, id: W, icon: usize, group: Option<usize> }
 #[derive(Clone, PartialEq)]
-enum Act { App(usize), File(W), Setting(usize), Run, Find, Sum, Group(usize), Timer(u32), Do(usize), Site(W), Secret, Remind(i32, W) }
+enum Act { Code(W), App(usize), File(W), Setting(usize), Run, Find, Sum, Group(usize), Timer(u32), Do(usize), Site(W), Secret, Remind(i32, W) }
 /// `at`: which page of the menu is open (a folder), `list`: names below each other instead of tiles.
 struct St { raw: Vec<u8>, apps: Vec<App>, groups: Vec<W>, files: Vec<W>, items: Vec<(Act, W, W)>, f: Field, sel: usize, at: Option<usize>, list: bool, busy: bool, pos: f32, to: f32, me: W }
 const WM_INDEXED: u32 = WM_APP + 1;
@@ -101,8 +101,8 @@ const WM_FILES: u32 = WM_APP + 2;
 
 /// Name, Settings page, classic control panel used while Explorer is not running (Settings needs it).
 /// Things that can be typed: name, symbol, and what `--power` or `--...` does. Those that end what is open ask first.
-const DO: [(&str, u16, &str); 16] = [("Lock the PC", 0xE72E, "--power 1"), ("Sleep", 0xE708, "--power 2"), ("Hibernate", 0xE708, "--power 7"), ("Sign out", 0xF3B1, "--power 103"), ("Restart the PC", 0xE777, "--power 105"), ("Shut down the PC", 0xE7E8, "--power 106"), ("Cancel the planned shutdown", 0xE7E8, "--power 9"),
-    ("Empty Recycle Bin", 0xE74D, "--power 200"), ("Take a screenshot", 0xE722, "--shot"), ("Take a screenshot in 5 seconds", 0xE916, "--shot 5"), ("Copy text from the screen", 0xE8D2, "--words"), ("Pick a colour", 0xEF3C, "--colour"), ("Text editor", 0xE70F, "--edit"), ("Startup apps", 0xE7B5, "--boot"), ("Emoji and signs", 0xE76E, "--emoji"), ("Choose screens", 0xE7F4, "--screens")];
+const DO: [(&str, u16, &str); 19] = [("Lock the PC", 0xE72E, "--power 1"), ("Sleep", 0xE708, "--power 2"), ("Hibernate", 0xE708, "--power 7"), ("Sign out", 0xF3B1, "--power 103"), ("Restart the PC", 0xE777, "--power 105"), ("Shut down the PC", 0xE7E8, "--power 106"), ("Cancel the planned shutdown", 0xE7E8, "--power 9"),
+    ("Empty Recycle Bin", 0xE74D, "--power 200"), ("Take a screenshot", 0xE722, "--shot"), ("Take a screenshot in 5 seconds", 0xE916, "--shot 5"), ("Copy text from the screen", 0xE8D2, "--words"), ("Pick a colour", 0xEF3C, "--colour"), ("Text editor", 0xE70F, "--edit"), ("Startup apps", 0xE7B5, "--boot"), ("Emoji and signs", 0xE76E, "--emoji"), ("Choose screens", 0xE7F4, "--screens"), ("Stopwatch, start or stop", 0xE916, "--stopwatch"), ("Screen ruler", 0xED5E, "--ruler"), ("QR code", 0xED14, "--qr")];
 const SETTINGS: [(&str, &str, &str); 31] = [
     ("Settings", "settings:", "settings:"), ("Display and resolution", "settings:display", "settings:display"), ("Sound", "settings:sound", "settings:sound"), ("Network and internet", "settings:network", "settings:network"),
     ("Wi-Fi", "settings:network", "settings:network"), ("Bluetooth and devices", "settings:bluetooth", "settings:bluetooth"), ("Printers", "ms-settings:printers", "control.exe|printers"), ("Mouse", "settings:input", "settings:input"),
@@ -158,6 +158,8 @@ impl St {
             else { v = s.apps.iter().enumerate().filter(|a| a.1.group.is_none()).map(|(i, a)| (Act::App(i), a.name.clone(), vec![])).chain(s.groups.iter().enumerate().map(|(i, g)| (Act::Group(i), g.clone(), vec![]))).collect(); v.sort_by(|a, b| fs::natcmp(&a.1, &b.1)); }
         } else {
             let mut hits: Vec<(i64, (Act, W, W))> = vec![]; if let Some(r) = crate::extra::answer(&String::from_utf16_lossy(&q)).or_else(|| sum(&q)).or_else(|| convert(&q)) { v.push((Act::Sum, r, u("Enter copies the result"))); }
+            if let Some(r) = crate::extra::text(&String::from_utf16_lossy(&s.f.text)) { v.push((Act::Sum, r, u("Enter copies the result"))); }
+            if let Some(t) = String::from_utf16_lossy(&s.f.text).trim().split_once(' ').filter(|t| t.0.eq_ignore_ascii_case("qr")).map(|t| u(t.1.trim())).filter(|t| !t.is_empty()) { v.push((Act::Code(t), u("Show as QR code"), u("Made on this PC"))); }
             if let Some((d, t)) = crate::extra::remind(&String::from_utf16_lossy(&s.f.text)) { let t = u(&t); v.push((Act::Remind(d, t.clone()), t, u(match d { 0 => "Remind me today", 1 => "Remind me tomorrow", _ => "Remind me in some days" }))); }
             if let Some(r) = crate::extra::secret(&String::from_utf16_lossy(&q)) { v.push((Act::Secret, r, u("Enter copies it"))); }
             if let Some(n) = timer(&q) { v.push((Act::Timer(n), if n == 0 { u("Stop the timer") } else { u(&format!("Start a timer for {}", spell(n))) }, u(if n == 0 { "" } else { "It runs in the pill" }))); }
@@ -186,7 +188,7 @@ impl St {
             Act::Run => { helper::run(h, "exec", &[s.f.text.clone(), vec![]]); }
             Act::Find => { let mut l = cat(&[&[34], &exe(), &u("\" --seek \""), &s.f.text.iter().copied().filter(|&c| c != 34).collect::<W>(), &[34, 0]]); shell::launch(&mut l); }
             Act::Sum => crate::ui::clip_text(h, &s.items[0].1.clone()), Act::Secret => crate::ui::clip_words(h, &s.items[0].1.clone(), true),
-            Act::Remind(d, t) => crate::home::remind(d, t),
+            Act::Remind(d, t) => crate::home::remind(d, t), Act::Code(t) => { shell::launch(&mut cat(&[&[34], &exe(), &u("\" --qr "), &quoted(&t), &[0]])); }
             Act::Do(i) => { let p = match DO[i].2 { "--emoji" | "--screens" => crate::bar::bottom(null_mut()), _ => String::new() }; shell::me(&format!("{}{}", DO[i].2, p)); } Act::Site(w) => open(w),
             Act::Timer(n) => { PostMessageW(FindWindowW(uz("FeatherBar").as_ptr(), null()), crate::bar::WM_ALARM, n as usize, 0); }
             Act::Group(g) => { s.open(Some(g)); return; }
@@ -194,6 +196,8 @@ impl St {
         sheet::close();
     }
 }
+/// As one argument of a command line, whatever it holds.
+fn quoted(t: &[u16]) -> W { let mut o = vec![34]; let mut n = 0; for &c in t { if c == 34 { o.extend(core::iter::repeat_n(92, n + 1)); } n = if c == 92 { n + 1 } else { 0 }; o.push(c); } o.extend(core::iter::repeat_n(92, n)); o.push(34); o }
 /// Works out a typed sum such as 12*(3+4)/5. Nothing if it is not one.
 fn sum(q: &[u16]) -> Option<W> {
     struct R<'a>(&'a [u16], usize, bool);
@@ -266,7 +270,7 @@ impl View for St {
                 g.mid(SMALL, &t, &rc(r.left + p(7), r.bottom - p(32), r.right - p(7), r.bottom - p(8)), k.text);
             } else {
                 let c = rc(r.left, r.top + p(1), r.right, r.bottom - p(1)); g.row(&c, 12, id, sel); let z = rc(r.left + p(10), r.top + p(8), r.left + p(38), r.bottom - p(8));
-                match a { Act::App(n) => unsafe { let s = self.icon(n); g.c.pic(&s, PX, PX, &z, 0, 256); }, ref o => g.sym(18, match o { Act::Group(_) => 0xE8B7, Act::File(_) => 0xE8A5, Act::Setting(_) => 0xE713, Act::Find => 0xE721, Act::Sum => 0xE8EF, Act::Secret => 0xE72E, Act::Remind(..) => 0xE787, Act::Timer(_) => 0xE916, Act::Do(i) => DO[*i].1, Act::Site(_) => 0xE774, _ => 0xE768 }, &z, k.accent) }
+                match a { Act::App(n) => unsafe { let s = self.icon(n); g.c.pic(&s, PX, PX, &z, 0, 256); }, ref o => g.sym(18, match o { Act::Group(_) => 0xE8B7, Act::File(_) => 0xE8A5, Act::Setting(_) => 0xE713, Act::Find => 0xE721, Act::Sum => 0xE8EF, Act::Secret => 0xE72E, Act::Code(_) => 0xED14, Act::Remind(..) => 0xE787, Act::Timer(_) => 0xE916, Act::Do(i) => DO[*i].1, Act::Site(_) => 0xE774, _ => 0xE768 }, &z, k.accent) }
                 let e = if sub.is_empty() { r.right - p(14) } else { r.left + (r.right - r.left) * 6 / 10 }; g.text(if a == Act::Sum { HEAD } else { BODY }, &t, &rc(r.left + p(50), r.top, e, r.bottom), k.text); g.right(SMALL, &sub, &rc(e + p(8), r.top, r.right - p(14), r.bottom), k.dim);
             }
         }

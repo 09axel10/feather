@@ -1,7 +1,7 @@
 # Feather By Bori3Design
 
 A superlight file manager, taskbar, Start menu, desktop and tiling window manager for Windows 10/11 in one small Rust program.
-About 1.5 megabytes, a few megabytes of memory, no runtime, framework, services or network access.
+About 1.6 megabytes, a few megabytes of memory, no runtime, framework, services or network access.
 
 ![The Start menu, the file manager and the taskbar](docs/desktop.webp)
 
@@ -67,6 +67,9 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
     feather.exe --settings   all settings (a page may follow: look, parts, pins, behave, keys, help, display, sound, ...)
     feather.exe --edit       text editor (the path of a file may follow)
     feather.exe --shot       screenshot of an area (a number after it: seconds to wait)
+    feather.exe --ruler      measure on the screen in pixels
+    feather.exe --qr         QR code of a text (the text may follow)
+    feather.exe --stopwatch  start or stop the stopwatch in the taskbar
     feather.exe --wm         tiling window manager (tray icon)
     feather.exe --wm-stop    stop it, and bring back any hidden windows
 
@@ -105,6 +108,10 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
 - Sets of tabs (`...` menu): save the open tabs under a name and open them again later. The mouse wheel over the tabs switches between them
 - What is using this? (right-click): the programs that have a file open, and asks them to close if you want
 - Make smaller copies (right-click pictures): any number at once, turned upright, next to the originals
+- Pictures to JPG or PNG, or all of them into one PDF with a page for each (right-click > Pictures). A file that is there already is never replaced
+- Right-click > File tools: change the date of files (typed, now, or when a photo was taken), split a large file into parts and join them, write a `SHA256SUMS.txt` for a folder and check one. All of these are in `Ctrl+P` too, as are a copy of the file list for a spreadsheet and a QR code
+- Bring the other pane up to date (`Ctrl+P`, then `update`): copies what is new or newer from this folder to the other one. It says what it would do first, and deletes nothing
+- The preview shows files that are not text as bytes, and the status line shows the Git branch of the folder
 - Text editor (Ctrl+E, or right-click > Edit text; "text editor" in Start): dark and light, find and replace, go to a line, undo of every step, zoom with Ctrl and the wheel. A file is saved the way it was: same encoding, line ends, rights and links. It tells you when another program changes the file, and refuses files that are not text. Up to 32 MB
 - Folder sizes (F6), hidden files, terminal here, empty Recycle Bin
 
@@ -130,13 +137,14 @@ The wheel over the desktop button goes to the next virtual desktop. Without Expl
 The taskbar can hide until the mouse is at the edge of the screen, and hardly anything runs while it waits. It comes up by itself for a reminder, a timer that has ended, or a low battery.
 
 - **Pill**: click for the home panel with timer, to-do list, a shelf for files (drop them on the bar), notifications, calendar and your own events, and the playing song
-- **Start** (Win key): all apps as tiles in their folders, or as a list; search for apps, settings, files and commands; type a sum, or `5 km in miles`, to get the result; `timer 10` or `timer 1h 30` starts a timer. Also `time in tokyo`, `days until 25 dec`, `in 45 days`, `password 20`, `uuid`, `#ff8800`, `255 in hex`: Enter copies the answer. Passwords are made on this PC and kept out of the clipboard lists. `remind me in 20 min to eat` or `remind me tomorrow 9:30 dentist` puts it in the calendar and tells you at that time, while the taskbar is running. Commands work too: `lock`, `sleep`, `restart`, `shut down` (asks first), `empty recycle bin`.
+- **Start** (Win key): all apps as tiles in their folders, or as a list; search for apps, settings, files and commands; type a sum, or `5 km in miles`, to get the result; `timer 10` or `timer 1h 30` starts a timer. Also `time in tokyo`, `days until 25 dec`, `in 45 days`, `password 20`, `uuid`, `#ff8800`, `255 in hex`, `20% of 80`, `roll dice`, `flip a coin`, `base64 some text`, `count some text`: Enter copies the answer. Passwords are made on this PC and kept out of the clipboard lists. `remind me in 20 min to eat` or `remind me tomorrow 9:30 dentist` puts it in the calendar and tells you at that time, while the taskbar is running. Commands work too: `lock`, `sleep`, `restart`, `shut down` (asks first), `empty recycle bin`.
   A web address opens in your browser, as does a web search if you pick it (Google; `search=https://...%s` in `%APPDATA%\Feather\start.ini` sets another). Nothing typed is sent before that. The power button can also shut the PC down later
 - **Settings** (Win+I, the gear, or right-click the taskbar > Settings): one window with a search over everything, usable with the keyboard.
   - *Taskbar*: six ready-made styles (islands, classic strip, dock, compact, clear, blocks); size, icon size, room, round corners, see-through, light or dark, accent colour; which parts are shown and in which order; pinned apps and their order; clock and date; the home pill's text; hiding, screens, previews, keys, starting with Windows
   - *Windows*: screens (resolution, rate, scale, HDR, turning, arranging, night light; goes back by itself after 15 seconds unless you keep it), sound devices and the level of each app, Wi-Fi with passwords for new networks, proxy, Bluetooth, background, effects, mouse, keyboard, power, installed apps, drives, time zone, formats, privacy, accessibility, about this PC
   - What only an administrator can change, and what has no public way in (Windows Update, VPN, new languages, PIN), opens the matching window of Windows. A few of those need Explorer
 - **Saving power**: while Windows' battery saver is on, animations stop and the meters change every 10 seconds instead of 2. Settings > Taskbar behaviour can make that always or never
+- **Dark in the evening** (Settings > Background and effects): Windows changes to dark in the evening and back in the morning, while the taskbar is running; off at first
 - **Settings in one file** (Settings > Taskbar behaviour): save the taskbar, pins, keys, file manager, colour marks and tiling, and bring them back later or on another PC. History, notes and passwords are not in it. Use only files you trust: they also set which programs your pins and keys open
 - **All shortcuts** (Win+F1, or Settings): every key and mouse move in one list, your own keys first. The search box at the top finds one by what it does or by its key
 - **Shortcuts and corners** (Settings): rest the mouse in a corner of the screen to open Start, show the desktop, lock the PC and more; off until you choose something, and quiet during full-screen games and films. Give Feather's tools and any program a key of their own with Ctrl+Alt. On keyboards with AltGr, Windows treats that key as Ctrl+Alt, so avoid letters you type with it
@@ -145,6 +153,9 @@ The taskbar can hide until the mouse is at the edge of the screen, and hardly an
 - **Programs open where they were** (off at first): the first window of a program gets the place and size of its last one, if that screen is still there. Kept in `%APPDATA%\Feather\places.ini`, on this PC only
 - **Quick settings** (Win+A): Wi-Fi, Bluetooth, sound, power plan, brightness, volume, quiet mode, focus timer, dark mode, screenshot, colour picker, microphone mute, auto-hide, and "Stay awake", which keeps the PC and screen on until you turn it off or Feather restarts
 - **Screenshots**: a window, an area or everything, to the clipboard and Pictures\Screenshots. Hold Shift when you let go of the mouse to draw on it first: pen, box, arrow, text, or blocks that hide what is below, in six colours
+- **Screen ruler** (`ruler` in Start): drag to measure in pixels; the size goes to the clipboard
+- **QR code** (`qr` and a text in Start, such as `qr https://example.org`): made on this PC; copy it or save it as a picture
+- **Stopwatch** (`stopwatch` in Start): runs in the pill next to timers
 - **Copy text from the screen** (Win+Shift+T without Explorer, or "copy text" in Start): mark an area or click a window, and the text in it is on the clipboard. Windows' own recognition reads it, on this PC. If that is missing, Feather offers to have Windows install it
 - **Several desktops** (without Explorer, up to 9): Win+Ctrl+D for a new one, Win+Ctrl+Left and Right to change, with Shift to take the window along, Win+Ctrl+F4 to close one and keep its windows. Right-click the desktop button for the list, or an app to move it. Empty ones disappear by themselves. Windows that run as administrator stay visible on all
 - **What is playing**, in the pill, with buttons for previous, play or pause, and next. It stays while paused, for as long as the player is open. Scroll over it for the volume, click the title for more. Works with every player that tells Windows about its music, browsers too; off in Settings > Taskbar parts
@@ -184,7 +195,7 @@ A move that replaced or merged existing files is not undoable for those files.
 Undoing a deletion takes the files out of the Recycle Bin, so it can't help after a permanent deletion or once the bin is emptied. It never replaces a file that has the same name now.
 
 ## Memory
-Taskbar, desktop and guard: measured with 0.5.0, about 25 seconds after starting, as shell with the music helper off. Everything else: after 0.2.0. All on one Windows 11 PC;
+Taskbar, desktop and guard: measured with 0.5.0 (the version after it uses the same), about 25 seconds after starting, as shell with the music helper off. File manager window and emoji panel: after 0.5.0. Everything else: after 0.2.0. All on one Windows 11 PC;
 your numbers will depend on pins, icons and monitors. Settings > About shows what Feather uses at that moment.
 
 "Reserved" is what Feather has asked Windows for. "Private RAM in use" is the part that is in memory right now: at rest, Feather hands back what it only needed for starting, and it grows again while you use it.
@@ -194,8 +205,9 @@ your numbers will depend on pins, icons and monitors. Settings > About shows wha
 | Taskbar | 1.8 MB | 0.4 MB |
 | Desktop | 1.5 MB | 0.2 MB |
 | Guard | 0.8 MB | 0.2 MB |
-| File manager window | 6.9 MB | 4.0 MB |
-| The same, after scrolling through 300 pictures as large icons | 10.2 MB | 7.0 MB |
+| File manager window | 4.6 MB | 2.1 MB |
+| Emoji panel, while open (32 MB the first time, while it draws them) | 2.3 MB | 1.8 MB |
+| The same file manager, after scrolling through 300 pictures as large icons | 10.2 MB | 7.0 MB |
 | Go to or run, while open | 1.8 MB | 1.3 MB |
 | Start menu, while open | 3.5 MB | 3.0 MB |
 | Quick settings, while open | 4.1 MB | 3.5 MB |
@@ -208,7 +220,11 @@ your numbers will depend on pins, icons and monitors. Settings > About shows wha
 
 While the taskbar is hidden, its meters, clock with seconds and song title stop, and the helper for the music ends. The list of apps and the colours are only read again when something
 has changed, or after a week. The desktop keeps your wallpaper, scaled to your screens, in `%LOCALAPPDATA%\Feather\wallpaper.bin` (three bytes per pixel, 26 MB for the two screens of this PC),
-so it is not made again at every start. The uninstaller removes it.
+so it is not made again at every start. The emoji you have
+looked at are kept next to it in `emoji.bin` (about 0.3 MB for one page), so the panel opens at once. The uninstaller removes both.
+
+Windows loads its input methods into every window, which takes more than the rest of a small panel. Feather leaves them out if all your keyboards only need keys. If dictation or another typing tool
+misses Feather's fields, turn on Settings > Taskbar behaviour > Full input methods. With a Chinese, Japanese, Korean or similar keyboard they are always there. The text editor always has them.
 
 Dragging files off the desktop loads more of Windows, which stays loaded until Feather restarts.
 

@@ -118,15 +118,16 @@ impl Canvas {
     fn far(r: &RECT, rad: f32, x: f32, y: f32) -> f32 { let (cx, cy) = ((r.left + r.right) as f32 / 2.0, (r.top + r.bottom) as f32 / 2.0); let (dx, dy) = ((x - cx).max(cx - x) - (r.right - r.left) as f32 / 2.0 + rad, (y - cy).max(cy - y) - (r.bottom - r.top) as f32 / 2.0 + rad); let (ox, oy) = (dx.max(0.0), dy.max(0.0)); (if oy == 0.0 { ox } else if ox == 0.0 { oy } else { sqrt(ox * ox + oy * oy) }) + dx.max(dy).min(0.0) - rad }
     /// An outline of `w` pixels just inside the edge.
     pub unsafe fn ring(&mut self, r: &RECT, rad: i32, w: f32, c: u32, a: u32) {
-        let k = self.cut(r); let edge = rad.max(w as i32 + 1); for y in k.top..k.bottom { let row = y < r.top + edge || y >= r.bottom - edge; let mut x = k.left; while x < k.right { if !row && x >= r.left + edge && x < r.right - edge { x = r.right - edge; continue; } let d = Self::far(r, rad as f32, x as f32 + 0.5, y as f32 + 0.5); let v = (0.5 - d).clamp(0.0, 1.0) - (0.5 - d - w).clamp(0.0, 1.0); over(self.at(x, y), c, (v * a as f32) as u32); x += 1; } }
+        let k = self.cut(r); let edge = rad.max(w as i32 + 1); for y in k.top..k.bottom { let row = y < r.top + edge || y >= r.bottom - edge; let deep = y > r.top + w as i32 + 1 && y < r.bottom - w as i32 - 2; let mut x = k.left; while x < k.right { if (!row || deep) && x >= r.left + edge && x < r.right - edge { x = r.right - edge; continue; } let d = Self::far(r, rad as f32, x as f32 + 0.5, y as f32 + 0.5); let v = (0.5 - d).clamp(0.0, 1.0) - (0.5 - d - w).clamp(0.0, 1.0); over(self.at(x, y), c, (v * a as f32) as u32); x += 1; } }
     }
     /// A soft shadow around a shape, `blur` wide; nothing is drawn under the shape itself.
     pub unsafe fn shadow(&mut self, r: &RECT, rad: i32, blur: i32, a: u32) {
         let s = rc(r.left, r.top + blur / 6, r.right, r.bottom + blur / 6); let k = self.cut(&rc(s.left - blur, s.top - blur, s.right + blur, s.bottom + blur)); let keep = inset(r, rad / 2 + 1);
-        for y in k.top..k.bottom { let mut x = k.left; while x < k.right { if y >= keep.top && y < keep.bottom && x >= keep.left && x < keep.right { x = keep.right; continue; } let d = Self::far(&s, rad as f32, x as f32 + 0.5, y as f32 + 0.5); let t = 1.0 - (d / blur as f32).clamp(0.0, 1.0); if t > 0.0 { over(self.at(x, y), 0, (t * t * t * a as f32) as u32); } x += 1; } }
+        for y in k.top..k.bottom { let mut x = k.left; while x < k.right { if y >= keep.top && y < keep.bottom && x >= keep.left && x < keep.right { x = keep.right; continue; } let d = Self::far(&s, rad as f32, x as f32 + 0.5, y as f32 + 0.5); let t = 1.0 - (d / blur as f32).clamp(0.0, 1.0); if t <= 0.0 { x += 1; continue; } let v = (t * t * t * a as f32) as u32;
+            // Between the corners it is the same all along above and below.
+            if x >= s.left + rad && x < s.right - rad && (y < s.top || y >= s.bottom) { let e = (s.right - rad).min(k.right); while x < e { over(self.at(x, y), 0, v); x += 1; } continue; } over(self.at(x, y), 0, v); x += 1; } }
     }
     /// The wallpaper behind a point of the screen, blurred.
-    #[inline(always)] unsafe fn behind(back: &[u32], fx: i32, fy: i32) -> u32 { let (x, y) = ((fx >> 8).clamp(0, TW as i32 - 2) as usize, (fy >> 8).clamp(0, TH as i32 - 2) as usize); let (tx, ty) = ((fx - (x as i32 * 256)).clamp(0, 256) as u32, (fy - (y as i32 * 256)).clamp(0, 256) as u32); let i = y * TW + x; let g = |i: usize| *back.get_unchecked(i); mix(mix(g(i), g(i + 1), tx), mix(g(i + TW), g(i + TW + 1), tx), ty) }
     /// Glass with its shadow and rim.
     pub unsafe fn glass(&mut self, r: &RECT, rad: i32, blur: i32) { self.glass_at(r, rad, blur, 256); }
 
@@ -134,7 +135,12 @@ impl Canvas {
     pub unsafe fn glass_at(&mut self, r: &RECT, rad: i32, blur: i32, strong: u32) {
         let k = pal(); if blur > 0 { self.shadow(r, rad, blur, if k.dark { 110 } else { 60 }); } let (mw, mh) = ((self.mon.right - self.mon.left).max(1), (self.mon.bottom - self.mon.top).max(1)); let (ox, oy) = (self.at.0 - self.mon.left, self.at.1 - self.mon.top); let back: &[u32] = &*(&raw const BACK);
         let (sx, sy) = (((TW as i32 - 1) << 16) / mw, ((TH as i32 - 1) << 16) / mh);
-        self.shape(r, rad as f32, |d, x, y, a| over(d, mix(Self::behind(back, (x + ox) * sx >> 8, (y + oy) * sy >> 8), k.tint, TINT), a * strong >> 8)); self.ring(r, rad, 1.0, k.ink, k.rim);
+        // The picture behind is tiny and spread over the whole screen: its colours are worked out once for each row, and only blended sideways for each pixel.
+        let mut row = [0u32; TW]; let mut at = i32::MIN;
+        self.shape(r, rad as f32, |d, x, y, a| {
+            if y != at { at = y; let fy = (y + oy) * sy >> 8; let j = (fy >> 8).clamp(0, TH as i32 - 2); let t = (fy - j * 256).clamp(0, 256) as u32; let j = j as usize * TW; for i in 0..TW { row[i] = mix(mix(*back.get_unchecked(j + i), *back.get_unchecked(j + TW + i), t), k.tint, TINT); } }
+            let fx = (x + ox) * sx >> 8; let i = (fx >> 8).clamp(0, TW as i32 - 2); let c = mix(*row.get_unchecked(i as usize), *row.get_unchecked(i as usize + 1), (fx - i * 256).clamp(0, 256) as u32); let a = a * strong >> 8; if a == 256 { *d = c | 0xff00_0000; } else { over(d, c, a); }
+        }); self.ring(r, rad, 1.0, k.ink, k.rim);
     }
     /// Part of a circle, clockwise from the top: `part` of 256.
     pub unsafe fn arc(&mut self, cx: i32, cy: i32, rad: i32, w: i32, part: i32, c: u32, a: u32) {

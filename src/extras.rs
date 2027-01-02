@@ -9,7 +9,7 @@ pub const WM_SAME: u32 = WM_APP + 49;
 pub const WM_HAND: u32 = WM_APP + 50;
 const TEST: bool = cfg!(feature = "hidden-desktop-tests");
 /// What a corner or a key can do.
-pub const DO: [(&str, &str); 14] = [("", "Nothing"), ("start", "Start menu"), ("windows", "All windows"), ("desktop", "Show the desktop"), ("quick", "Quick settings"), ("home", "Home panel"), ("files", "File manager"), ("seek", "Find files"), ("clips", "Clipboard list"), ("tasks", "Task Manager"), ("shot", "Take a screenshot"), ("edit", "Text editor"), ("lock", "Lock the PC"), ("dark", "Turn the screen off")];
+pub const DO: [(&str, &str); 18] = [("", "Nothing"), ("start", "Start menu"), ("windows", "All windows"), ("desktop", "Show the desktop"), ("quick", "Quick settings"), ("home", "Home panel"), ("files", "File manager"), ("seek", "Find files"), ("clips", "Clipboard list"), ("tasks", "Task Manager"), ("shot", "Take a screenshot"), ("edit", "Text editor"), ("qr", "QR code"), ("ruler", "Screen ruler"), ("watch", "Stopwatch"), ("colour", "Pick a colour"), ("lock", "Lock the PC"), ("dark", "Turn the screen off")];
 pub const CORNERS: [(&str, &str); 4] = [("corner1", "Top left"), ("corner2", "Top right"), ("corner3", "Bottom left"), ("corner4", "Bottom right")];
 
 struct Hold { h: HWND, size: bool, left: bool, top: bool, from: POINT, r: RECT, max: bool, moved: bool, last: u64 }

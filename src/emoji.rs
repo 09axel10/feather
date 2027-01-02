@@ -10,10 +10,37 @@ const CELL: i32 = 44;
 const VIEW: i32 = CELL * 7;
 const TABS: [(&str, u16); 9] = [("Used lately", 0xE81C), ("Smileys", 0xE76E), ("People", 0xE77B), ("Nature", 0xE706), ("Food", 0xEC32), ("Places", 0xE804), ("Things", 0xE719), ("Signs", 0xE734), ("Letters", 0xE8D2)];
 struct Sign { t: W, name: W, tab: u8 }
-struct Emoji { all: Vec<Sign>, pics: Vec<Option<Vec<u32>>>, pen: Option<Pen>, px: i32, f: Field, tab: usize, show: Vec<usize>, used: Vec<W>, sel: usize, pos: f32, to: f32, more: W, back: HWND }
+struct Emoji { all: Vec<Sign>, pics: Vec<Option<Vec<u32>>>, pen: Option<Option<Pen>>, kept: Option<Kept>, px: i32, f: Field, tab: usize, show: Vec<usize>, used: Vec<W>, sel: usize, pos: f32, to: f32, more: W, back: HWND }
+
+/// The pictures drawn so far, in a file next to the wallpaper's: drawing them takes long and brings in 20 MB of Windows. It starts with a key
+/// and a table that says for each sign at which place its picture is (0: none yet); new ones are added at the end.
+pub fn kept() -> W { join(&parent(&crate::desk::kept()), &u("emoji.bin")) }
+struct Kept { f: HANDLE, at: Vec<u16>, last: u16, size: usize }
+impl Kept {
+    unsafe fn open(size: i32, n: usize) -> Option<Kept> {
+        use windows_sys::Win32::Storage::FileSystem::*; let path = kept(); CreateDirectoryW(z(&parent(&path)).as_ptr(), null());
+        // Another size on the screen, other names or another font: start over.
+        let mut a: WIN32_FILE_ATTRIBUTE_DATA = zeroed(); GetFileAttributesExW(z(&join(&env("SystemRoot"), &u("Fonts\\seguiemj.ttf"))).as_ptr(), GetFileExInfoStandard, &mut a as *mut _ as _); let e = NAMES.len(); let sum = u32::from_be_bytes([NAMES[e - 4], NAMES[e - 3], NAMES[e - 2], NAMES[e - 1]]);
+        let key = [(n as u64) << 32 | size as u64, (sum as u64) << 32 | a.nFileSizeLow as u64, (a.ftLastWriteTime.dwHighDateTime as u64) << 32 | a.ftLastWriteTime.dwLowDateTime as u64];
+        let f = CreateFileW(z(&path).as_ptr(), GENERIC_READ | GENERIC_WRITE, 0, null(), OPEN_ALWAYS, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, null_mut()); if f == INVALID_HANDLE_VALUE { return None; }
+        let mut k = Kept { f, at: vec![0; n], last: 0, size: (size * size) as usize }; let mut old = [0u64; 3];
+        let t = k.at.as_mut_ptr(); if !(k.io(0, old.as_mut_ptr() as _, 24, false) && old == key && k.io(24, t as _, n * 2, false)) { k.at.fill(0); SetFilePointerEx(f, 0, null_mut(), FILE_BEGIN); SetEndOfFile(f); if !k.io(0, key.as_ptr() as _, 24, true) || !k.save() { return None; } }
+        k.last = k.at.iter().copied().max().unwrap_or(0); Some(k)
+    }
+    unsafe fn io(&self, at: usize, p: *mut u8, n: usize, write: bool) -> bool { use windows_sys::Win32::Storage::FileSystem::*; let mut d = 0; SetFilePointerEx(self.f, at as i64, null_mut(), FILE_BEGIN) != 0 && (if write { WriteFile(self.f, p, n as u32, &mut d, null_mut()) } else { ReadFile(self.f, p, n as u32, &mut d, null_mut()) }) != 0 && d as usize == n }
+    fn place(&self, k: u16) -> usize { 24 + self.at.len() * 2 + (k as usize - 1) * self.size * 4 }
+    /// One that can't be read loses its place: the file may grow over it, and then it would be blank.
+    unsafe fn get(&mut self, i: usize) -> Option<Vec<u32>> { let k = self.at[i]; if k == 0 || k as usize > self.at.len() { return None; } let mut v = vec![0u32; self.size]; if self.io(self.place(k), v.as_mut_ptr() as _, self.size * 4, false) { Some(v) } else { self.at[i] = 0; None } }
+    unsafe fn put(&mut self, i: usize, v: &[u32]) { if v.len() == self.size && (self.last as usize) < self.at.len() && self.io(self.place(self.last + 1), v.as_ptr() as _, self.size * 4, true) { self.last += 1; self.at[i] = self.last; } }
+    /// The table goes last: what it points to is there by then.
+    unsafe fn save(&self) -> bool { self.io(24, self.at.as_ptr() as _, self.at.len() * 2, true) }
+}
+impl Drop for Kept { fn drop(&mut self) { unsafe { CloseHandle(self.f); } } }
 
 /// Direct2D, by its method numbers: the only part of Windows that draws this font in colour. Everything is done by the processor, which
 /// needs far less memory than waking up the graphics driver.
+/// How many signs are drawn at a time.
+const MANY: usize = 16;
 struct Pen { rt: P, brush: P, format: P, dc: HDC, bmp: HBITMAP, px: *mut u32, size: i32 }
 impl Pen {
     unsafe fn new(size: i32) -> Option<Pen> {
@@ -26,14 +53,15 @@ impl Pen {
         let mut format: P = null_mut(); if vt::<unsafe extern "system" fn(P, *const u16, P, u32, u32, u32, f32, *const u16, *mut P) -> i32>(b, 15)(b, uz("Segoe UI Emoji").as_ptr(), null_mut(), 400, 0, 5, size as f32 * 0.74, uz("en-us").as_ptr(), &mut format) < 0 { return None; }
         for slot in [3, 4] { vt::<unsafe extern "system" fn(P, u32) -> i32>(format, slot)(format, 2); }
         let mut brush: P = null_mut(); let white = [1f32; 4]; if vt::<unsafe extern "system" fn(P, *const f32, P, *mut P) -> i32>(rt, 8)(rt, white.as_ptr(), null_mut(), &mut brush) < 0 { return None; }
-        let mut i: BITMAPINFO = zeroed(); i.bmiHeader.biSize = 40; i.bmiHeader.biWidth = size; i.bmiHeader.biHeight = -size; i.bmiHeader.biPlanes = 1; i.bmiHeader.biBitCount = 32; let mut px = null_mut(); let dc = CreateCompatibleDC(null_mut()); let bmp = CreateDIBSection(null_mut(), &i, DIB_RGB_COLORS, &mut px, null_mut(), 0); if px.is_null() { return None; } SelectObject(dc, bmp as _);
+        let mut i: BITMAPINFO = zeroed(); i.bmiHeader.biSize = 40; i.bmiHeader.biWidth = size * 2 * MANY as i32; i.bmiHeader.biHeight = -size; i.bmiHeader.biPlanes = 1; i.bmiHeader.biBitCount = 32; let mut px = null_mut(); let dc = CreateCompatibleDC(null_mut()); let bmp = CreateDIBSection(null_mut(), &i, DIB_RGB_COLORS, &mut px, null_mut(), 0); if px.is_null() { return None; } SelectObject(dc, bmp as _);
         Some(Pen { rt, brush, format, dc, bmp, px: px as _, size })
     }
-    unsafe fn draw(&self, t: &[u16]) -> Option<Vec<u32>> {
-        let n = self.size; let all = rc(0, 0, n, n); if vt::<unsafe extern "system" fn(P, HDC, *const RECT) -> i32>(self.rt, 57)(self.rt, self.dc, &all) < 0 { return None; }
-        vt::<unsafe extern "system" fn(P)>(self.rt, 48)(self.rt); let none = [0f32; 4]; vt::<unsafe extern "system" fn(P, *const f32)>(self.rt, 47)(self.rt, none.as_ptr()); let at = [-(n as f32), 0.0, n as f32 * 2.0, n as f32];
-        vt::<unsafe extern "system" fn(P, *const u16, u32, P, *const f32, P, u32, u32)>(self.rt, 27)(self.rt, t.as_ptr(), t.len() as u32, self.format, at.as_ptr(), self.brush, 4, 0);
-        let ok = vt::<unsafe extern "system" fn(P, *mut u64, *mut u64) -> i32>(self.rt, 49)(self.rt, null_mut(), null_mut()) >= 0; GdiFlush(); ok.then(|| core::slice::from_raw_parts(self.px, (n * n) as usize).to_vec())
+    /// Up to MANY signs in one go, which takes much less than one after the other.
+    unsafe fn draw(&self, t: &[&[u16]]) -> Option<Vec<Vec<u32>>> {
+        let n = self.size; let w = n * 2 * MANY as i32; let all = rc(0, 0, w, n); if vt::<unsafe extern "system" fn(P, HDC, *const RECT) -> i32>(self.rt, 57)(self.rt, self.dc, &all) < 0 { return None; }
+        vt::<unsafe extern "system" fn(P)>(self.rt, 48)(self.rt); let none = [0f32; 4]; vt::<unsafe extern "system" fn(P, *const f32)>(self.rt, 47)(self.rt, none.as_ptr());
+        for (i, t) in t.iter().take(MANY).enumerate() { let x = (i as i32 * 2 * n) as f32; let n = n as f32; let at = [x - n, 0.0, x + n * 2.0, n]; vt::<unsafe extern "system" fn(P, *const u16, u32, P, *const f32, P, u32, u32)>(self.rt, 27)(self.rt, t.as_ptr(), t.len() as u32, self.format, at.as_ptr(), self.brush, 4, 0); }
+        let ok = vt::<unsafe extern "system" fn(P, *mut u64, *mut u64) -> i32>(self.rt, 49)(self.rt, null_mut(), null_mut()) >= 0; GdiFlush(); let px = core::slice::from_raw_parts(self.px, (w * n) as usize); ok.then(|| (0..t.len().min(MANY)).map(|i| (0..n).flat_map(|y| { let a = (y * w + i as i32 * 2 * n) as usize; px[a..a + n as usize].iter().copied() }).collect()).collect())
     }
 }
 impl Drop for Pen { fn drop(&mut self) { unsafe { release(self.brush); release(self.format); release(self.rt); DeleteDC(self.dc); DeleteObject(self.bmp as _); } } }
@@ -65,10 +93,16 @@ impl View for Emoji {
     fn draw(&mut self, g: &mut Ui) {
         let k = pal(); let p = sheet::rounded; let w = COLS as i32 * CELL + 36; g.field(&self.f, "Search emoji and signs", 0xE721, &g.r(16, 16, w - 16, 54)); let t = (w - 32) / TABS.len() as i32;
         for (i, (_, s)) in TABS.iter().enumerate() { let x = 16 + i as i32 * t; let r = g.r(x + 3, 62, x + t - 3, 96); let on = self.f.text.is_empty() && i == self.tab; g.row(&r, 10, 10 + i as u32, on); g.sym(16, *s, &r, if on { k.accent } else { k.dim }); }
-        let v = g.r(16, 104, w - 12, 104 + VIEW); let off = p(self.pos as i32); g.clip(Some(v)); let size = p(30); if self.px != size { self.px = size; self.pics = self.all.iter().map(|_| None).collect(); self.pen = unsafe { Pen::new(size) }; } let (start, mut rest) = (unsafe { GetTickCount64() }, false);
+        let v = g.r(16, 104, w - 12, 104 + VIEW); let off = p(self.pos as i32); g.clip(Some(v)); let size = p(30); if self.px != size { self.px = size; self.pics = self.all.iter().map(|_| None).collect(); self.pen = None; self.kept = None; self.kept = unsafe { Kept::open(size, self.all.len()) }; } let (start, mut rest) = (unsafe { GetTickCount64() }, false);
+        // What can be seen and has no picture yet.
+        let first = (self.pos.max(0.0) as i32 / CELL) as usize * COLS; let seen = self.show.iter().skip(first).take((VIEW / CELL + 2) as usize * COLS); let mut need: Vec<usize> = seen.copied().filter(|&i| self.pics[i].is_none() && self.all[i].tab != 8).collect();
+        if let Some(k) = &mut self.kept { need.retain(|&i| { self.pics[i] = unsafe { k.get(i) }; self.pics[i].is_none() }); } let new = !need.is_empty();
+        if new && self.pen.is_none() { self.pen = Some(unsafe { Pen::new(size) }); }
+        if let Some(Some(d)) = &self.pen { for v in need.chunks(MANY) { if unsafe { GetTickCount64() } - start > 20 { rest = true; break; } let t: Vec<&[u16]> = v.iter().map(|&i| &self.all[i].t[..]).collect(); let p = unsafe { d.draw(&t) }; match p { Some(p) => for (&i, p) in v.iter().zip(p) { if let Some(k) = &mut self.kept { unsafe { k.put(i, &p); } } self.pics[i] = Some(p); }, None => break } } }
+        if new { if let Some(k) = &self.kept { unsafe { k.save(); } } }
         for (n, &i) in self.show.iter().enumerate() {
             let (x, y) = (16 + (n % COLS) as i32 * CELL, 104 + (n / COLS) as i32 * CELL); let mut r = g.r(x, y, x + CELL - 2, y + CELL - 2); r.top -= off; r.bottom -= off; if r.bottom < v.top || r.top > v.bottom { continue; } g.row(&r, 10, 1000 + n as u32, n == self.sel); if n == self.sel { unsafe { g.c.ring(&r, p(10), p(2) as f32, k.accent, 256); } }
-            if self.all[i].tab == 8 { g.mid((20, 400), &self.all[i].t, &r, k.text); continue; } if self.pics[i].is_none() && self.pen.is_some() { if unsafe { GetTickCount64() } - start > 20 { rest = true; continue; } self.pics[i] = self.pen.as_ref().and_then(|d| unsafe { d.draw(&self.all[i].t) }); }
+            if self.all[i].tab == 8 { g.mid((20, 400), &self.all[i].t, &r, k.text); continue; } if rest && self.pics[i].is_none() { continue; }
             let (l, t) = ((r.left + r.right - size) / 2, (r.top + r.bottom - size) / 2); match &self.pics[i] { Some(b) => unsafe { g.c.pic(b, size, size, &rc(l, t, l + size, t + size), 0, 256); }, None => g.mid((20, 400), &self.all[i].t, &r, k.text) }
         }
         // Each picture takes a few milliseconds, so the panel shows at once and the rest of them follow.
@@ -89,5 +123,5 @@ impl View for Emoji {
 impl Emoji { fn count(&self) -> usize { let (mut t, mut n) = (&self.more[..], 0); while !t.is_empty() { let l = self.all.iter().filter(|s| t.starts_with(&s.t)).map(|s| s.t.len()).max().unwrap_or(1); t = &t[l..]; n += 1; } n } }
 pub unsafe fn run(x: i32, y: i32, w: i32) {
     let back = GetForegroundWindow();
-    sheet::run("FeatherEmoji", x, y, w, false, || { let used: Vec<W> = ini::load(FILE).into_iter().map(|x| x.1).collect(); let mut e = Emoji { all: list(), pics: vec![], pen: None, px: 0, f: Field::default(), tab: used.is_empty() as usize, show: vec![], used, sel: 0, pos: 0.0, to: 0.0, more: vec![], back }; e.find(); Box::new(e) });
+    sheet::run("FeatherEmoji", x, y, w, false, || { let used: Vec<W> = ini::load(FILE).into_iter().map(|x| x.1).collect(); let mut e = Emoji { all: list(), pics: vec![], pen: None, kept: None, px: 0, f: Field::default(), tab: used.is_empty() as usize, show: vec![], used, sel: 0, pos: 0.0, to: 0.0, more: vec![], back }; e.find(); Box::new(e) });
 }

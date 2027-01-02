@@ -88,7 +88,7 @@ unsafe fn look() -> u64 {
 unsafe fn from_file(w: i32, h: i32) -> HBITMAP {
     let (path, sum) = (z(&kept()), look()); let step = (w * 3 + 3) & !3; let size = AT as u64 + step as u64 * h as u64; let mut i: BITMAPINFO = zeroed(); i.bmiHeader.biSize = 40; i.bmiHeader.biWidth = w; i.bmiHeader.biHeight = -h; i.bmiHeader.biPlanes = 1; i.bmiHeader.biBitCount = 24;
     let (mut last, mut turn) = ((0u64, 0u32), 0u32);
-    let mut open = |new: bool, turn: u32, last: &mut (u64, u32)| -> (HBITMAP, bool) {
+    let open = |new: bool, turn: u32, last: &mut (u64, u32)| -> (HBITMAP, bool) {
         let f = CreateFileW(path.as_ptr(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, null(), if new { CREATE_ALWAYS } else { OPEN_EXISTING }, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, null_mut()); if f == INVALID_HANDLE_VALUE { return (null_mut(), false); }
         let mut n = 0i64; let fits = new || GetFileSizeEx(f, &mut n) != 0 && n as u64 == size; let m = if fits { CreateFileMappingW(f, null(), PAGE_READWRITE, (size >> 32) as u32, size as u32, null()) } else { null_mut() }; CloseHandle(f); if m.is_null() { return (null_mut(), false); }
         let v = MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, AT as usize); let k = v.Value as *mut Kept; let mut b = null_mut(); if !k.is_null() { *last = ((*k).made, (*k).quick); }

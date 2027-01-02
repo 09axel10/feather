@@ -89,7 +89,7 @@ pub unsafe fn night(on: bool) {
     EnumDisplayMonitors(null_mut(), null(), Some(each), t.as_ptr() as isize);
 }
 pub const THEME: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
-unsafe fn dark(on: bool) { for n in ["AppsUseLightTheme", "SystemUsesLightTheme"] { let v = !on as u32; RegSetKeyValueW(HKEY_CURRENT_USER, uz(THEME).as_ptr(), uz(n).as_ptr(), REG_DWORD, &v as *const _ as _, 4); } let t = uz("ImmersiveColorSet"); SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, t.as_ptr() as isize, SMTO_ABORTIFHUNG, 200, null_mut()); }
+pub unsafe fn dark(on: bool) { for n in ["AppsUseLightTheme", "SystemUsesLightTheme"] { let v = !on as u32; RegSetKeyValueW(HKEY_CURRENT_USER, uz(THEME).as_ptr(), uz(n).as_ptr(), REG_DWORD, &v as *const _ as _, 4); } let t = uz("ImmersiveColorSet"); SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, t.as_ptr() as isize, SMTO_ABORTIFHUNG, 200, null_mut()); }
 /// A switch kept in the bar's settings; the bar reads them again.
 pub unsafe fn flag(k: &str) -> bool { ini::load("bar.ini").iter().any(|o| o.0 == k && is(&o.1, "1")) }
 pub unsafe fn set_flag(k: &str, on: bool) { crate::bar::put(&[k], vec![(k, u(if on { "1" } else { "0" }))]); let w = FindWindowW(uz("FeatherBar").as_ptr(), null()); if !w.is_null() { PostMessageW(w, crate::bar::WM_OPTIONS, 0, 0); } }

@@ -3,7 +3,7 @@ use crate::rt::*;
 use windows_sys::Win32::{Foundation::*, Security::Cryptography::*, System::{Registry::*, SystemInformation::*, Time::*}};
 
 const DAY: u64 = 864_000_000_000;
-fn random<const N: usize>() -> Option<[u8; N]> { let mut b = [0u8; N]; if unsafe { BCryptGenRandom(null_mut(), b.as_mut_ptr(), N as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG) } < 0 { None } else { Some(b) } }
+pub fn random<const N: usize>() -> Option<[u8; N]> { let mut b = [0u8; N]; if unsafe { BCryptGenRandom(null_mut(), b.as_mut_ptr(), N as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG) } < 0 { None } else { Some(b) } }
 /// "password" or "password 24". Letters that look alike are left out; there is always a small and a large letter, a digit and a sign.
 pub fn secret(q: &str) -> Option<W> {
     let mut w = q.split_whitespace(); if w.next()? != "password" { return None; } let n = match w.next() { None => 16, Some(n) => n.parse::<usize>().ok().filter(|n| (8..=64).contains(n))? }; if w.next().is_some() { return None; }
@@ -38,7 +38,7 @@ pub fn remind(q: &str) -> Option<(i32, String)> {
 fn two(c: u32) -> u32 { c & 255 }
 /// Anything else that can be worked out from `q`, in small letters.
 pub fn answer(q: &str) -> Option<W> {
-    let mut now: SYSTEMTIME = unsafe { zeroed() }; unsafe { GetLocalTime(&mut now); } let t = ticks(&now)?; let today = t - t % DAY; let days = |n: u64| format!("{} day{}", n, if n == 1 { "" } else { "s" });
+    let mut now: SYSTEMTIME = unsafe { zeroed() }; unsafe { GetLocalTime(&mut now); } let t = ticks(&now)?; let today = t - t % DAY; let days = |n: u64| format!("{} day{}", n, if n == 1 { "" } else { "s" }); if let Some(r) = chance(q) { return Some(r); }
     if q == "uuid" || q == "guid" { let mut b = random::<16>()?; b[6] = b[6] & 15 | 64; b[8] = b[8] & 63 | 128; let mut s = String::new(); for (i, x) in b.iter().enumerate() { if [4, 6, 8, 10].contains(&i) { s.push('-'); } s += &format!("{:02x}", x); } return Some(u(&s)); }
     if let Some(d) = q.strip_prefix("days until ").or_else(|| q.strip_prefix("days to ")) { let d = date(d, today, false)?; return Some(u(&if d >= today { days((d - today) / DAY) } else { format!("{} ago", days((today - d) / DAY)) })); }
     if let Some(d) = q.strip_prefix("days since ") { let d = date(d, today, true)?; return Some(u(&if d <= today { days((today - d) / DAY) } else { format!("still {} to go", days((d - today) / DAY)) })); }
@@ -49,6 +49,28 @@ pub fn answer(q: &str) -> Option<W> {
     if let Some((a, b)) = q.split_once(" in ") { if let Some(n) = number(a) { match b { "hex" => return Some(u(&format!("0x{:X}", n))), "binary" | "bin" => return Some(u(&format!("0b{:b}", n))), "decimal" | "dec" => return Some(u(&format!("{}", n))), _ => {} } } }
     if q.starts_with("0x") || q.starts_with("0b") { return number(q).map(|n| u(&format!("{}", n))); }
     q.strip_prefix("time in ").and_then(|c| elsewhere(c.trim()))
+}
+/// What is done with the text as it was typed, capitals included: base64, and how long it is.
+pub fn text(q: &str) -> Option<W> {
+    let (w, t) = q.trim_start().split_once(' ')?; if t.is_empty() { return None; } const SIGNS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    match &*w.to_lowercase() {
+        "base64" => { let mut o = String::new(); for c in t.as_bytes().chunks(3) { let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32; for i in 0..4 { o.push(if i <= c.len() { SIGNS[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' }); } } Some(u(&o)) }
+        "unbase64" => { let t = t.trim().trim_end_matches('='); let (mut n, mut k, mut o) = (0u32, 0, vec![]); for b in t.bytes() { let b = match b { b'-' => b'+', b'_' => b'/', b => b }; n = n << 6 | SIGNS.iter().position(|&x| x == b)? as u32; k += 6; if k >= 8 { k -= 8; o.push((n >> k) as u8); } } let s = core::str::from_utf8(&o).ok()?; if s.is_empty() || s.chars().any(|c| c.is_control() && !c.is_whitespace()) { None } else { Some(u(s)) } }
+        "length" | "count" => Some(u(&format!("{} letters, {} words", t.chars().count(), t.split_whitespace().count()))), _ => None,
+    }
+}
+/// A number from `a` to `b`, each as likely as the others.
+fn pick(a: u64, b: u64) -> Option<u64> { let n = (b - a).checked_add(1)?; let top = u64::MAX - u64::MAX % n; for _ in 0..100 { let r = u64::from_le_bytes(random::<8>()?); if r < top { return Some(a + r % n); } } None }
+/// Hundredths as a number without needless zeros.
+fn cents(n: u128) -> String { let t = format!("{}.{:02}", n / 100, n % 100); String::from(t.trim_end_matches('0').trim_end_matches('.')) }
+fn chance(q: &str) -> Option<W> {
+    match q { "coin" | "flip a coin" => return Some(u(if pick(0, 1)? == 0 { "Heads" } else { "Tails" })), "dice" | "roll a dice" | "roll dice" => return Some(u(&format!("{}", pick(1, 6)?))), "random" => return Some(u(&format!("{}", pick(1, 100)?))), _ => {} }
+    if let Some(r) = q.strip_prefix("random ") { let (a, b) = r.split_once(['-', ' ']).unwrap_or(("1", r)); let (a, b): (u64, u64) = (a.trim().parse().ok()?, b.trim_start_matches(['-', ' ']).trim().parse().ok()?); return if a < b { Some(u(&format!("{}", pick(a, b)?))) } else { None }; }
+    if let Some((p, n)) = q.split_once("% of ") { let n100 = |x: &str| -> Option<u128> { let (a, b) = x.trim().split_once(['.', ',']).unwrap_or((x.trim(), "")); if a.is_empty() || a.len() > 15 || b.len() > 2 || !b.bytes().all(|c| c.is_ascii_digit()) { return None; } Some(a.parse::<u64>().ok()? as u128 * 100 + if b.is_empty() { 0 } else { b.parse::<u128>().ok()? * if b.len() == 1 { 10 } else { 1 } }) }; return Some(u(&cents((n100(p)? * n100(n)? + 5000) / 10_000))); }
+    // Seconds since 1970, in world time.
+    const ERA: u64 = 116_444_736_000_000_000; if q == "unix" || q == "unix time" { let mut f: FILETIME = unsafe { zeroed() }; unsafe { GetSystemTimeAsFileTime(&mut f); } return Some(u(&format!("{}", (((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64) - ERA) / 10_000_000))); }
+    if let Some(n) = q.strip_prefix("unix ") { let n: u64 = n.trim().parse().ok().filter(|n| *n < 200_000_000_000)?; let g = stamp(ERA + n * 10_000_000)?; let mut l: SYSTEMTIME = unsafe { zeroed() }; if unsafe { SystemTimeToTzSpecificLocalTime(null(), &g, &mut l) } == 0 { return None; } return Some(u(&format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", l.wYear, l.wMonth, l.wDay, l.wHour, l.wMinute, l.wSecond))); }
+    if let Some(n) = q.strip_prefix("roman ") { let mut n: u32 = n.trim().parse().ok().filter(|n| (1..4000).contains(n))?; let mut o = String::new(); for (v, r) in [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")] { while n >= v { o += r; n -= v; } } return Some(u(&o)); } None
 }
 /// Large cities that Windows does not name in its list of time zones, and a word of the zone they are in.
 const CITIES: [(&str, &str); 6] = [("new york boston miami washington atlanta toronto montreal detroit philadelphia florida", "eastern time"), ("los angeles san francisco seattle vancouver san diego las vegas california", "pacific time"), ("chicago dallas houston austin texas new orleans winnipeg", "central time (us"), ("denver calgary salt lake city edmonton", "mountain time (us"), ("sao paulo rio de janeiro", "brasilia"), ("barcelona milan munich frankfurt zurich geneva oslo", "berlin")];

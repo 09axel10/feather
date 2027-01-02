@@ -98,6 +98,10 @@ Ctrl+G\tGo to a line\t
 F5\tDate and time\t
 Alt+Z\tBreak long lines\t
 Ctrl+Plus / Minus\tLarger, smaller letters\t
+#Screen ruler
+Click\tCopy the size shown\tIt reaches to where the colour changes
+Drag\tMeasure from one point to another\t
+Esc\tStop\t
 #Screenshot
 Enter\tTake all, or what is marked\t
 Arrow keys\tMove the mouse by one dot\t

@@ -31,7 +31,7 @@ struct App {
     font: HFONT, bold: HFONT, glyph: HFONT, dpi: i32, side: Vec<Side>, pins: Vec<W>, scroll: i32, hits: Vec<Hit>, hover: Act, status: W, note: W,
     undo: Vec<Undo>, redo: Vec<Undo>, closed: Vec<W>, exts: BTreeMap<W, (i32, u16)>, types: Vec<W>, drag: Vec<W>, dropto: Option<W>, hilite: (usize, i32),
     bmp: HBITMAP, pgen: u32, pfile: W, fieldbr: HBRUSH, bgbr: HBRUSH, track: bool, ole: bool, single: bool, photos: bool, tags: BTreeMap<W, u8>,
-    big: HIMAGELIST, blank: HIMAGELIST, pics: BTreeMap<W, Pic>, want: Vec<(W, W, u64)>, turn: u32, fetching: bool, visited: Vec<W>, going: (bool, Vec<W>),
+    fixed: HFONT, git: Option<(W, Option<(W, String)>, u64)>, big: HIMAGELIST, blank: HIMAGELIST, pics: BTreeMap<W, Pic>, want: Vec<(W, W, u64)>, turn: u32, fetching: bool, visited: Vec<W>, going: (bool, Vec<W>),
     k: Colors, small: HIMAGELIST, tall: HIMAGELIST, base: Look, folders: BTreeMap<W, Look>, made: W,
     /// The parts of the path in the address bar (name, folder), whether it is being typed in instead, and the pane whose tab is being dragged.
     crumbs: Vec<(W, W)>, typing: bool, pull: Option<usize>,
@@ -403,7 +403,7 @@ unsafe fn command(id: u32) {
             note(&u("Changing the archive...")); helper::run(h, "zipedit", &v); return;
         }
         cmd::NEWDIR | cmd::NEWFILE | cmd::CUT | cmd::PASTE | cmd::PASTELNK | cmd::PASTELINK | cmd::DELETE | cmd::PURGE | cmd::RENAME | cmd::GATHER | cmd::TIDY | cmd::HOLLOW => { note(&u(LOCKED)); return; }
-        cmd::PROPS | cmd::TERM | cmd::ZIP | cmd::UNZIP | cmd::HASH | cmd::EDIT | cmd::PACK..=cmd::PACK5 | cmd::SPACE | cmd::SAME | cmd::PIN | cmd::INSIDE => { note(&u("That does not work inside an archive")); return; }
+        cmd::PROPS | cmd::TERM | cmd::ZIP | cmd::UNZIP | cmd::HASH | cmd::EDIT | cmd::PACK..=cmd::PACK5 | cmd::SPACE | cmd::SAME | cmd::PIN | cmd::INSIDE | cmd::SHRINK | cmd::INUSE | cmd::UPDATE | cmd::TOJPG..=cmd::VERIFY => { note(&u("That does not work inside an archive")); return; }
         _ => {}
     } }
     match id {
@@ -498,6 +498,19 @@ unsafe fn command(id: u32) {
         cmd::BOOT => { crate::shell::me("--boot"); }
         cmd::INUSE => { let s = picked(p); if !s.is_empty() { helper::run(h, "inuse", &s); } }
         cmd::SHRINK => { let mut s = picked(p); s.retain(|f| crate::view::shows(f)); if s.is_empty() { return; } if let Some(t) = prompt("Make smaller copies", "Longest side in pixels. The originals stay as they are", &u("1600"), &[]) { let n = num(&t); if !(16..=20000).contains(&n) { note(&u("Type a number from 16 to 20000")); return; } note(&u(&format!("Making {} smaller picture(s)...", s.len()))); let mut v = vec![u(&format!("{}", n))]; v.extend(s); helper::run(h, "shrink", &v); } }
+        cmd::TOJPG | cmd::TOPNG | cmd::TOPDF => { let mut s = picked(p); s.retain(|f| crate::view::shows(f)); if s.is_empty() { note(&u("Select pictures first")); return; } note(&u(&format!("Writing {} picture(s)...", s.len()))); helper::run(h, match id { cmd::TOJPG => "tojpg", cmd::TOPNG => "topng", _ => "topdf" }, &s); }
+        cmd::REDATE => { let s = picked(p); if s.is_empty() || a.panes[p].path().is_empty() { note(&u("Select something first")); return; } let mut n = zeroed(); windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut n); let init = format!("{:04}-{:02}-{:02} {:02}:{:02}", n.wYear, n.wMonth, n.wDay, n.wHour, n.wMinute); let Some(t) = prompt("Change the date", "Date and time of the last change; \"taken\" uses a photo's own", &u(&init), &[]) else { return }; let t = u(String::from_utf16_lossy(&t).trim()); let mut v = vec![t]; v.extend(s); helper::run(h, "redate", &v); }
+        cmd::SPLIT => { let s = picked(p); let [f] = &s[..] else { note(&u("Select one file first")); return }; if is_dir(f) { note(&u("Select one file first")); return; } let Some(t) = prompt("Split into parts", "Size of a part in MB. The file itself stays", &u("100"), &[]) else { return }; let n = num(&t); if !(1..=1 << 20).contains(&n) { note(&u("Type a number of megabytes, 1 or more")); return; } note(&u("Splitting...")); helper::run(h, "split", &[u(&format!("{}", n << 20)), f.clone()]); }
+        cmd::UNITE => match picked(p).into_iter().find(|f| crate::more::is_part(f)) { Some(f) => { note(&u("Joining...")); helper::run(h, "unite", &[f]); } None => note(&u("Select the first part, which ends in .001")) },
+        cmd::SUMS => { let s = picked(p); if s.is_empty() || a.panes[p].path().is_empty() || a.panes[p].search { note(&u("Open the folder and select something first")); return; } note(&u("Working out checksums...")); helper::run(h, "sums", &s); }
+        cmd::VERIFY => match picked(p).into_iter().find(|f| !is_dir(f)) { Some(f) => { note(&u("Checking...")); helper::run(h, "verify", &[f]); } None => note(&u("Select the list with the checksums first")) },
+        cmd::COPYLIST => {
+            // With tabs between, so that it can be pasted into a table. The selected rows, or else all.
+            let some = rows(p); let g = &a.panes[p].l; if a.panes[p].path().is_empty() { return; } let rows: Vec<usize> = if some.is_empty() { (0..g.view.len()).collect() } else { some }; let mut t = u("Name\tSize\tChanged"); let n = rows.len();
+            for r in rows { let Some(e) = g.at(r) else { continue }; t.extend_from_slice(&[13, 10]); t.extend_from_slice(g.name(e)); t.push(9); if e.size != NOSIZE { t.extend(u(&format!("{}", e.size))); } t.push(9); t.extend(date(e.time)); } clip_text(h, &t); note(&u(&format!("Copied a list of {}", n)));
+        }
+        cmd::UPDATE => { if !a.dual { note(&u("Turn on dual pane first (Ctrl+D)")); return; } let (s, t) = (a.panes[p].path().clone(), a.panes[1 - p].path().clone()); if s.is_empty() || t.is_empty() || a.panes[0].search || a.panes[1].search || arc::inside(&t).is_some() { note(&u("Open a folder on each side first")); return; } note(&u("Comparing the folders...")); helper::run(h, "update", &[s, t]); }
+        cmd::QR => { crate::shell::me("--qr"); } cmd::RULER => { crate::shell::me("--ruler"); }
         cmd::SETS => sets(),
         cmd::SEEK => { let mut l = cat(&[&[34], &exe(), &u("\" --seek\0")]); launch(&mut l); }
         cmd::INSIDE => if let Some(f) = picked(p).into_iter().next().filter(|f| helper::is_archive(f)) { navigate(p, f); },
@@ -681,6 +694,11 @@ unsafe fn status() {
     if p.search && p.l.ents.len() >= MAX_FOUND { t += " (stopped at the limit)"; }
     if !s.is_empty() { let mut sum = 0u64; for &r in &s { if let Some(e) = p.l.at(r) { if e.size != NOSIZE { sum += e.size; } } } t += &format!("   |   {} selected", s.len()); if sum > 0 && !p.path().is_empty() { t += &format!(", {}", size_text(sum)); } }
     if !p.busy && p.path().len() > 2 && p.path()[1] == 58 { let mut f = 0u64; if GetDiskFreeSpaceExW([p.path()[0], 58, 92, 0].as_ptr(), &mut f, null_mut(), null_mut()) != 0 { t += &format!("   |   {} free", size_text(f)); } }
+    // The folder's Git branch. Looked for once in a folder, and read again after a while, as switching branches happens elsewhere.
+    if !p.busy && !p.search && p.path().get(1) == Some(&58) && arc::inside(p.path()).is_none() {
+        let now = windows_sys::Win32::System::SystemInformation::GetTickCount64(); match &mut a.git { Some(g) if g.0 == *p.path() && now < g.2 => {} Some(g) if g.0 == *p.path() && g.1.is_some() => { g.2 = now + 2000; if let Some(b) = &mut g.1 { match crate::more::head(&b.0) { Some(n) => b.1 = n, None => g.1 = None } } } _ => a.git = Some((p.path().clone(), crate::more::branch(p.path()), now + 2000)) }
+        if let Some((_, Some(b), _)) = &a.git { t += &format!("   |   Git: {}", b.1); }
+    }
     a.status = u(&t); if !p.err.is_empty() { a.status = p.err.clone(); }
     let r = bar(); InvalidateRect(a.h, &r, 0);
 }
@@ -699,7 +717,7 @@ unsafe fn drive_label(root: &[u16]) -> W {
 }
 
 // ---------------------------------------------------------------- preview
-struct Prev { gen: u32, text: W, bmp: usize }
+struct Prev { gen: u32, text: W, bmp: usize, hex: bool }
 unsafe fn clear_prev() { let a = app(); if !a.bmp.is_null() { DeleteObject(a.bmp as _); a.bmp = null_mut(); } ShowWindow(a.text, SW_HIDE); SetWindowTextW(a.text, [0].as_ptr()); }
 unsafe fn prev_soon() { if app().preview { SetTimer(app().h, T_PREV, 120, None); } }
 unsafe fn preview() {
@@ -709,7 +727,7 @@ unsafe fn preview() {
     let Some(f) = f else { clear_prev(); a.pfile.clear(); return }; let at = a.panes[p].l.at(s[0]).unwrap().attr;
     clear_prev(); a.pfile = f.clone(); let (h, gen, size) = (a.h as usize, a.pgen, px(512));
     spawn(move || {
-        let mut o = Prev { gen, text: vec![], bmp: 0 };
+        let mut o = Prev { gen, text: vec![], bmp: 0, hex: false };
         // Online-only cloud files are not opened: that would download them.
         if at & 0x40_1000 != 0 { o.text = u("This file is stored online only."); }
         else if arc::inside(&f).is_some_and(|x| !x.1.is_empty()) { o.text = u("Press Enter to open a copy of this file."); }
@@ -718,20 +736,25 @@ unsafe fn preview() {
             if !b.is_empty() && (wide || !b.iter().take(8192).any(|&c| c == 0)) && !is(ext(&f), "pdf") && !is(ext(&f), "svg") {
                 let t: W = if wide { b[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect() } else { let mut e = b.len(); if e == 64 << 10 { while e > 0 && b[e - 1] & 0xC0 == 0x80 { e -= 1; } e = e.saturating_sub(1); } utf8(&b[if b.starts_with(&[0xEF, 0xBB, 0xBF]) { 3 } else { 0 }..e.max(if b.starts_with(&[0xEF, 0xBB, 0xBF]) { 3 } else { 0 })]) };
                 for c in t { if c == 10 && o.text.last() != Some(&13) { o.text.push(13); } if c != 0 { o.text.push(c); } }
-            } else { o.bmp = thumb(&f, size); }
+            } else {
+                // Files nobody can picture show their first bytes; programs, archives and documents keep their symbol.
+                let odd = !b.is_empty() && !b.starts_with(b"PK") && !b.starts_with(b"MZ") && !b.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) && !helper::is_archive(&f) && !["pdf", "svg", "lnk", "ico", "cur", "url"].iter().any(|e| is(ext(&f), e)); o.bmp = thumb(&f, size, if odd { 8 } else { 0 });
+                if o.bmp == 0 && odd { if fs::KINDS[..3].iter().any(|k| k.1.split(' ').any(|e| is(ext(&f), e))) { o.bmp = thumb(&f, size, 0); } else { o.text = crate::more::hex(&b[..b.len().min(4096)]); o.hex = true; } }
+            }
         }
         let q = Box::into_raw(Box::new(o)); if PostMessageW(h as _, WM_PREV, 0, q as isize) == 0 { drop(Box::from_raw(q)); }
     });
 }
-unsafe fn thumb(f: &[u16], size: i32) -> usize {
+/// `how`: 0 falls back to the symbol of the file, 8 does not.
+unsafe fn thumb(f: &[u16], size: i32, how: i32) -> usize {
     const IID: windows_sys::core::GUID = guid(0xBCC18B79, 0xBA16, 0x442F, [0x80, 0xC4, 0x8A, 0x59, 0xC3, 0x0C, 0x46, 0x3B]);
     CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32); let mut i: P = null_mut(); let mut b: HBITMAP = null_mut();
-    if SHCreateItemFromParsingName(z(f).as_ptr(), null_mut(), &IID, &mut i) >= 0 { vt::<unsafe extern "system" fn(P, SIZE, i32, *mut HBITMAP) -> i32>(i, 3)(i, SIZE { cx: size, cy: size }, 0, &mut b); release(i); }
+    if SHCreateItemFromParsingName(z(f).as_ptr(), null_mut(), &IID, &mut i) >= 0 { vt::<unsafe extern "system" fn(P, SIZE, i32, *mut HBITMAP) -> i32>(i, 3)(i, SIZE { cx: size, cy: size }, how, &mut b); release(i); }
     CoUninitialize(); b as usize
 }
 unsafe fn show_prev(b: Box<Prev>) {
     let a = app(); if b.gen != a.pgen || !a.preview { if b.bmp != 0 { DeleteObject(b.bmp as _); } return; }
-    clear_prev(); if b.bmp != 0 { a.bmp = b.bmp as _; } else if !b.text.is_empty() { set_text(a.text, &b.text); ShowWindow(a.text, SW_SHOWNA); }
+    clear_prev(); if b.bmp != 0 { a.bmp = b.bmp as _; } else if !b.text.is_empty() { if b.hex && a.fixed.is_null() { a.fixed = CreateFontW(-px(11), 0, 0, 0, 0, 0, 0, 0, DEFAULT_CHARSET as _, 0, 0, CLEARTYPE_QUALITY as _, 0, uz("Consolas").as_ptr()); } send(a.text, WM_SETFONT, if b.hex { a.fixed } else { a.font } as usize, 0); set_text(a.text, &b.text); ShowWindow(a.text, SW_SHOWNA); }
     let q = prev_rect(); InvalidateRect(a.h, &q, 0);
 }
 
@@ -980,12 +1003,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 }
 
 pub unsafe fn run(open: Option<W>, find: Option<W>) {
-    CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
+    plain_typing(); CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
     let hi = GetModuleHandleW(null()); let cls = uz("FeatherMain"); let mut wc: WNDCLASSW = zeroed(); wc.lpfnWndProc = Some(proc); wc.hInstance = hi; wc.lpszClassName = cls.as_ptr(); wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW); wc.hIcon = LoadIconW(hi, 1 as _); RegisterClassW(&wc);
     let ini = ini::load("feather.ini"); let ints = |k: &str| -> Vec<i32> { ini.iter().find(|x| x.0 == k).map(|x| x.1.split(|&c| c == 44).map(|s| num(s) as i32).collect()).unwrap_or_default() };
     let pane = || Pane { tabs: vec![], cur: 0, list: null_mut(), l: Listing::default(), filter: vec![], search: false, busy: false, dirty: false, watch: 0, keep: None, err: vec![], sizes: None };
     let opt = ints("options"); let o = |i: usize| if i == 0 && open.is_some() { 0 } else { opt.get(i).copied().unwrap_or(0) };
-    APP = Box::into_raw(Box::new(App { h: null_mut(), addr: null_mut(), find: null_mut(), text: null_mut(), panes: [pane(), pane()], act: 0, dual: o(0) != 0, preview: o(1) != 0, hidden: o(2) != 0, view: o(3).clamp(0, 2) as u8, dark: false, theme: o(4).clamp(0, 3) as u8,
+    APP = Box::into_raw(Box::new(App { fixed: null_mut(), git: None, h: null_mut(), addr: null_mut(), find: null_mut(), text: null_mut(), panes: [pane(), pane()], act: 0, dual: o(0) != 0, preview: o(1) != 0, hidden: o(2) != 0, view: o(3).clamp(0, 2) as u8, dark: false, theme: o(4).clamp(0, 3) as u8,
         font: null_mut(), bold: null_mut(), glyph: null_mut(), dpi: 96, side: vec![], pins: vec![], scroll: 0, hits: vec![], hover: Act::None, status: vec![], note: vec![], undo: vec![], redo: vec![], closed: vec![], exts: BTreeMap::new(), types: vec![], drag: vec![], dropto: None, hilite: (0, -1),
         bmp: null_mut(), pgen: 0, pfile: vec![], fieldbr: null_mut(), bgbr: null_mut(), track: false, tags: load_tags(), ole: false, single: open.is_some(), photos: o(5) == 0, big: 0, blank: 0, pics: BTreeMap::new(), want: vec![], turn: 0, fetching: false, visited: vec![], going: (false, vec![]),
         k: theme::DARK, small: 0, tall: 0, base: (o(3).clamp(0, 2) as u8, o(6).clamp(0, 3) as u8, o(7) != 0), folders: ini::load("views.ini").into_iter().map(|(k, v)| (v, read_look(&k))).collect(), made: vec![], crumbs: vec![], typing: false, pull: None }));
