@@ -1,7 +1,7 @@
 # Feather By Bori3Design
 
 A superlight file manager, taskbar, Start menu, desktop and tiling window manager for Windows 10/11 in one small Rust program.
-About 1.7 megabytes, a few megabytes of memory, no runtime, framework, services or network access.
+About 1.8 megabytes, a few megabytes of memory, no runtime, framework, services or network access.
 
 ![The Start menu, the file manager and the taskbar](docs/desktop.webp)
 
@@ -94,7 +94,7 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
 - Archives open like folders: look around, search, open files, copy them out
 - ZIP files can be changed from inside: paste or drop files in, delete, rename, new folder. The new archive is written next to the old one and read back before it takes its place, which needs room for both. Unusual ZIP files, such as self-extracting ones, and all other formats stay read-only
 - Extracts zip, 7z, rar, tar, gz, bz2, xz, zst, cab, iso and more, with a password where needed; creates zip, 7z and tar.*
-- Linux drives: ext2, ext3 and ext4 partitions are listed under This PC, and disk images of them (`.img`, `.dd`, `.ext2`, `.ext3`, `.ext4`, also with several partitions) open like folders. Look around, search, open files, copy them out. They are only read, never written to. Windows lets only an administrator read such a partition, so it asks once; a small process with those rights then hands out blocks of Linux partitions, answers only Feather, and ends with the last file manager window. A drive that was pulled out while in use is shown as its journal says it should be. Not read: encrypted drives (LUKS), LVM, RAID, Btrfs, XFS
+- Linux drives: ext2, ext3 and ext4 partitions are listed under This PC, and disk images of them (`.img`, `.dd`, `.ext2`, `.ext3`, `.ext4`, also with several partitions) open like folders. Look around, search, open files, copy them out. They are only read, never written to. Windows lets only an administrator read such a partition, so it asks once; a small process with those rights then hands out blocks of Linux partitions, answers only Feather, and ends with the last file manager window. A drive that was pulled out while in use is shown as its journal says it should be. Not read: encrypted drives (LUKS), LVM, RAID, Btrfs, XFS. Tested with disk images only so far, not yet with a real Linux partition
 - Find on all drives (Ctrl+Shift+F, or Win+F with the taskbar): reads the drives when asked, so there is no index and nothing runs in between
 - Find duplicate files: compares whole contents, always keeps one copy, and moves the others to the Recycle Bin. Hidden folders are left out
 - Picture viewer: arrows for the next one, wheel to zoom, R to turn, H to mirror, C to cut out a part, Ctrl+S to save a copy as it is shown, I for size, date and camera, F11 full screen, S for a slide show, P to stop a moving GIF, T for a row of small pictures, Ctrl+Shift+C to copy the picture itself. Right-click for these and for using it as desktop background. `...` menu > Open pictures in Feather turns it off. The picture itself is never changed: cut, turned and mirrored ones become new files next to it, without what the camera noted
@@ -205,7 +205,7 @@ A move that replaced or merged existing files is not undoable for those files.
 Undoing a deletion takes the files out of the Recycle Bin, so it can't help after a permanent deletion or once the bin is emptied. It never replaces a file that has the same name now.
 
 ## Memory
-Taskbar, desktop and guard: measured with 0.5.0 (the version after it uses the same), about 25 seconds after starting, as shell with the music helper off. File manager window and emoji panel: after 0.5.0. Everything else: after 0.2.0. All on one Windows 11 PC;
+Taskbar, desktop and guard: measured with 0.5.0 (0.6.0 uses the same), about 25 seconds after starting, as shell with the music helper off. File manager window and emoji panel: after 0.5.0. Everything else: after 0.2.0. All on one Windows 11 PC;
 your numbers will depend on pins, icons and monitors. Settings > About shows what Feather uses at that moment.
 
 "Reserved" is what Feather has asked Windows for. "Private RAM in use" is the part that is in memory right now: at rest, Feather hands back what it only needed for starting, and it grows again while you use it.
