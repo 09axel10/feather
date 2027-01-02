@@ -50,7 +50,7 @@ unsafe fn put(mode: i32, default: bool) -> bool {
     let to = join(&dir(), &u("feather.exe")); if !copy(&to) { return false; } let quoted = |rest: &str| cat(&[&[34], &to, &u(&format!("\"{}", rest))]);
     make_shortcut(&to);
     for (n, v) in [("DisplayName", u(NAME)), ("DisplayVersion", u(VERSION)), ("Publisher", u("Bori3Design")), ("DisplayIcon", to.clone()), ("InstallLocation", dir()), ("UninstallString", quoted(" --uninstall")), ("QuietUninstallString", quoted(" --uninstall --quiet"))] { if !shellreg::set(KEY, Some(n), &v) { return false; } }
-    number("NoModify", 1); number("NoRepair", 1); number("EstimatedSize", 1140);
+    number("NoModify", 1); number("NoRepair", 1); number("EstimatedSize", 2130);
     // These entries hold the path of the program that writes them, so the installed copy does it.
     let mut line = cat(&[&quoted(&format!(" --configure {} {}", mode, default as i32)), &[0]]); let mut si: STARTUPINFOW = zeroed(); si.cb = size_of::<STARTUPINFOW>() as u32; let mut pi: PROCESS_INFORMATION = zeroed();
     if CreateProcessW(null(), line.as_mut_ptr(), null(), null(), 0, 0, null(), null(), &si, &mut pi) == 0 { return false; } WaitForSingleObject(pi.hProcess, 15_000); let mut code = 1; GetExitCodeProcess(pi.hProcess, &mut code); CloseHandle(pi.hThread); CloseHandle(pi.hProcess); code == 0
