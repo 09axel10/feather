@@ -41,6 +41,49 @@ pub unsafe fn convert(jpg: bool, files: &[W]) {
     for f in files { if if jpg { is_jpg(f) } else { is(ext(f), "png") } { had += 1; } else if g.remake(f, &free(&parent(f), stem(f), if jpg { ".jpg" } else { ".png" }), jpg) { made += 1; } }
     let n = files.len(); let bad = n - made - had; if made < n { message(&format!("{} of {} pictures written as {}.{}{}", made, n, if jpg { "JPG" } else { "PNG" }, if had > 0 { format!(" {} had that format already.", had) } else { String::new() }, if bad > 0 { format!(" {} could not be read or saved.", bad) } else { String::new() })); }
 }
+/// How a camera was held, from what it noted; 1 is upright.
+fn held(t: &[u8]) -> usize {
+    let little = t.starts_with(b"II"); let n = |o: usize, l: usize| -> Option<usize> { let x = t.get(o..o.checked_add(l)?)?; Some(x.iter().enumerate().fold(0, |a, (k, &c)| a | (c as usize) << if little { 8 * k } else { 8 * (l - 1 - k) })) };
+    let Some(at) = n(4, 4) else { return 1 }; (0..n(at, 2).unwrap_or(0)).map(|k| at + 2 + k * 12).find(|&e| n(e, 2) == Some(0x112)).and_then(|e| n(e + 8, 2)).filter(|v| (1..9).contains(v)).unwrap_or(1)
+}
+/// The same picture, bit for bit, without what else is in the file: place, camera, time, names, small previews, hidden videos. Colours and how it was held stay.
+pub fn bare(b: &[u8]) -> Option<Vec<u8>> {
+    let mut o = Vec::with_capacity(b.len());
+    if b.starts_with(&[0xFF, 0xD8]) {
+        o.extend(&b[..2]); let mut i = 2; let mut way = 1;
+        // What is kept of the notes has to come first, so they are looked through once before.
+        let mut k = 2; while let (Some(0xFF), Some(&m)) = (b.get(k), b.get(k + 1)) { if m == 0xFF { k += 1; continue; } if m == 0xDA || m == 0xD9 { break; } let l = (*b.get(k + 2)? as usize) << 8 | *b.get(k + 3)? as usize; let d = b.get(k + 4..k + 2 + l)?; if m == 0xE1 && d.starts_with(b"Exif\0\0") { way = held(&d[6..]); } k += 2 + l; }
+        let note = |o: &mut Vec<u8>| if way > 1 { o.extend(b"\xFF\xE1\0\x22Exif\0\0MM\0\x2A\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0"); o.extend(&[way as u8, 0, 0, 0, 0, 0, 0]); }; let mut noted = false;
+        loop {
+            if *b.get(i)? != 0xFF { return None; } let m = *b.get(i + 1)?; if m == 0xFF { i += 1; continue; } if m != 0xE0 && !noted { note(&mut o); noted = true; } if m == 0xD9 { o.extend(&[0xFF, 0xD9]); return Some(o); }
+            let l = (*b.get(i + 2)? as usize) << 8 | *b.get(i + 3)? as usize; if l < 2 { return None; } let d = b.get(i + 4..i + 2 + l)?; if match m { 0xE0 => d.starts_with(b"JFIF"), 0xE2 => d.starts_with(b"ICC_PROFILE"), 0xEE => d.starts_with(b"Adobe"), 0xE1..=0xEF | 0xFE => false, _ => true } { o.extend(&b[i..i + 2 + l]); } i += 2 + l;
+            if m == 0xDA { let s = i; loop { if *b.get(i)? == 0xFF && !matches!(*b.get(i + 1)?, 0 | 0xD0..=0xD7) { break; } i += 1; } o.extend(&b[s..i]); }
+        }
+    }
+    if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        o.extend(&b[..8]); let mut i = 8; loop { let l = u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?) as usize; let e = i.checked_add(l)?.checked_add(12)?; let c = b.get(i..e)?; let t = &c[4..8]; if t == b"eXIf" && held(&c[8..8 + l]) > 1 { return None; } if t[0] & 32 == 0 || [b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"iCCP", b"cICP", b"sBIT", b"bKGD", b"pHYs", b"acTL", b"fcTL", b"fdAT"].iter().any(|k| t == *k) { o.extend(c); } i = e; if t == b"IEND" { return Some(o); } }
+    }
+    if b.starts_with(b"RIFF") && b.get(8..12)? == b"WEBP" {
+        o.extend(&b[..12]); let end = (u32::from_le_bytes(b[4..8].try_into().ok()?) as usize).checked_add(8)?.min(b.len()); let mut i = 12;
+        while i + 8 <= end { let l = u32::from_le_bytes(b[i + 4..i + 8].try_into().ok()?) as usize; let e = i.checked_add(8)?.checked_add(l)?; let c = b.get(i..e)?; let t = &c[..4]; if t == b"EXIF" { let d = &c[8..]; if held(d.strip_prefix(b"Exif\0\0").unwrap_or(d)) > 1 { return None; } } if [b"VP8X", b"VP8 ", b"VP8L", b"ALPH", b"ANIM", b"ANMF", b"ICCP"].iter().any(|k| t == *k) { let at = o.len(); o.extend(c); if l & 1 == 1 { o.push(0); } if t == b"VP8X" && l > 0 { o[at + 8] &= !0x0C; } } i = e + (l & 1); }
+        let n = (o.len() - 8) as u32; o[4..8].copy_from_slice(&n.to_le_bytes()); return Some(o);
+    } None
+}
+/// Writes each picture once more, without what it says about its maker.
+pub unsafe fn clean(files: &[W]) {
+    let (mut made, mut cant) = (0, 0); for f in files { match crate::fs::read(f, 512 << 20).and_then(|b| bare(&b)) { Some(b) => { let p = free(&parent(f), stem(f), &format!(" (clean).{}", String::from_utf16_lossy(ext(f)))); if crate::fs::write(&p, &b) { made += 1; } } None => cant += 1 } }
+    let n = files.len(); message(&format!("{} of {} pictures copied without place, camera, time and other notes. The originals are as they were.{}{}", made, n, if cant > 0 { format!("\n\n{} could not be done: this works for JPG, PNG and WebP. \"Write as JPG\" makes one of most others.", cant) } else { String::new() }, if made + cant < n { "\n\nSome could not be saved." } else { "" }));
+}
+/// What a file and its camera say about a picture, a line each.
+pub unsafe fn noted(f: &[u16]) -> Vec<W> {
+    let mut v = vec![]; let mut a: WIN32_FILE_ATTRIBUTE_DATA = zeroed(); if GetFileAttributesExW(lp(f).as_ptr(), GetFileExInfoStandard, &mut a as *mut _ as _) != 0 { v.push(cat(&[&u(&size_text((a.nFileSizeHigh as u64) << 32 | a.nFileSizeLow as u64)), &u("   changed "), &crate::ui::date((a.ftLastWriteTime.dwHighDateTime as u64) << 32 | a.ftLastWriteTime.dwLowDateTime as u64)])); }
+    let Some(g) = Gp::new() else { return v }; let mut i = null_mut(); if (g.open)(lp(f).as_ptr(), &mut i) != 0 { return v; }
+    let word = |id| g.tag(i, id).map(|b| String::from(String::from_utf8_lossy(&b).trim_end_matches(' ').trim())).filter(|t| !t.is_empty()); let part = |id| g.tag(i, id).and_then(|b| Some((u32::from_le_bytes(b.get(..4)?.try_into().ok()?), u32::from_le_bytes(b.get(4..8)?.try_into().ok()?)))).filter(|p| p.0 > 0 && p.1 > 0); let tenth = |p: (u32, u32)| { let n = (p.0 as u64 * 10 + p.1 as u64 / 2) / p.1 as u64; if n % 10 == 0 { format!("{}", n / 10) } else { format!("{}.{}", n / 10, n % 10) } };
+    if let Some(t) = word(0x9003).and_then(|t| when(&t)) { v.push(cat(&[&u("Taken "), &crate::ui::date(t)])); }
+    match (word(0x10F), word(0x110)) { (Some(a), Some(b)) => v.push(u(&if b.starts_with(&*a) { b } else { format!("{} {}", a, b) })), (a, b) => if let Some(t) = a.or(b) { v.push(u(&t)); } } if let Some(t) = word(0xA434) { v.push(u(&t)); }
+    let mut how = String::new(); if let Some(p) = part(0x829A) { how += &if p.0 < p.1 { format!("1/{} s   ", (p.1 as u64 + p.0 as u64 / 2) / p.0 as u64) } else { format!("{} s   ", tenth(p)) }; } if let Some(p) = part(0x829D) { how += &format!("f/{}   ", tenth(p)); } if let Some(b) = g.tag(i, 0x8827).filter(|b| b.len() > 1) { how += &format!("ISO {}   ", b[0] as u32 | (b[1] as u32) << 8); } if let Some(p) = part(0x920A) { how += &format!("{} mm", tenth(p)); } if !how.is_empty() { v.push(u(how.trim_end())); }
+    if g.tag(i, 2).is_some() && g.tag(i, 4).is_some() { v.push(u("The place it was taken is in the file")); } (g.drop_i)(i); v
+}
 /// Width, height, and number of colours of a JPEG that may go into a PDF as it is; nothing if it has to be written anew (turned, CMYK, or not understood).
 pub fn jpeg(b: &[u8]) -> Option<(u32, u32, u8)> {
     if !b.starts_with(&[0xFF, 0xD8]) { return None; } let mut i = 2;

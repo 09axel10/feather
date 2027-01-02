@@ -272,6 +272,7 @@ unsafe fn clip_files(cut: bool) { let a = app(); let s = picked(a.act); if clip_
 /// Puts files on the clipboard, for this program and every other.
 pub unsafe fn clip_put(h: HWND, s: &[W], cut: bool) -> bool {
     if s.is_empty() { return false; }
+    if cfg!(feature = "hidden-desktop-tests") { let mut t = String::from(if cut { "cut" } else { "copy" }); for f in s { t += "\n"; t += &String::from_utf16_lossy(f); } return fs::write(&join(&env("APPDATA"), &u("Feather\\copied-files.txt")), t.as_bytes()); }
     let mut t: W = vec![]; for f in s { t.extend_from_slice(f); t.push(0); } t.push(0);
     let g = GlobalAlloc(GMEM_MOVEABLE, 20 + t.len() * 2); let q = GlobalLock(g) as *mut u8; if q.is_null() { return false; }
     memset(q, 0, 20); *(q as *mut u32) = 20; *(q.add(16) as *mut i32) = 1; memcpy(q.add(20), t.as_ptr() as _, t.len() * 2); GlobalUnlock(g);
@@ -301,7 +302,7 @@ pub unsafe fn clip_get(h: HWND) -> (Vec<W>, bool) { clip_read(h, true) }
 pub unsafe fn clip_look(h: HWND) -> (Vec<W>, bool) { clip_read(h, false) }
 unsafe fn clip_read(h: HWND, take: bool) -> (Vec<W>, bool) {
     // The clipboard belongs to the user, so tests bring their files with them.
-    let t = env("FEATHER_FILES"); if cfg!(feature = "hidden-desktop-tests") && !t.is_empty() { return (t.split(|&c| c == 59).map(|f| f.to_vec()).collect(), false); }
+    let t = env("FEATHER_FILES"); if cfg!(feature = "hidden-desktop-tests") { return (t.split(|&c| c == 59).filter(|f| !f.is_empty()).map(|f| f.to_vec()).collect(), false); }
     if OpenClipboard(h) == 0 { return (vec![], false); }
     let h = GetClipboardData(CF_HDROP as u32); let files = if h.is_null() { vec![] } else { dropped(h as _) };
     let e = GetClipboardData(effect_fmt()); let cut = !e.is_null() && { let q = GlobalLock(e) as *const u32; let c = !q.is_null() && *q & 2 != 0; GlobalUnlock(e); c };
@@ -512,7 +513,7 @@ unsafe fn command(id: u32) {
         cmd::BOOT => { crate::shell::me("--boot"); }
         cmd::INUSE => { let s = picked(p); if !s.is_empty() { helper::run(h, "inuse", &s); } }
         cmd::SHRINK => { let mut s = picked(p); s.retain(|f| crate::view::shows(f)); if s.is_empty() { return; } if let Some(t) = prompt("Make smaller copies", "Longest side in pixels. The originals stay as they are", &u("1600"), &[]) { let n = num(&t); if !(16..=20000).contains(&n) { note(&u("Type a number from 16 to 20000")); return; } note(&u(&format!("Making {} smaller picture(s)...", s.len()))); let mut v = vec![u(&format!("{}", n))]; v.extend(s); helper::run(h, "shrink", &v); } }
-        cmd::TOJPG | cmd::TOPNG | cmd::TOPDF => { let mut s = picked(p); s.retain(|f| crate::view::shows(f)); if s.is_empty() { note(&u("Select pictures first")); return; } note(&u(&format!("Writing {} picture(s)...", s.len()))); helper::run(h, match id { cmd::TOJPG => "tojpg", cmd::TOPNG => "topng", _ => "topdf" }, &s); }
+        cmd::TOJPG | cmd::TOPNG | cmd::TOPDF | cmd::CLEAN => { let mut s = picked(p); s.retain(|f| crate::view::shows(f)); if s.is_empty() { note(&u("Select pictures first")); return; } note(&u(&format!("Writing {} picture(s)...", s.len()))); helper::run(h, match id { cmd::TOJPG => "tojpg", cmd::TOPNG => "topng", cmd::CLEAN => "clean", _ => "topdf" }, &s); }
         cmd::REDATE => { let s = picked(p); if s.is_empty() || a.panes[p].path().is_empty() { note(&u("Select something first")); return; } let mut n = zeroed(); windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut n); let init = format!("{:04}-{:02}-{:02} {:02}:{:02}", n.wYear, n.wMonth, n.wDay, n.wHour, n.wMinute); let Some(t) = prompt("Change the date", "Date and time of the last change; \"taken\" uses a photo's own", &u(&init), &[]) else { return }; let t = u(String::from_utf16_lossy(&t).trim()); let mut v = vec![t]; v.extend(s); helper::run(h, "redate", &v); }
         cmd::SPLIT => { let s = picked(p); let [f] = &s[..] else { note(&u("Select one file first")); return }; if is_dir(f) { note(&u("Select one file first")); return; } let Some(t) = prompt("Split into parts", "Size of a part in MB. The file itself stays", &u("100"), &[]) else { return }; let n = num(&t); if !(1..=1 << 20).contains(&n) { note(&u("Type a number of megabytes, 1 or more")); return; } note(&u("Splitting...")); helper::run(h, "split", &[u(&format!("{}", n << 20)), f.clone()]); }
         cmd::UNITE => match picked(p).into_iter().find(|f| crate::more::is_part(f)) { Some(f) => { note(&u("Joining...")); helper::run(h, "unite", &[f]); } None => note(&u("Select the first part, which ends in .001")) },
