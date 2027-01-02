@@ -469,6 +469,8 @@ unsafe fn snaps(h: HWND) {
     let s = st(); let open = |h: HWND| s.tasks.iter().any(|t| t.h == h); if !open(h) { return; } close_popups(); let m = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST); let mut v = vec![h]; v.extend(switch::recent().iter().copied().filter(|&o| o != h && open(o) && IsIconic(o) == 0 && MonitorFromWindow(o, MONITOR_DEFAULTTONEAREST) == m).take(3));
     let t: String = v.iter().map(|&h| format!(" {}", h as usize)).collect(); shell::me(&format!("--snap{}", t));
 }
+/// A small live picture of a window that stays on top, or no longer.
+unsafe fn live(h: HWND) { shell::me(&format!("--pip {}", h as usize)); }
 /// Keeps a window above all others, or lets it go again.
 unsafe fn on_top(h: HWND) {
     if !st().tasks.iter().any(|t| t.h == h) { return; } let was = GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0; let ok = SetWindowPos(h, if was { HWND_NOTOPMOST } else { HWND_TOPMOST }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) != 0;
@@ -536,7 +538,7 @@ pub unsafe fn perform(what: &[u16]) {
     let s = st(); let w = String::from_utf16_lossy(what); if matches!(w.as_str(), "lock" | "dark") && crate::settings::done(&w) { return; }
     match w.as_str() {
         "start" => start_menu(), "windows" => if s.shell { close_popups(); tip::hide(); switch::view(); } else { win(VK_TAB) }, "desktop" => if s.shell { show_desktop() } else { win(68) }, "quick" => show_panel("quick"), "home" => show_panel("home"), "clips" => show_clips(),
-        "files" => extras::open(""), "seek" => extras::open("--seek"), "tasks" => extras::open("--tasks"), "shot" => extras::open("--shot"), "film" => extras::open("--gif"), "edit" => extras::open("--edit"), "qr" => extras::open("--qr"), "ruler" => extras::open("--ruler"), "watch" => stopwatch(), "colour" => extras::open("--colour"), "lock" => crate::start::power_do(1), "dark" => { DefWindowProcW(s.main, WM_SYSCOMMAND, SC_MONITORPOWER as usize, 2); } _ => {}
+        "files" => extras::open(""), "seek" => extras::open("--seek"), "tasks" => extras::open("--tasks"), "shot" => extras::open("--shot"), "film" => extras::open("--gif"), "edit" => extras::open("--edit"), "qr" => extras::open("--qr"), "ruler" => extras::open("--ruler"), "live" => { let h = GetForegroundWindow(); if s.tasks.iter().any(|t| t.h == h) { live(h); } } "watch" => stopwatch(), "colour" => extras::open("--colour"), "lock" => crate::start::power_do(1), "dark" => { DefWindowProcW(s.main, WM_SYSCOMMAND, SC_MONITORPOWER as usize, 2); } _ => {}
     }
 }
 unsafe extern "system" fn keys(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -594,7 +596,7 @@ unsafe fn menu(a: Act) {
     if s.shell && a == Act::Desktop { let c = desks::count(); for n in 1..=c { let w = desks::open(n); add(m, 140 + n as u32, &format!("Desktop {} ({})", n, match w { 0 => String::from("empty"), 1 => String::from("1 window"), w => format!("{} windows", w) })); } CheckMenuItem(m, 140 + desks::now() as u32, MF_CHECKED); if c < desks::MOST { add(m, 160, "New desktop\tWin+Ctrl+D"); } if c > 1 { add(m, 161, "Close this desktop, keep its windows\tWin+Ctrl+F4"); } add(m, 0, ""); }
     match a {
         Act::Task(h) if group(h).len() > 1 => { add(m, 1, "Minimize all"); add(m, 3, &format!("Close all {} windows", group(h).len())); }
-        Act::Task(_) => { add(m, 1, "Minimize"); add(m, 2, "Maximize"); add(m, 18, "Keep on top\tWin+Ctrl+T"); if let Act::Task(h) = a { if GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 { CheckMenuItem(m, 18, MF_CHECKED); } } add(m, 23, if s.shell { "Place on the screen...\tWin+Z" } else { "Place on the screen..." }); if monitors().len() > 1 { add(m, 20, "Move to the other monitor"); } add(m, 3, "Close window"); }
+        Act::Task(_) => { add(m, 1, "Minimize"); add(m, 2, "Maximize"); add(m, 18, "Keep on top\tWin+Ctrl+T"); if let Act::Task(h) = a { if GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 { CheckMenuItem(m, 18, MF_CHECKED); } } add(m, 27, "Live mini picture"); add(m, 23, if s.shell { "Place on the screen...\tWin+Z" } else { "Place on the screen..." }); if monitors().len() > 1 { add(m, 20, "Move to the other monitor"); } add(m, 3, "Close window"); }
         Act::Pin(i) => { add(m, 4, &format!("Open {}", String::from_utf16_lossy(&s.pins[i].name))); add(m, 11, "Run as administrator"); add(m, 12, "Unpin from taskbar"); }
         // Everything that can be set is in the settings window; only what is needed often is here.
         _ => { add(m, 26, "Pin an app..."); add(m, 0, ""); add(m, 5, "Task Manager"); add(m, 24, "Settings...\tWin+I"); }
@@ -614,7 +616,7 @@ unsafe fn menu(a: Act) {
         (i, _) if (141..150).contains(&i) => desk_to(i as usize - 140, null_mut()),
         (i, Act::Task(h)) if (151..160).contains(&i) || i == 162 => { let n = if i == 162 { desks::count() + 1 } else { i as usize - 150 }; for h in group(h) { desk_give(h, n); } }
         (160, _) => desk_new(null_mut()), (161, _) => desk_close(),
-        (18, Act::Task(h)) => on_top(h),
+        (18, Act::Task(h)) => on_top(h), (27, Act::Task(h)) => live(h),
         (23, Act::Task(h)) => { if IsIconic(h) != 0 { ShowWindowAsync(h, SW_RESTORE); } snaps(h); }
         (20, Act::Task(h)) => for h in group(h) { other_screen(h, 1); },
         (i, _) if i >= 200 && (i as usize - 200) < more.len() => { let (_, p, x) = more[i as usize - 200].clone(); if p.is_empty() { shell::launch(&mut cat(&[&[34], &exe(), &u("\" "), &if x.contains(&32) { cat(&[&[34], &x, &[34]]) } else { x }, &[0]])); } else { crate::jump::start(s.main, p, x); } }

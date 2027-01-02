@@ -99,7 +99,7 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
 - Picture viewer: arrows for the next one, wheel to zoom, R to turn, F11 full screen, S for a slide show, T for a row of small pictures, Ctrl+Shift+C to copy the picture itself. Right-click for these and for using it as desktop background. `...` menu > Open pictures in Feather turns it off
 - Copies many small files on several threads; anything unusual, such as a name that is taken, is left to Windows' own copying
 - Permanent deletion (Shift+Delete) runs on several threads, asks once, and never follows links
-- Preview pane (Space): text, pictures, and anything Windows can make a thumbnail of, with what is known about it: size, length, camera, artist, number of pages
+- Preview pane (Space): text, pictures, and anything Windows can make a thumbnail of, with what is known about it: size, length, camera, artist, number of pages. For a folder: how many files, how large, and the largest ones (it stops counting after 4 seconds). For an archive: what is in it (formats other than ZIP up to 64 MB)
 - Colour marks for files and folders (right-click > Colour)
 - Compare both panes (Ctrl+Shift+D): selects what the other side lacks or has in an older version
 - "What takes the space here": a map of the biggest folders
@@ -115,7 +115,7 @@ Silent install: `FeatherSetup.exe --quiet`, with `--bar` or `--shell`, and `--de
 - Right-click > File tools: change the date of files (typed, now, or when a photo was taken), split a large file into parts and join them, write a `SHA256SUMS.txt` for a folder and check one. All of these are in `Ctrl+P` too, as are a copy of the file list for a spreadsheet and a QR code
 - Bring the other pane up to date (`Ctrl+P`, then `update`): copies what is new or newer from this folder to the other one. It says what it would do first, and deletes nothing
 - The preview shows files that are not text as bytes, and the status line shows the Git branch of the folder
-- Text editor (Ctrl+E, or right-click > Edit text; "text editor" in Start): dark and light, find and replace, go to a line, undo of every step, zoom with Ctrl and the wheel. A file is saved the way it was: same encoding, line ends, rights and links. It tells you when another program changes the file, and refuses files that are not text. Up to 32 MB
+- Text editor (Ctrl+E, or right-click > Edit text; "text editor" in Start): dark and light, find and replace, go to a line, undo of every step, zoom with Ctrl and the wheel. "Change the text" in its menu sorts lines, removes repeated or empty ones, changes upper and lower case, checks and indents JSON, and counts words; Alt+Up and Down move a line. A file is saved the way it was: same encoding, line ends, rights and links. It tells you when another program changes the file, and refuses files that are not text. Up to 32 MB
 - Folder sizes (F6), hidden files, terminal here, empty Recycle Bin
 
 Files opened from an archive are read-only copies in `%TEMP%\Feather opened`. Those older than a day are removed the next time you open one.
@@ -156,6 +156,7 @@ The taskbar can hide until the mouse is at the edge of the screen, and hardly an
 - **Programs open where they were** (off at first): the first window of a program gets the place and size of its last one, if that screen is still there. Kept in `%APPDATA%\Feather\places.ini`, on this PC only
 - **Quick settings** (Win+A): Wi-Fi, Bluetooth, sound, power plan, brightness, volume, quiet mode, focus timer, dark mode, screenshot, colour picker, microphone mute, auto-hide, and "Stay awake", which keeps the PC and screen on until you turn it off or Feather restarts
 - **Screenshots**: a window, an area or everything, to the clipboard and Pictures\Screenshots. Hold Shift when you let go of the mouse to draw on it first: pen, box, arrow, text, or blocks that hide what is below, in six colours
+- **Live mini picture** (right-click an app): a small picture of that window that stays on top and keeps moving, for a film or a long job. The wheel changes its size, Ctrl and the wheel zoom in, a double-click goes to the window. It can have a key of its own. Some programs stop drawing while they are minimized, so leave the window open behind others
 - **Record the screen** (`gif` in Start): mark an area, and it is saved as a moving GIF in Pictures\Screenshots and copied. 10 pictures a second, 10 minutes at most, no sound; large areas at half size. Click the small bar to stop
 - **Volume** shows in the pill when you change it, or at the bottom of the screen if the taskbar is hidden. The pill also tells you once when the Windows drive is almost full
 - **Screen ruler** (`ruler` in Start): drag to measure in pixels; the size goes to the clipboard

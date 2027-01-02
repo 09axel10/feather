@@ -278,6 +278,12 @@ fn contains(path: &[u16], needle: &[u8]) -> bool {
 }
 
 pub struct DirSize { pub pane: usize, pub gen: u32, pub idx: u32, pub size: u64 }
+/// Files, folders and bytes below a folder, and its largest files.
+pub fn tally(path: &[u16], live: &dyn Fn() -> bool) -> (u64, u64, u64, Vec<(u64, W)>) {
+    let mut stack = vec![path.to_vec()]; let (mut files, mut dirs, mut sum) = (0, 0, 0); let mut top: Vec<(u64, W)> = vec![];
+    while let Some(d) = stack.pop() { each(&d, |n, a, s, _, tag| { if a & DIR != 0 { dirs += 1; if !is_link(a, tag) { stack.push(join(&d, n)); } } else { files += 1; sum += s; if s > 0 && (top.len() < 8 || s > top[7].0) { let k = top.partition_point(|x| x.0 >= s); top.insert(k, (s, join(&d, n)[path.len()..].to_vec())); top.truncate(8); } } live() }); if !live() { break; } }
+    (files, dirs, sum, top)
+}
 pub fn dir_size(path: &[u16], live: &dyn Fn() -> bool) -> u64 {
     let mut stack = vec![path.to_vec()]; let mut sum = 0;
     while let Some(d) = stack.pop() {

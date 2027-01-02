@@ -1,6 +1,6 @@
 //! A light text editor for notes, settings files and code. The text box is the one that is part of Windows; what this adds is that a file
 //! comes back exactly as it was: its encoding, its line ends, and its place on the disk with all rights and links.
-use crate::{glass::font, helper::add, ini, rt::*, theme::{self, Colors}, ui::error_text};
+use crate::{glass::font, helper::add, ini, shape, rt::*, theme::{self, Colors}, ui::error_text};
 use windows_sys::Win32::{Foundation::*, Globalization::*, Graphics::Gdi::*, Storage::FileSystem::*, System::{LibraryLoader::*, SystemInformation::GetLocalTime}, UI::{Controls::{*, Dialogs::*}, HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*}};
 
 // The rich text box of msftedit.dll, as far as it is used here.
@@ -112,6 +112,23 @@ unsafe fn swap(all: bool) {
     // In one piece, so that one Ctrl+Z takes all of it back.
     send(s.t, WM_SETREDRAW, 0, 0); pick(0, -1); send(s.t, EM_REPLACESEL, 1, z(&o).as_ptr() as isize); pick(a.min(o.len()) as i32, a.min(o.len()) as i32); send(s.t, WM_SETREDRAW, 1, 0); InvalidateRect(s.t, null(), 1); say(&format!("{} replaced", n));
 }
+/// Changes what is marked, or everything if nothing is; in one piece, so that one Ctrl+Z takes it back.
+unsafe fn tidy(id: u32) {
+    let s = ed(); let t = text(); let n = t.len(); let (a, b) = sel(); let (mut a, mut b) = ((a.max(0) as usize).min(n), (b.max(0) as usize).min(n)); if id == 82 { let t = if a < b { &t[a..b] } else { &t[..] }; say(&shape::count(t)); return; } if s.locked { say("Only for reading"); return; }
+    let first = |i: usize| t[..i].iter().rposition(|&c| c == 13).map_or(0, |i| i + 1); let last = |i: usize| t[i..].iter().position(|&c| c == 13).map_or(n, |k| i + k); let (x, y);
+    let new = if id >= 83 {
+        // Whole lines; one that is only touched by the end of what is marked does not count.
+        let (p, q) = (first(a), last(if b > a && t[b - 1] == 13 { b - 1 } else { b })); match id {
+            83 => { let o = cat(&[&t[p..q], &[13], &t[p..q]]); let d = q - p + 1; (x, y) = (a + d, b + d); (a, b) = (p, q); o }
+            84 => { if p == 0 { return; } let w = first(p - 1); let d = p - w; (x, y) = (a - d, b - d); let o = cat(&[&t[p..q], &[13], &t[w..p - 1]]); (a, b) = (w, q); o }
+            85 => { if q == n { return; } let w = last(q + 1); let d = w - q; (x, y) = (a + d, b + d); let o = cat(&[&t[q + 1..w], &[13], &t[p..q]]); (a, b) = (p, w); o }
+            _ => { (a, b) = if q < n { (p, q + 1) } else { (p.saturating_sub(1), q) }; (x, y) = (p.min(n - (b - a)), p.min(n - (b - a))); vec![] }
+        }
+    } else {
+        let all = a == b; let was = a; if all { (a, b) = (0, n); } else if shape::lines(id) { a = first(a); if t[b - 1] != 13 { b = last(b); } } let Some(o) = shape::shape(id, &t[a..b]) else { say("This is not valid JSON"); return }; if o == t[a..b] { say("Nothing to change"); return; } (x, y) = if all { (was.min(o.len()), was.min(o.len())) } else { (a, a + o.len()) }; o
+    };
+    send(s.t, WM_SETREDRAW, 0, 0); pick(a as i32, b as i32); send(s.t, EM_REPLACESEL, 1, z(&new).as_ptr() as isize); pick(x as i32, y as i32); send(s.t, WM_SETREDRAW, 1, 0); InvalidateRect(s.t, null(), 1);
+}
 unsafe fn starts() { let s = ed(); if s.stale { s.stale = false; s.starts.clear(); s.starts.push(0); let t = text(); s.starts.extend(t.iter().enumerate().filter(|c| *c.1 == 13).map(|c| c.0 as u32 + 1)); } }
 /// `n`: 0 hides the search strip, 1 shows it, 2 with replacing.
 unsafe fn bar(n: u8, with: Option<&str>) {
@@ -124,7 +141,7 @@ const ACTS: [(u32, &str); 21] = [(1, "New\tCtrl+N"), (2, "Open...\tCtrl+O"), (3,
 unsafe fn menu(x: i32, y: i32, what: u8) {
     let s = ed(); let m = CreatePopupMenu(); if what != 1 && what != 2 { for (i, t) in ACTS { add(m, i, t); } CheckMenuItem(m, 30, if s.wrap { MF_CHECKED } else { 0 }); add(m, 0, ""); }
     let sub = |from: u32, v: &mut dyn Iterator<Item = (&str, bool)>, to: HMENU| for (i, (t, on)) in v.enumerate() { add(to, from + i as u32, t); if on { CheckMenuItem(to, from + i as u32, MF_CHECKED); } };
-    if what == 1 { sub(40, &mut CODES.iter().map(|c| (c.1, c.0 == s.code)), m); } else if what == 2 { sub(50, &mut ENDS.iter().enumerate().map(|(i, e)| (e.1, i == s.end)), m); } else { let a = CreatePopupMenu(); sub(40, &mut CODES.iter().map(|c| (c.1, c.0 == s.code)), a); AppendMenuW(m, MF_POPUP, a as usize, uz("Save as encoding").as_ptr()); let a = CreatePopupMenu(); sub(50, &mut ENDS.iter().enumerate().map(|(i, e)| (e.1, i == s.end)), a); AppendMenuW(m, MF_POPUP, a as usize, uz("Save with line ends").as_ptr()); }
+    if what == 1 { sub(40, &mut CODES.iter().map(|c| (c.1, c.0 == s.code)), m); } else if what == 2 { sub(50, &mut ENDS.iter().enumerate().map(|(i, e)| (e.1, i == s.end)), m); } else { let a = CreatePopupMenu(); sub(40, &mut CODES.iter().map(|c| (c.1, c.0 == s.code)), a); AppendMenuW(m, MF_POPUP, a as usize, uz("Save as encoding").as_ptr()); let a = CreatePopupMenu(); sub(50, &mut ENDS.iter().enumerate().map(|(i, e)| (e.1, i == s.end)), a); AppendMenuW(m, MF_POPUP, a as usize, uz("Save with line ends").as_ptr()); let a = CreatePopupMenu(); for (i, t) in shape::ACTS { add(a, i, t); } AppendMenuW(m, MF_POPUP, a as usize, uz("Change the text").as_ptr()); }
     let id = TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, s.h, null()) as u32; DestroyMenu(m); act(id);
 }
 unsafe fn act(id: u32) {
@@ -136,6 +153,7 @@ unsafe fn act(id: u32) {
         23 => { let mut t = zeroed(); GetLocalTime(&mut t); let (mut a, mut b) = ([0u16; 80], [0u16; 80]); GetTimeFormatEx(null(), TIME_NOSECONDS, &t, null(), a.as_mut_ptr(), 80); GetDateFormatEx(null(), DATE_SHORTDATE, &t, null(), b.as_mut_ptr(), 80, null()); send(s.t, EM_REPLACESEL, 1, cat(&[cut(&a), &[32], cut(&b), &[0]]).as_ptr() as isize); }
         30 => { s.wrap = !s.wrap; send(s.t, EM_SETTARGETDEVICE, 0, !s.wrap as isize); ini::save("edit.ini", &[("wrap", u(if s.wrap { "1" } else { "0" })), ("size", u(&format!("{}", s.size)))]); }
         31 | 32 => { let n = (s.size + if id == 31 { 1 } else { -1 }).clamp(6, 40); if n != s.size { s.size = n; let m = changed(); colours(); send(s.t, EM_SETMODIFY, m as usize, 0); ini::save("edit.ini", &[("wrap", u(if s.wrap { "1" } else { "0" })), ("size", u(&format!("{}", n)))]); } }
+        70..=86 => tidy(id),
         40..=44 | 50..=52 => { if s.locked { return; } if id < 50 { s.code = CODES[id as usize - 40].0; } else { s.end = id as usize - 50; } send(s.t, EM_SETMODIFY, 1, 0); title(); strip(); } _ => {}
     }
 }
@@ -151,7 +169,7 @@ unsafe fn theme_now() { let s = ed(); s.dark = theme::system_dark(); s.k = theme
 /// Keys that belong to the editor, whichever box has the keyboard.
 unsafe fn key(k: u16, on: HWND) -> bool {
     let d = |k: u16| GetKeyState(k as i32) < 0; let (c, sh, alt) = (d(VK_CONTROL), d(VK_SHIFT), d(VK_MENU)); let s = ed(); let find = on == s.find || on == s.repl;
-    let id = match (k, c, sh, alt) { (0x4E, true, _, false) => 1, (0x4F, true, _, false) => 2, (0x53, true, false, false) => 3, (0x53, true, true, false) => 4, (0x52, true, _, false) => 5, (0x46, true, _, false) => 20, (0x48, true, _, false) => 21, (0x47, true, _, false) => 22, (VK_F3, _, sh, false) => if s.bar == 0 && word(s.find).is_empty() { 20 } else if sh { 25 } else { 24 }, (VK_F5, ..) => 23, (0x5A, false, _, true) => 30, (VK_OEM_PLUS | VK_ADD, true, ..) => 31, (VK_OEM_MINUS | VK_SUBTRACT, true, ..) => 32,
+    let id = match (k, c, sh, alt) { (0x4E, true, _, false) => 1, (0x4F, true, _, false) => 2, (0x53, true, false, false) => 3, (0x53, true, true, false) => 4, (0x52, true, _, false) => 5, (0x46, true, _, false) => 20, (0x48, true, _, false) => 21, (0x47, true, _, false) => 22, (VK_F3, _, sh, false) => if s.bar == 0 && word(s.find).is_empty() { 20 } else if sh { 25 } else { 24 }, (VK_F5, ..) => 23, (0x5A, false, _, true) => 30, (0x55, true, sh, false) if !find => if sh { 70 } else { 71 }, (0x44, true, false, false) if !find => 83, (VK_UP, false, false, true) if !find => 84, (VK_DOWN, false, false, true) if !find => 85, (0x4B, true, true, false) if !find => 86, (VK_OEM_PLUS | VK_ADD, true, ..) => 31, (VK_OEM_MINUS | VK_SUBTRACT, true, ..) => 32,
         // The text box has keys of its own for these that make no sense in plain text.
         (0x45 | 0x4A | 0x4C | 0x31 | 0x32 | 0x35, true, _, false) if !find => return true,
         (0x57, true, _, false) => { PostMessageW(s.h, WM_CLOSE, 0, 0); return true; } (VK_ESCAPE, ..) if s.bar > 0 => { bar(0, None); return true; } (0x41, true, _, false) if find => 15, (VK_TAB, false, ..) if find => { SetFocus(if on == s.find && s.bar > 1 { s.repl } else { s.find }); return true; } (VK_RETURN, c, sh, false) if find => if on == s.repl { if c { 27 } else { 26 } } else if sh { 25 } else { 24 }, _ => return false };

@@ -430,7 +430,7 @@ unsafe fn command(id: u32) {
             if a.dual { if a.panes[1].tabs.is_empty() { let t = a.panes[0].path().clone(); a.panes[1].tabs.push(Tab { path: t, ..Default::default() }); } layout(); show(1); }
             else { unwatch(1); GEN[1].fetch_add(1, Relaxed); a.panes[1].l = Listing::default(); send(a.panes[1].list, LVM_SETITEMCOUNT, 0, 0); activate(0); layout(); }
         }
-        cmd::PREVIEW => { a.preview = !a.preview; if !a.preview { a.pgen += 1; clear_prev(); a.pfile.clear(); } layout(); prev_soon(); }
+        cmd::PREVIEW => { a.preview = !a.preview; if !a.preview { a.pgen += 1; PREV.store(a.pgen, Relaxed); clear_prev(); a.pfile.clear(); } layout(); prev_soon(); }
         cmd::MENU => main_menu(),
         cmd::HIDDEN => { a.hidden = !a.hidden; for i in 0..=a.dual as usize { if a.panes[i].search { reload(i, false) } else { arrange(i) } } note(&u(if a.hidden { "Showing hidden files" } else { "Hiding hidden files" })); }
         cmd::OPEN => open_sel(false),
@@ -737,18 +737,31 @@ unsafe fn drive_label(root: &[u16]) -> W {
 // ---------------------------------------------------------------- preview
 struct Prev { info: Vec<W>, gen: u32, text: W, bmp: usize, hex: bool }
 unsafe fn clear_prev() { let a = app(); a.pinfo.clear(); if !a.bmp.is_null() { DeleteObject(a.bmp as _); a.bmp = null_mut(); } ShowWindow(a.text, SW_HIDE); SetWindowTextW(a.text, [0].as_ptr()); }
+/// What the preview shows now; who works for an older one stops.
+static PREV: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 unsafe fn prev_soon() { if app().preview { SetTimer(app().h, T_PREV, 120, None); } }
 unsafe fn preview() {
     let a = app(); if !a.preview { return; } let p = a.act; let s = rows(p);
-    let f = if s.len() == 1 { a.panes[p].l.at(s[0]).filter(|e| e.attr & DIR == 0).and_then(|_| full(p, s[0])) } else { None };
-    a.pgen += 1; let q = prev_rect(); InvalidateRect(a.h, &q, 0);
-    let Some(f) = f else { clear_prev(); a.pfile.clear(); return }; let at = a.panes[p].l.at(s[0]).unwrap().attr;
+    let f = if s.len() == 1 { a.panes[p].l.at(s[0]).and_then(|e| full(p, s[0]).filter(|f| e.attr & DIR == 0 || f.len() > 3 && arc::inside(f).is_none())) } else { None };
+    // A folder is looked through once, not each time something in this one changes.
+    if f.as_ref().is_some_and(|f| *f == a.pfile) && a.panes[p].l.at(s[0]).is_some_and(|e| e.attr & DIR != 0) { return; }
+    a.pgen += 1; PREV.store(a.pgen, Relaxed); let q = prev_rect(); InvalidateRect(a.h, &q, 0);
+    let Some(f) = f else { clear_prev(); a.pfile.clear(); return }; let at = a.panes[p].l.at(s[0]).map_or((0, 0), |e| (e.attr, e.size)); let (at, long) = at;
     clear_prev(); a.pfile = f.clone(); let (h, gen, size) = (a.h as usize, a.pgen, px(512));
     spawn(move || {
         let mut o = Prev { info: vec![], gen, text: vec![], bmp: 0, hex: false };
         // Online-only cloud files are not opened: that would download them.
         if at & 0x40_1000 != 0 { o.text = u("This file is stored online only."); }
         else if arc::inside(&f).is_some_and(|x| !x.1.is_empty()) { o.text = u("Press Enter to open a copy of this file."); }
+        else if at & DIR != 0 {
+            let t0 = windows_sys::Win32::System::SystemInformation::GetTickCount64(); let late = core::cell::Cell::new(false); let (n, d, s, top) = fs::tally(&f, &|| { late.set(windows_sys::Win32::System::SystemInformation::GetTickCount64() - t0 > 4000); !late.get() && PREV.load(Relaxed) == gen }); let many = |n: u64, t: &str| format!("{} {}{}", n, t, if n == 1 { "" } else { "s" });
+            let mut t = format!("{}{}, {}\r\n{}\r\n", if late.get() { "More than " } else { "" }, many(n, "file"), many(d, "folder"), size_text(s)); if !top.is_empty() { t.push_str("\r\nLargest files\r\n"); } o.text = u(&t); for (s, n) in top { o.text.extend(u(&format!("{}   ", size_text(s)))); o.text.extend(n.strip_prefix(&[92]).unwrap_or(&n)); o.text.extend([13, 10]); }
+        }
+        // ZIP files have their list at the end; others are read from the front, which takes long if they are large.
+        else if let Some(l) = if helper::is_archive(&f) && (is(ext(&f), "zip") || long < 64 << 20) { arc::folder(&f, &[], &|| PREV.load(Relaxed) == gen).ok().filter(|l| !l.ents.is_empty()) } else { None } {
+            arc::forget(); let mut v: Vec<&fs::Ent> = l.ents.iter().collect(); v.sort_by(|a, b| (b.attr & DIR).cmp(&(a.attr & DIR)).then_with(|| fs::natcmp(l.name(a), l.name(b)))); let sum: u64 = v.iter().filter(|e| e.size != fs::NOSIZE).map(|e| e.size).fold(0, |a, b| a.saturating_add(b));
+            o.text = u(&format!("{} unpacked\r\n\r\n", size_text(sum))); for e in v.iter().take(300) { o.text.extend(l.name(e)); if e.attr & DIR != 0 { o.text.push(92); } if e.size != fs::NOSIZE { o.text.extend(u(&format!("   {}", size_text(e.size)))); } o.text.extend([13, 10]); } if v.len() > 300 { o.text.extend(u(&format!("and {} more", v.len() - 300))); }
+        }
         else {
             let b = fs::read(&f, 64 << 10).unwrap_or_default(); let wide = b.starts_with(&[0xFF, 0xFE]);
             if !b.is_empty() && (wide || !b.iter().take(8192).any(|&c| c == 0)) && !is(ext(&f), "pdf") && !is(ext(&f), "svg") {

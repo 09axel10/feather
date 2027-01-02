@@ -19,6 +19,7 @@ Alt+`\tNext window of the same program\tThe key above Tab; with Shift the one be
 Win+Mouse left\tMove a window\tHold Win and drag anywhere in it; to the top edge for full size, to a side for half
 Win+Mouse right\tChange the size of a window\tHold Win and drag; the nearest corner follows
 Win+Ctrl+T\tKeep a window on top, or let it go\t
+Right-click an app\tLive mini picture\tStays on top: wheel for the size, Ctrl+wheel to zoom in, double-click to go there
 Win+Up\tFull size\t
 Win+Down\tSmaller, then minimized\t
 Win+Left / Right\tLeft or right half of the screen\t
@@ -96,6 +97,10 @@ Ctrl+F / H\tFind, replace\t
 F3\tNext match\tWith Shift the one before
 Ctrl+G\tGo to a line\t
 F5\tDate and time\t
+Alt+Up / Down\tMove the line\t
+Ctrl+D\tThe line once more\t
+Ctrl+Shift+K\tRemove the line\t
+Ctrl+U\tlower case\tWith Shift UPPER CASE
 Alt+Z\tBreak long lines\t
 Ctrl+Plus / Minus\tLarger, smaller letters\t
 #Screen ruler
