@@ -48,9 +48,23 @@ unsafe fn sort_into_folders(all: &mut [(W, W, Vec<u8>, W)]) {
     for (a, f) in all.iter_mut().zip(of) { a.3 = names[f].clone(); }
 }
 
+fn sum_file() -> W { join(&parent(&cache()), &u("apps.sum")) }
+/// Everything the list is made from: what is in the two Start menu folders, and when Store apps were last added or removed.
+unsafe fn now() -> u64 {
+    fn tree(d: &[u16], h: &mut u64, deep: u32) { let mut more = vec![]; fs::each(d, |n, a, size, time, _| { *h = fnv64(fnv64(fnv(*h, n), size), time); if a & fs::DIR != 0 && deep > 0 { more.push(join(d, n)); } true }); for m in more { tree(&m, h, deep - 1); } }
+    let mut h = fnv0(); for d in ["APPDATA", "ProgramData"] { tree(&join(&env(d), &u("Microsoft\\Windows\\Start Menu")), &mut h, 8); }
+    use windows_sys::Win32::System::Registry::*; let mut k = null_mut(); if RegOpenKeyExW(HKEY_CURRENT_USER, uz("Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages").as_ptr(), 0, KEY_READ, &mut k) == 0 { let (mut n, mut t) = (0u32, zeroed::<FILETIME>()); RegQueryInfoKeyW(k, null_mut(), null_mut(), null(), &mut n, null_mut(), null_mut(), null_mut(), null_mut(), null_mut(), null_mut(), &mut t); h = fnv64(fnv64(h, n as u64), (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64); RegCloseKey(k); } h
+}
+/// Whether apps have come or gone since the list was made. Making it takes most of a second of processor time; asking takes a few thousandths.
+pub unsafe fn stale() -> bool {
+    let mut f: WIN32_FILE_ATTRIBUTE_DATA = zeroed(); if GetFileAttributesExW(z(&cache()).as_ptr(), GetFileExInfoStandard, &mut f as *mut _ as _) == 0 { return true; }
+    // Once a week in any case: a program may have got a new icon.
+    let mut n: FILETIME = zeroed(); windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime(&mut n); let t = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64; if t(n).abs_diff(t(f.ftLastWriteTime)) > 7 * 864_000_000_000 { return true; }
+    fs::read(&sum_file(), 64).is_none_or(|b| b != now().to_le_bytes())
+}
 /// Writes the cache: every app Windows' own Start menu knows, Store apps included.
 pub unsafe fn index() {
-    CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
+    let was = now(); CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
     let mut root: *mut ITEMIDLIST = null_mut(); if SHParseDisplayName(uz("shell:AppsFolder").as_ptr(), null_mut(), &mut root, 0, null_mut()) < 0 { return; }
     let mut sf: P = null_mut(); if SHBindToObject(null_mut(), root, null_mut(), &IID_FOLDER, &mut sf) < 0 { return; }
     let mut en: P = null_mut(); vt::<unsafe extern "system" fn(P, HWND, u32, *mut P) -> i32>(sf, 4)(sf, null_mut(), 0x60, &mut en); if en.is_null() { return; }
@@ -72,7 +86,7 @@ pub unsafe fn index() {
     CreateDirectoryW(z(&parent(&cache())).as_ptr(), null()); let (dst, tmp) = (z(&cache()), z(&cat(&[&cache(), &u(&format!(".{}", GetCurrentProcessId()))])));
     let h = CreateFileW(tmp.as_ptr(), GENERIC_WRITE, 0, null(), CREATE_ALWAYS, 0, null_mut()); if h == INVALID_HANDLE_VALUE { return; }
     let mut n = 0; let ok = WriteFile(h, o.as_ptr(), o.len() as u32, &mut n, null_mut()); CloseHandle(h);
-    if ok == 0 || MoveFileExW(tmp.as_ptr(), dst.as_ptr(), MOVEFILE_REPLACE_EXISTING) == 0 { DeleteFileW(tmp.as_ptr()); }
+    if ok == 0 || MoveFileExW(tmp.as_ptr(), dst.as_ptr(), MOVEFILE_REPLACE_EXISTING) == 0 { DeleteFileW(tmp.as_ptr()); } else { fs::write(&sum_file(), &was.to_le_bytes()); }
     let w = FindWindowW(uz("FeatherStart").as_ptr(), null()); if !w.is_null() { PostMessageW(w, WM_INDEXED, 0, 0); }
 }
 
@@ -327,6 +341,6 @@ pub unsafe fn run(x: i32, y: i32, w: i32) {
         let mut b = [0u16; 260]; let mut n = 260; GetUserNameW(b.as_mut_ptr(), &mut n); if demo() { b = [0; 260]; b[..4].copy_from_slice(&u("Demo")); } let list = crate::ini::load("start.ini").iter().any(|k| k.0 == "list" && is(&k.1, "1"));
         let mut s = St { raw: vec![], apps: vec![], groups: vec![], files: vec![], items: vec![], f: Field::default(), sel: 0, at: None, list, busy: false, pos: 0.0, to: 0.0, me: cut(&b).to_vec() }; s.load(); s.build();
         // Pick up newly installed apps for next time (at once when there is no list yet).
-        shell::me("--index"); Box::new(s)
+        spawn(|| unsafe { if stale() { shell::me("--index"); } }); Box::new(s)
     });
 }

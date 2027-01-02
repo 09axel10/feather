@@ -61,13 +61,18 @@ pub unsafe fn wallpaper() -> W {
     let mut b = [0u16; 512]; SystemParametersInfoW(SPI_GETDESKWALLPAPER, 512, b.as_mut_ptr() as _, 0); if b[0] == 0 { return vec![]; }
     if GetFileAttributesW(b.as_ptr()) == INVALID_FILE_ATTRIBUTES { join(&env("APPDATA"), &u("Microsoft\\Windows\\Themes\\TranscodedWallpaper")) } else { cut(&b).to_vec() }
 }
+fn sum_file() -> W { join(&parent(&file()), &u("glass.sum")) }
+/// Changes with the wallpaper.
+pub unsafe fn now() -> u64 { use windows_sys::Win32::Storage::FileSystem::*; let p = wallpaper(); let mut f: WIN32_FILE_ATTRIBUTE_DATA = zeroed(); if !p.is_empty() { GetFileAttributesExW(lp(&p).as_ptr(), GetFileExInfoStandard, &mut f as *mut _ as _); } let t = f.ftLastWriteTime; fnv64(fnv64(fnv64(fnv(fnv0(), &p), (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64), f.nFileSizeLow as u64), GetSysColor(COLOR_DESKTOP) as u64) }
+/// Whether the wallpaper is another one than the small picture was made from.
+pub unsafe fn stale() -> bool { fs::read(&file(), 1 << 16).is_none_or(|b| b.len() != (TW * TH + 1) * 4) || fs::read(&sum_file(), 64).is_none_or(|b| b != now().to_le_bytes()) }
 /// `--glass`: makes the small blurred picture and picks the accent, then tells the taskbar.
 pub unsafe fn make() {
-    let p = wallpaper(); let mut v = match if p.is_empty() { None } else { picture(&p, TW as i32, TH as i32, true) } { Some(p) => p.2, None => { let c = GetSysColor(COLOR_DESKTOP); vec![(c & 255) << 16 | c & 0xff00 | c >> 16 & 255; TW * TH] } };
+    let was = now(); let p = wallpaper(); let mut v = match if p.is_empty() { None } else { picture(&p, TW as i32, TH as i32, true) } { Some(p) => p.2, None => { let c = GetSysColor(COLOR_DESKTOP); vec![(c & 255) << 16 | c & 0xff00 | c >> 16 & 255; TW * TH] } };
     let mut bins = [(0u32, 0u32); 24]; for &c in &v { let (h, w) = hue(c); let b = &mut bins[h as usize / 15]; b.0 += w; b.1 += w * (h % 15); } let (i, b) = bins.iter().enumerate().max_by_key(|b| b.1 .0).map_or((14, (1, 10)), |b| (b.0, *b.1)); let accent = if b.0 < 2000 { 220 } else { i as u32 * 15 + b.1 / b.0 };
     // Three passes of a small box blur look like a wide smooth one.
     for _ in 0..3 { for flat in [true, false] { let s = v.clone(); for y in 0..TH as i32 { for x in 0..TW as i32 { let (mut r, mut g, mut b) = (0, 0, 0); for d in -3..4 { let (i, j) = if flat { ((x + d).clamp(0, TW as i32 - 1), y) } else { (x, (y + d).clamp(0, TH as i32 - 1)) }; let c = s[j as usize * TW + i as usize]; r += c >> 16 & 255; g += c >> 8 & 255; b += c & 255; } v[y as usize * TW + x as usize] = (r / 7) << 16 | (g / 7) << 8 | b / 7; } } } }
-    v.push(accent); let b: Vec<u8> = v.iter().flat_map(|c| c.to_le_bytes()).collect(); fs::write(&file(), &b);
+    v.push(accent); let b: Vec<u8> = v.iter().flat_map(|c| c.to_le_bytes()).collect(); if fs::write(&file(), &b) { fs::write(&sum_file(), &was.to_le_bytes()); }
     let w = FindWindowW(uz("FeatherBar").as_ptr(), null()); if !w.is_null() { PostMessageW(w, WM_GLASS, 0, 0); }
 }
 pub const WM_GLASS: u32 = WM_APP + 30;
@@ -173,8 +178,16 @@ impl Canvas {
         if cfg!(feature = "hidden-desktop-tests") && a >= 255 { let mut c = [0u16; 40]; let n = GetClassNameW(h, c.as_mut_ptr(), 40); let mut v = vec![0u8; 54]; v[0] = b'B'; v[1] = b'M'; v[10] = 54; v[14] = 40; v[18..22].copy_from_slice(&self.w.to_le_bytes()); v[22..26].copy_from_slice(&(-self.h).to_le_bytes()); v[26] = 1; v[28] = 32; v.extend_from_slice(core::slice::from_raw_parts(self.px as *const u8, (self.w * self.h * 4) as usize)); fs::write(&join(&join(&env("APPDATA"), &u("Feather")), &cat(&[&c[..n as usize], &u(&format!("{}.bmp", self.at.0))])), &v); }
     }
 }
+static mut THRIFT: i32 = -1;
+/// Whether to save power: no movement and slower meters. By itself while Windows' battery saver is on; `thrift` in bar.ini: 1 always, 2 never.
+pub unsafe fn thrifty() -> bool {
+    if THRIFT < 0 { THRIFT = crate::ini::load("bar.ini").iter().rev().find(|x| x.0 == "thrift").map_or(0, |x| num(&x.1) as i32).clamp(0, 2); } if THRIFT > 0 { return THRIFT == 1; }
+    let mut b: windows_sys::Win32::System::Power::SYSTEM_POWER_STATUS = zeroed(); windows_sys::Win32::System::Power::GetSystemPowerStatus(&mut b) != 0 && b.SystemStatusFlag == 1
+}
+/// The setting may have changed: look again next time.
+pub unsafe fn ask_thrift() { THRIFT = -1; }
 /// Whether Windows is set to show movement.
-pub unsafe fn moves() -> bool { let mut v = 1i32; SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut v as *mut _ as _, 0); v != 0 && !cfg!(feature = "hidden-desktop-tests") }
+pub unsafe fn moves() -> bool { if thrifty() { return false; } let mut v = 1i32; SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut v as *mut _ as _, 0); v != 0 && !cfg!(feature = "hidden-desktop-tests") }
 /// Lets the glass at `to` grow out of `from` (both within the canvas) in a fifth of a second, then shows it in full.
 pub unsafe fn grow(h: HWND, c: &Canvas, from: &RECT, to: &RECT, rad: i32, blur: i32) {
     use windows_sys::Win32::System::SystemInformation::GetTickCount64; let all = 210.0;

@@ -3,7 +3,7 @@
 #![no_main]
 #![allow(static_mut_refs, non_snake_case, clippy::missing_safety_doc)]
 extern crate alloc;
-mod arc; mod bar; mod beam; mod boot; mod clips; mod cmd; mod copy; mod desk; mod desks; mod edit; mod extras; mod settings; mod winset; mod emoji; mod fs; mod glass; mod goto; mod help; mod helper; mod home; mod icons; mod ini; mod jump; mod links; mod media; mod ocr; mod panel; mod rt; mod seek; mod setup; mod sheet; mod shell; mod shellreg; mod shot; mod snap; mod space; mod start;
+mod arc; mod bar; mod beam; mod boot; mod clips; mod cmd; mod copy; mod desk; mod desks; mod edit; mod extras; mod settings; mod winset; mod emoji; mod fs; mod glass; mod goto; mod help; mod helper; mod home; mod icons; mod ini; mod jump; mod keep; mod links; mod media; mod ocr; mod panel; mod rt; mod seek; mod setup; mod sheet; mod shell; mod shellreg; mod shot; mod snap; mod space; mod start;
 mod extra; mod switch; mod tasks; mod theme; mod tip; mod tools; mod ui; mod view; mod wm; mod zip;
 use rt::*;
 use windows_sys::Win32::System::Threading::ExitProcess;
@@ -32,7 +32,7 @@ fn place(a: &[W], i: usize) -> (i32, i32, i32) { let n = |i: usize, d: i32| a.ge
         Some(a) if is(a, "--clips") => { let (x, y, w) = place(&args, 1); clips::run(x, y, w) }
         Some(a) if is(a, "--clip") => clips::save(),
         Some(a) if is(a, "--glass") => glass::make(),
-        Some(a) if is(a, "--song") => media::watch(),
+        Some(a) if is(a, "--song") => media::watch(args.get(1).map_or(0, |n| num(n) as usize)),
         Some(a) if is(a, "--levels") => tools::tell(),
         Some(a) if is(a, "--jumps") && args.len() > 2 => jump::serve(num(&args[1]) as usize, &args[2]),
         Some(a) if is(a, "--activate") && args.len() > 1 => jump::activate(&args[1], args.get(2).map_or(&[][..], |v| v)),

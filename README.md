@@ -136,6 +136,8 @@ The taskbar can hide until the mouse is at the edge of the screen; nothing runs 
   - *Taskbar*: six ready-made styles (islands, classic strip, dock, compact, clear, blocks); size, icon size, room, round corners, see-through, light or dark, accent colour; which parts are shown and in which order; pinned apps and their order; clock and date; the home pill's text; hiding, screens, previews, keys, starting with Windows
   - *Windows*: screens (resolution, rate, scale, HDR, turning, arranging, night light; goes back by itself after 15 seconds unless you keep it), sound devices and the level of each app, Wi-Fi with passwords for new networks, proxy, Bluetooth, background, effects, mouse, keyboard, power, installed apps, drives, time zone, formats, privacy, accessibility, about this PC
   - What only an administrator can change, and what has no public way in (Windows Update, VPN, new languages, PIN), opens the matching window of Windows. A few of those need Explorer
+- **Saving power**: while Windows' battery saver is on, animations stop and the meters change every 10 seconds instead of 2. Settings > Taskbar behaviour can make that always or never
+- **Settings in one file** (Settings > Taskbar behaviour): save the taskbar, pins, keys, file manager, colour marks and tiling, and bring them back later or on another PC. History, notes and passwords are not in it. Use only files you trust: they also set which programs your pins and keys open
 - **All shortcuts** (Win+F1, or Settings): every key and mouse move in one list, your own keys first. The search box at the top finds one by what it does or by its key
 - **Shortcuts and corners** (Settings): rest the mouse in a corner of the screen to open Start, show the desktop, lock the PC and more; off until you choose something, and quiet during full-screen games and films. Give Feather's tools and any program a key of their own with Ctrl+Alt. On keyboards with AltGr, Windows treats that key as Ctrl+Alt, so avoid letters you type with it
 - **Moving windows**: hold Win and drag anywhere in a window; the right button changes its size. Let go at the top edge for full size, at a side for half. The mouse is only followed while Win is held
@@ -182,13 +184,16 @@ A move that replaced or merged existing files is not undoable for those files.
 Undoing a deletion takes the files out of the Recycle Bin, so it can't help after a permanent deletion or once the bin is emptied. It never replaces a file that has the same name now.
 
 ## Memory
-Measured after 0.2.0, on one Windows 11 PC, at rest. Your numbers will depend on pins, icons and monitors.
+Taskbar, desktop and guard: measured after 0.4.0, about 25 seconds after starting, as shell with the music helper off. Everything else: after 0.2.0. All on one Windows 11 PC;
+your numbers will depend on pins, icons and monitors. Settings > About shows what Feather uses at that moment.
+
+"Reserved" is what Feather has asked Windows for. "Private RAM in use" is the part that is in memory right now: at rest, Feather hands back what it only needed for starting, and it grows again while you use it.
 
 | | Reserved | Private RAM in use |
 |---|---|---|
-| Taskbar | 2.6 MB | 2.0 MB |
-| Desktop | 1.6 MB | 1.2 MB |
-| Guard | 0.9 MB | 0.5 MB |
+| Taskbar | 1.8 MB | 0.4 MB |
+| Desktop | 1.6 MB | 0.1 MB |
+| Guard | 0.8 MB | 0.2 MB |
 | File manager window | 6.9 MB | 4.0 MB |
 | The same, after scrolling through 300 pictures as large icons | 10.2 MB | 7.0 MB |
 | Go to or run, while open | 1.8 MB | 1.3 MB |
@@ -200,6 +205,10 @@ Measured after 0.2.0, on one Windows 11 PC, at rest. Your numbers will depend on
 | Picture viewer, the same photo at full size | 96 MB | 95 MB |
 | Find on all drives, 782,000 names, while open | 40 MB | 39 MB |
 | Disk map of a 475 GB drive, while open | 17.5 MB | 14 MB |
+
+While the taskbar is hidden, its meters, clock with seconds and song title stop, and the helper for the music ends. The list of apps and the colours are only read again when something
+has changed, or after a week. The desktop keeps your wallpaper, scaled to your screens, in `%LOCALAPPDATA%\Feather\wallpaper.bin` (three bytes per pixel, 26 MB for the two screens of this PC),
+so it is not made again at every start. The uninstaller removes it.
 
 Dragging files off the desktop loads more of Windows, which stays loaded until Feather restarts.
 

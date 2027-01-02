@@ -87,8 +87,10 @@ pub unsafe fn intruder(main: HWND) {
 
 /// `--guard <pid>`: waits next to the taskbar. If that ends, crashes or hangs, the normal Windows shell is put back.
 pub unsafe fn guard(pid: u32) {
-    let p = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid); let (mut stuck, mut alone, t0) = (0, false, GetTickCount64());
-    while !p.is_null() && WaitForSingleObject(p, 5000) == WAIT_TIMEOUT {
+    let p = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid); let (mut stuck, mut alone, mut calls, t0) = (0, false, 0u32, GetTickCount64());
+    // Every 15 seconds is enough while all is well. After a first missed answer it asks more often, so help comes as soon as ever.
+    while !p.is_null() && WaitForSingleObject(p, if stuck > 0 || calls < 2 { 4000 } else { 15_000 }) == WAIT_TIMEOUT {
+        calls += 1; if calls == 2 { calm(); }
         let w = find("FeatherBar"); if w.is_null() || owner(w) != pid { continue; } alone = active();
         let mut r = 0; if SendMessageTimeoutW(w, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 4000, &mut r) == 0 { stuck += 1; } else { stuck = 0; } if stuck >= 4 { TerminateProcess(p, 1); }
     }

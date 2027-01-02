@@ -1,9 +1,9 @@
 //! Desktop for shell mode: wallpaper and icons, in its own small process.
 use crate::{arc, icons, ini, bar::{fill, rc, text}, cmd, fs, helper::{self, WM_HELPER}, rt::*, shell, theme, ui};
-use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, Storage::FileSystem::*, System::{LibraryLoader::*, Ole::*, Threading::*}, UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*}};
+use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, Storage::FileSystem::*, System::{LibraryLoader::*, Memory::*, Ole::*, Threading::*}, UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*}};
 
 struct Item { path: W, name: W, bmp: HBITMAP, r: RECT, sel: bool }
-struct St { h: HWND, items: Vec<Item>, dpi: i32, font: HFONT, back: HBITMAP, down: Option<POINT>, band: Option<RECT>, drag: bool, prim: RECT, cells: Vec<(W, i32, i32)>, moving: bool, mark: RECT, over: Option<usize> }
+struct St { h: HWND, items: Vec<Item>, dpi: i32, font: HFONT, back: HBITMAP, down: Option<POINT>, band: Option<RECT>, drag: bool, prim: RECT, cells: Vec<(W, i32, i32)>, moving: bool, mark: RECT, over: Option<usize>, look: u64 }
 static mut ST: *mut St = null_mut();
 fn st() -> &'static mut St { unsafe { &mut *ST } }
 fn px(v: i32) -> i32 { v * st().dpi / 96 }
@@ -63,10 +63,40 @@ unsafe fn place() {
 }
 /// Work area of the main monitor in window coordinates, and the window over all monitors.
 unsafe fn screens() {
-    let s = st(); let (x, y) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN)); SetWindowPos(s.h, HWND_BOTTOM, x, y, GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN), SWP_NOACTIVATE);
-    let mut r: RECT = zeroed(); SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut r as *mut _ as _, 0); OffsetRect(&mut r, -x, -y); s.prim = r; free(); place();
+    let s = st(); let (x, y) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN)); SetWindowPos(s.h, HWND_BOTTOM, x, y, GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN), SWP_NOACTIVATE); let now = look();
+    let mut r: RECT = zeroed(); SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut r as *mut _ as _, 0); OffsetRect(&mut r, -x, -y);
+    // Windows says so often that something may have changed: draw only if it has.
+    if s.look == now && (r.left, r.top, r.right, r.bottom) == (s.prim.left, s.prim.top, s.prim.right, s.prim.bottom) { return; } if s.look != now { free(); } s.look = now; s.prim = r; place();
 }
 unsafe fn free() { let s = st(); if !s.back.is_null() { DeleteObject(s.back as _); s.back = null_mut(); } }
+
+/// The scaled wallpaper is kept in a file: making it takes more than half a second of processor time, and it is as large as all screens
+/// together. Windows maps in only the parts that are drawn, and may drop them again whenever it likes. Gone with the uninstaller.
+pub fn kept() -> W { join(&join(&env(if cfg!(feature = "hidden-desktop-tests") { "APPDATA" } else { "LOCALAPPDATA" }), &u("Feather")), &u("wallpaper.bin")) }
+/// The start of that file. The pixels follow at `AT`, three bytes each, from the top row down.
+#[repr(C)] struct Kept { sum: u64, w: i32, h: i32 }
+const AT: u32 = 64;
+unsafe extern "system" fn each_screen(_: HMONITOR, _: HDC, r: *mut RECT, l: LPARAM) -> i32 { (*(l as *mut Vec<RECT>)).push(*r); 1 }
+/// Changes with the picture, the way it is laid out and the screens.
+unsafe fn look() -> u64 {
+    let mut v: Vec<RECT> = vec![]; EnumDisplayMonitors(null_mut(), null(), Some(each_screen), &mut v as *mut _ as isize); let n = |h: u64, r: &RECT| fnv64(fnv64(h, (r.left as u32 as u64) << 32 | r.top as u32 as u64), (r.right as u32 as u64) << 32 | r.bottom as u32 as u64);
+    v.iter().fold(fnv64(crate::glass::now(), crate::shellreg::wallpaper_style() as u64), |h, r| n(h, r))
+}
+/// The bitmap in the file, made anew if it shows something else. Null if that can't be done: then it is drawn in memory as before.
+unsafe fn from_file(w: i32, h: i32) -> HBITMAP {
+    let (path, sum) = (z(&kept()), look()); let step = (w * 3 + 3) & !3; let size = AT as u64 + step as u64 * h as u64; let mut i: BITMAPINFO = zeroed(); i.bmiHeader.biSize = 40; i.bmiHeader.biWidth = w; i.bmiHeader.biHeight = -h; i.bmiHeader.biPlanes = 1; i.bmiHeader.biBitCount = 24;
+    let open = |new: bool| -> (HBITMAP, bool) {
+        let f = CreateFileW(path.as_ptr(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, null(), if new { CREATE_ALWAYS } else { OPEN_EXISTING }, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, null_mut()); if f == INVALID_HANDLE_VALUE { return (null_mut(), false); }
+        let mut n = 0i64; let fits = new || GetFileSizeEx(f, &mut n) != 0 && n as u64 == size; let m = if fits { CreateFileMappingW(f, null(), PAGE_READWRITE, (size >> 32) as u32, size as u32, null()) } else { null_mut() }; CloseHandle(f); if m.is_null() { return (null_mut(), false); }
+        let v = MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, AT as usize); let k = v.Value as *mut Kept; let mut b = null_mut();
+        if !k.is_null() && (new || (*k).sum == sum && (*k).w == w && (*k).h == h) { let mut px = null_mut(); b = CreateDIBSection(null_mut(), &i, DIB_RGB_COLORS, &mut px, m, AT); if new && !b.is_null() { let dc = CreateCompatibleDC(null_mut()); let o = SelectObject(dc, b as _); wallpaper(dc); GdiFlush(); SelectObject(dc, o); DeleteDC(dc); *k = Kept { sum, w, h }; } }
+        if !k.is_null() { UnmapViewOfFile(v); } CloseHandle(m); (b, true)
+    };
+    let (b, there) = open(false); if !b.is_null() { return b; }
+    // A slide show that changes every minute would only wear out the disk.
+    if there { let mut a: WIN32_FILE_ATTRIBUTE_DATA = zeroed(); let mut n: FILETIME = zeroed(); windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime(&mut n); let t = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64; if GetFileAttributesExW(path.as_ptr(), GetFileExInfoStandard, &mut a as *mut _ as _) != 0 && t(n).abs_diff(t(a.ftLastWriteTime)) < 300 * 10_000_000 && !cfg!(feature = "hidden-desktop-tests") { return null_mut(); } DeleteFileW(path.as_ptr()); }
+    CreateDirectoryW(z(&parent(&kept())).as_ptr(), null()); open(true).0
+}
 
 /// Draws the wallpaper with GDI+, which is loaded only for this moment.
 unsafe fn wallpaper(dc: HDC) {
@@ -82,8 +112,7 @@ unsafe fn wallpaper(dc: HDC) {
     let mut t = 0; if up(&mut t, &[1, 0, 0], null_mut()) != 0 { return; } let (mut img, mut g) = (null_mut(), null_mut()); let (mut w, mut h) = (0f32, 0f32);
     if open(b.as_ptr(), &mut img) == 0 && size(img, &mut w, &mut h) == 0 && w > 0.0 && h > 0.0 && from(dc, &mut g) == 0 {
         mode(g, 7); let style = crate::shellreg::wallpaper_style(); let (ox, oy) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN)); let mut mons: Vec<RECT> = vec![];
-        unsafe extern "system" fn each(_: HMONITOR, _: HDC, r: *mut RECT, l: LPARAM) -> i32 { (*(l as *mut Vec<RECT>)).push(*r); 1 }
-        if style == 22 { mons.push(rc(ox, oy, ox + c.right, oy + c.bottom)); } else { EnumDisplayMonitors(null_mut(), null(), Some(each), &mut mons as *mut _ as isize); }
+        if style == 22 { mons.push(rc(ox, oy, ox + c.right, oy + c.bottom)); } else { EnumDisplayMonitors(null_mut(), null(), Some(each_screen), &mut mons as *mut _ as isize); }
         for r in mons {
             let (mw, mh) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32); let k = match style { 0 => 1.0, 6 => (mw / w).min(mh / h), _ => (mw / w).max(mh / h) }; let (dw, dh) = if style == 2 { (mw as i32, mh as i32) } else { ((w * k + 0.5) as i32, (h * k + 0.5) as i32) };
             let (l, t) = (r.left - ox, r.top - oy); clip(g, l, t, mw as i32, mh as i32, 0); draw(g, img, l + (mw as i32 - dw) / 2, t + (mh as i32 - dh) / 2, dw, dh);
@@ -148,7 +177,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             if bw > 0 && bh > 0 {
                 let mem = CreateCompatibleDC(dc);
                 // The scaled wallpaper is kept only while things are changing.
-                if s.back.is_null() { let mut c: RECT = zeroed(); GetClientRect(h, &mut c); s.back = CreateCompatibleBitmap(dc, c.right, c.bottom); let o = SelectObject(mem, s.back as _); wallpaper(mem); SelectObject(mem, o); }
+                if s.back.is_null() { let mut c: RECT = zeroed(); GetClientRect(h, &mut c); s.back = from_file(c.right, c.bottom); if s.back.is_null() { s.back = CreateCompatibleBitmap(dc, c.right, c.bottom); let o = SelectObject(mem, s.back as _); wallpaper(mem); SelectObject(mem, o); } }
                 let out = CreateCompatibleDC(dc); let b = CreateCompatibleBitmap(dc, bw, bh); let (o1, o2) = (SelectObject(mem, s.back as _), SelectObject(out, b as _)); SetViewportOrgEx(out, -r.left, -r.top, null_mut());
                 BitBlt(out, r.left, r.top, bw, bh, mem, r.left, r.top, SRCCOPY); paint(dc, out, &r); BitBlt(dc, r.left, r.top, bw, bh, out, r.left, r.top, SRCCOPY); SelectObject(mem, o1); SelectObject(out, o2); DeleteObject(b as _); DeleteDC(out); DeleteDC(mem);
             }
@@ -177,8 +206,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_DROPFILES => { let mut q = zeroed(); DragQueryPoint(w as _, &mut q); let f = ui::dropped(w as _); DragFinish(w as _); if f.is_empty() { return 0; } if let Some(i) = target(q.x, q.y, &f) { let own = f.iter().all(|f| { let p = parent(f); eqi(&p, &mine()) || eqi(&p, &shared()) }); give(i, f, !own && GetAsyncKeyState(16) >= 0); return 0; }
             let own: Vec<W> = s.items.iter().filter(|i| f.iter().any(|f| eqi(f, &i.path))).map(|i| i.path.clone()).collect(); if !own.is_empty() { put(&own, None, q.x, q.y); return 0; }
             let f: Vec<W> = f.into_iter().filter(|f| !eqi(&parent(f), &mine())).collect(); if !f.is_empty() { let mv = GetAsyncKeyState(16) < 0; let mut a = vec![mine()]; a.extend(f); helper::run(h, if mv { "move" } else { "copy" }, &a); } }
-        WM_CHANGED => { SetTimer(h, T_LOAD, 250, None); }
-        WM_TIMER => { KillTimer(h, w); match w { T_LOAD => load(), T_FREE => free(), T_SCREEN => screens(), _ => {} } }
+        WM_TIMER => { KillTimer(h, w); match w { T_LOAD => load(), T_FREE => { free(); calm(); } T_SCREEN => screens(), _ => {} } }
         WM_DISPLAYCHANGE => { SetTimer(h, T_SCREEN, 600, None); }
         WM_SETTINGCHANGE => match w as u32 { SPI_SETDESKWALLPAPER => { free(); InvalidateRect(h, null(), 0); } SPI_SETWORKAREA => { SetTimer(h, T_SCREEN, 300, None); } _ => {} },
         WM_DESTROY => PostQuitMessage(0),
@@ -186,19 +214,19 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
     0
 }
-const WM_CHANGED: u32 = WM_APP + 1;
-fn watch(h: usize, d: W) {
-    spawn(move || unsafe {
-        let c = FindFirstChangeNotificationW(z(&d).as_ptr(), 0, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_ATTRIBUTES); if c == INVALID_HANDLE_VALUE { return; }
-        while WaitForSingleObject(c, INFINITE) == 0 { PostMessageW(h as HWND, WM_CHANGED, 0, 0); Sleep(200); if FindNextChangeNotification(c) == 0 { break; } }
-    });
-}
+/// Tells when something in folder `d` comes, goes or is renamed.
+unsafe fn watch(d: &[u16]) -> HANDLE { FindFirstChangeNotificationW(z(d).as_ptr(), 0, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_ATTRIBUTES) }
 pub unsafe fn run() {
-    let c = uz("FeatherDesktop"); if !FindWindowW(c.as_ptr(), null()).is_null() { return; }
+    no_typing(); let c = uz("FeatherDesktop"); if !FindWindowW(c.as_ptr(), null()).is_null() { return; }
     let mut wc: WNDCLASSW = zeroed(); wc.style = CS_DBLCLKS; wc.lpfnWndProc = Some(proc); wc.hInstance = GetModuleHandleW(null()); wc.lpszClassName = c.as_ptr(); wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW); RegisterClassW(&wc);
     let dpi = GetDpiForSystem() as i32; let font = CreateFontW(-12 * dpi / 96, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET as _, 0, 0, CLEARTYPE_QUALITY as _, 0, uz("Segoe UI").as_ptr());
-    ST = Box::into_raw(Box::new(St { h: null_mut(), items: vec![], dpi, font, back: null_mut(), down: None, band: None, drag: false, prim: zeroed(), cells: ini::load("desk.ini").into_iter().filter_map(|(_, v)| { let mut p = v.splitn(3, |&c| c == 32); Some((num(p.next()?) as i32, num(p.next()?) as i32, p.next()?.to_vec())) }).map(|(c, r, p)| (p, c, r)).collect(), moving: false, mark: zeroed(), over: None }));
+    ST = Box::into_raw(Box::new(St { h: null_mut(), items: vec![], dpi, font, back: null_mut(), down: None, band: None, drag: false, prim: zeroed(), cells: ini::load("desk.ini").into_iter().filter_map(|(_, v)| { let mut p = v.splitn(3, |&c| c == 32); Some((num(p.next()?) as i32, num(p.next()?) as i32, p.next()?.to_vec())) }).map(|(c, r, p)| (p, c, r)).collect(), moving: false, mark: zeroed(), over: None, look: 0 }));
     let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_ACCEPTFILES, c.as_ptr(), uz("Desktop").as_ptr(), WS_POPUP, 0, 0, 100, 100, null_mut(), null_mut(), null_mut(), null()); if h.is_null() { return; }
-    st().h = h; shell::claim(h); screens(); ShowWindow(h, SW_SHOWNA); UpdateWindow(h); load(); watch(h as usize, mine()); watch(h as usize, shared());
-    let mut m: MSG = zeroed(); while GetMessageW(&mut m, null_mut(), 0, 0) > 0 { TranslateMessage(&m); DispatchMessageW(&m); }
+    st().h = h; shell::claim(h); screens(); ShowWindow(h, SW_SHOWNA); UpdateWindow(h); let mut on: Vec<HANDLE> = [mine(), shared()].iter().map(|d| watch(d)).filter(|&c| c != INVALID_HANDLE_VALUE).collect(); load();
+    let mut m: MSG = zeroed();
+    loop {
+        let n = MsgWaitForMultipleObjectsEx(on.len() as u32, on.as_ptr(), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) as usize;
+        if n < on.len() { SetTimer(h, T_LOAD, 250, None); if FindNextChangeNotification(on[n]) == 0 { on.remove(n); } continue; }
+        while PeekMessageW(&mut m, null_mut(), 0, 0, PM_REMOVE) != 0 { if m.message == WM_QUIT { return; } TranslateMessage(&m); DispatchMessageW(&m); }
+    }
 }

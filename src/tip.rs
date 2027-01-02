@@ -35,7 +35,7 @@ static mut L: List = List { h: null_mut(), over: RECT { left: 0, top: 0, right: 
 unsafe fn cell(i: usize) -> RECT { let p = |v: i32| v * L.dpi / 96; let i = i as i32; if L.rows { rc(p(4), p(4) + i * p(34), p(324), p(4) + (i + 1) * p(34)) } else { rc(p(4) + i * p(204), p(4), p(4) + (i + 1) * p(204), p(164)) } }
 /// The button that closes a window, at the right of its title.
 unsafe fn cross(r: &RECT) -> RECT { let p = |v: i32| v * L.dpi / 96; rc(r.right - p(32), r.top + p(3), r.right - p(4), r.top + p(31)) }
-unsafe fn visible() -> bool { !L.h.is_null() && IsWindowVisible(L.h) != 0 }
+pub unsafe fn visible() -> bool { !L.h.is_null() && IsWindowVisible(L.h) != 0 }
 /// Tests run on a desktop without a mouse and give its position as a window property instead.
 unsafe fn mouse() -> Option<POINT> { if cfg!(feature = "hidden-desktop-tests") { let v = GetPropW(L.h, uz("mouse").as_ptr()) as isize; return if v == 0 { None } else { Some(POINT { x: v as i16 as i32, y: (v >> 16) as i16 as i32 }) }; } let mut p = zeroed(); if GetCursorPos(&mut p) != 0 { Some(p) } else { None } }
 unsafe extern "system" fn list_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {

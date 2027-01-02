@@ -14,6 +14,8 @@ unsafe fn list() -> Vec<Proc> {
     let mut b = vec![0u64; 64 << 10]; let mut n = 0; while f(5, b.as_mut_ptr() as _, b.len() as u32 * 8, &mut n) < 0 { if b.len() > 8 << 20 { return vec![]; } let l = b.len() * 2; b.resize(l, 0); }
     let mut p = b.as_ptr() as *const u8; let mut v = vec![]; loop { let g = |o: usize| *(p.add(o) as *const u64); let pid = g(80) as u32; let (len, t) = ((g(56) & 0xffff) as usize / 2, g(64) as *const u16); let name = if t.is_null() { u("System") } else { core::slice::from_raw_parts(t, len).to_vec() }; if pid != 0 { v.push(Proc { pid, name, time: g(40) + g(48), mem: g(8), cpu: 0 }); } let next = *(p as *const u32); if next == 0 { break; } p = p.add(next as usize); } v
 }
+/// How many of Feather's processes there are, and how much memory only they use.
+pub unsafe fn own() -> (usize, u64) { list().iter().filter(|p| is(&p.name, "feather.exe")).fold((0, 0), |s, p| (s.0 + 1, s.1 + p.mem)) }
 impl Tasks {
     unsafe fn load(&mut self) {
         let mut v = list(); let now = GetTickCount64(); let span = (now - self.when).max(1) * 10_000 * self.cores; for p in &mut v { if let Ok(i) = self.old.binary_search_by_key(&p.pid, |o| o.0) { p.cpu = (p.time.saturating_sub(self.old[i].1) * 1000 / span) as u32; } } self.old = v.iter().map(|p| (p.pid, p.time)).collect(); self.old.sort(); self.when = now; self.count = v.len();

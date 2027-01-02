@@ -73,6 +73,13 @@ fn split_args(l: &[u16]) -> Vec<W> {
 pub unsafe fn no_typing() { use windows_sys::Win32::System::LibraryLoader::*; if let Some(f) = GetProcAddress(LoadLibraryExA(b"imm32.dll\0".as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32), b"ImmDisableIME\0".as_ptr()) { core::mem::transmute::<_, unsafe extern "system" fn(u32) -> i32>(f)(u32::MAX); } }
 
 /// Runs a closure on a new thread.
+/// Gives back what was only needed until now: free heap pages, and pages nobody has touched since the start. For a process that now waits.
+pub unsafe fn calm() { let o = [1u32, 0]; HeapSetInformation(null_mut(), 3, o.as_ptr() as _, 8); SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX); }
+/// Mixes `b` into `h`, to notice that something has changed (FNV-1a).
+pub fn fnv(h: u64, b: &[u16]) -> u64 { b.iter().fold(h, |h, &c| (h ^ c as u64).wrapping_mul(0x100_0000_01b3)) }
+pub fn fnv64(h: u64, n: u64) -> u64 { fnv(h, &[n as u16, (n >> 16) as u16, (n >> 32) as u16, (n >> 48) as u16]) }
+/// What sums start with: a new version makes its files again.
+pub fn fnv0() -> u64 { fnv(0xcbf2_9ce4_8422_2325, &u(env!("CARGO_PKG_VERSION"))) }
 pub fn spawn<F: FnOnce() + Send + 'static>(f: F) -> bool {
     unsafe extern "system" fn tramp(p: *mut c_void) -> u32 { let f = Box::from_raw(p as *mut Box<dyn FnOnce()>); f(); 0 }
     let b: Box<Box<dyn FnOnce()>> = Box::new(Box::new(f));

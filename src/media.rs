@@ -63,18 +63,23 @@ pub unsafe fn press(what: usize) {
     if TEST { static mut N: u32 = 0; N += 1; crate::ini::save("presses.ini", &[("n", u(&format!("{}", N)))]); if let Some(s) = pretend() { let on = if what == TOGGLE { !s.playing } else { s.playing }; crate::ini::save("player.ini", &[("title", s.title), ("artist", s.artist), ("playing", u(if on { "1" } else { "0" })), ("last", u(&format!("{}", what)))]); } return; }
     player(|p| { let o = get(p, what); wait(o); release(o); }); }
 pub unsafe fn seek(ms: i64) { player(|p| { let mut o: P = null_mut(); vt::<unsafe extern "system" fn(P, i64, *mut P) -> i32>(p, 24)(p, ms * 10_000, &mut o); wait(o); release(o); }); }
+const AWAY: u64 = if TEST { 3000 } else { 30_000 };
+unsafe fn shown() -> bool { let c = uz("FeatherBarView"); let mut w = null_mut(); loop { w = FindWindowExW(null_mut(), w, c.as_ptr(), null()); if w.is_null() { return false; } if IsWindowVisible(w) != 0 { return true; } } }
 /// `--song`: tells the taskbar what is playing, or paused, until the taskbar is gone or does not want to know any more. The first letter is 1
 /// while it plays and 2 while it is paused. The taskbar gets this thread's number as well, and posts the button that was pressed to it.
-pub unsafe fn watch() {
+pub unsafe fn watch(first: usize) {
     let me = CreateMutexW(null(), 1, uz("FeatherSong").as_ptr()); if (me.is_null() || GetLastError() == ERROR_ALREADY_EXISTS) && !TEST { return; } let mut last: Option<W> = None; let mut told: HWND = null_mut();
-    let mut m: MSG = zeroed(); PeekMessageW(&mut m, null_mut(), 0, 0, PM_NOREMOVE);
+    let mut m: MSG = zeroed(); PeekMessageW(&mut m, null_mut(), 0, 0, PM_NOREMOVE); let push = |w: usize| if [NEXT, BACK, TOGGLE].contains(&w) { press(w); Sleep(150); true } else { false }; push(first); let (mut gone, mut rested) = (0, false);
     loop {
         let bar = FindWindowW(uz("FeatherBar").as_ptr(), null()); if bar.is_null() { return; }
         // A taskbar that has just been started again knows nothing yet.
         if bar != told { told = bar; last = None; } let s = if TEST { pretend() } else { song(false) }; let on = s.is_some(); let t = s.map_or(vec![], |s| { let n = [if s.playing { 1 } else { 2 }]; if s.artist.is_empty() { cat(&[&n, &s.title]) } else { cat(&[&n, &s.title, &u(" \u{00b7} "), &s.artist]) } });
         if last.as_ref() != Some(&t) { let c = COPYDATASTRUCT { dwData: 0xFEA1, cbData: t.len() as u32 * 2, lpData: t.as_ptr() as _ }; let mut r = 0; if SendMessageTimeoutW(bar, WM_COPYDATA, GetCurrentThreadId() as usize, &c as *const _ as isize, SMTO_ABORTIFHUNG, 2000, &mut r) != 0 && r == 0 { return; } last = Some(t); }
+        // Nobody is looking: wait without asking, and end after half a minute.
+        if !shown() { let t = GetTickCount64(); if gone == 0 { gone = t; } if t - gone >= AWAY { return; } MsgWaitForMultipleObjects(0, null(), 0, (AWAY - (t - gone)) as u32 + 20, QS_POSTMESSAGE); while PeekMessageW(&mut m, null_mut(), 0, 0, PM_REMOVE) != 0 { if m.message == WM_APP { push(m.wParam); } } if shown() { gone = 0; } continue; } gone = 0;
+        if !rested { rested = true; calm(); }
         // A button wakes it at once; the player needs a moment to say what has changed.
         MsgWaitForMultipleObjects(0, null(), 0, if TEST { 500 } else if on { 2000 } else { 5000 }, QS_POSTMESSAGE);
-        while PeekMessageW(&mut m, null_mut(), 0, 0, PM_REMOVE) != 0 { if m.message == WM_APP && [NEXT, BACK, TOGGLE].contains(&m.wParam) { press(m.wParam); Sleep(150); last = None; } }
+        while PeekMessageW(&mut m, null_mut(), 0, 0, PM_REMOVE) != 0 { if m.message == WM_APP && push(m.wParam) { last = None; } }
     }
 }
