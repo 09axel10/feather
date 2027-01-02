@@ -3,7 +3,7 @@
 #![no_main]
 #![allow(static_mut_refs, non_snake_case, clippy::missing_safety_doc)]
 extern crate alloc;
-mod arc; mod bar; mod beam; mod boot; mod clips; mod cmd; mod copy; mod desk; mod desks; mod diff; mod edit; mod extras; mod settings; mod winset; mod emoji; mod fs; mod glass; mod goto; mod help; mod helper; mod home; mod icons; mod ini; mod jump; mod keep; mod links; mod media; mod more; mod ocr; mod panel; mod pip; mod qr; mod rec; mod rt; mod seek; mod setup; mod shape; mod sheet; mod shell; mod shellreg; mod shot; mod snap; mod space; mod start;
+mod arc; mod bar; mod beam; mod boot; mod clips; mod cmd; mod copy; mod desk; mod desks; mod diff; mod edit; mod ext; mod extras; mod settings; mod winset; mod emoji; mod fs; mod glass; mod goto; mod help; mod helper; mod home; mod icons; mod ini; mod jump; mod keep; mod links; mod media; mod more; mod ocr; mod panel; mod pip; mod qr; mod rec; mod rt; mod seek; mod setup; mod shape; mod sheet; mod shell; mod shellreg; mod shot; mod snap; mod space; mod start;
 mod extra; mod switch; mod tasks; mod theme; mod tip; mod tools; mod ui; mod view; mod wm; mod zip;
 use rt::*;
 use windows_sys::Win32::System::Threading::ExitProcess;
@@ -56,7 +56,8 @@ fn place(a: &[W], i: usize) -> (i32, i32, i32) { let n = |i: usize, d: i32| a.ge
         Some(a) if is(a, "--emoji") => { let (x, y, w) = place(&args, 1); emoji::run(x, y, w) }
         Some(a) if is(a, "--screens") => { let (x, y, w) = place(&args, 1); beam::run(x, y, w) }
         Some(a) if is(a, "--space") => space::run(args.get(1).cloned()),
-        Some(a) if is(a, "--list") && args.len() > 2 => arc::serve(num(&args[1]) as usize, &args[2]),
+        Some(a) if is(a, "--list") && args.len() > 2 => arc::serve(num(&args[1]) as usize, &args[2], args.get(3).map(|d| &d[..])),
+        Some(a) if is(a, "--linux") => ext::serve(),
         Some(a) if is(a, "--go") && args.len() > 1 => { let (x, y, w) = place(&args, 2); goto::run(num(&args[1]) as usize, x, y, w, args.get(5).map_or(0, |n| num(n) as usize)) }
         Some(a) if is(a, "--snap") => snap::run(&args[1..]),
         Some(a) if is(a, "--seek") => seek::run(args.get(1).cloned()),

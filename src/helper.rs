@@ -232,7 +232,7 @@ unsafe fn menu(main: HWND, background: bool, x: i32, y: i32, dark: bool, items: 
     } else { SetForegroundWindow(main); }
 }
 
-pub fn is_archive(p: &[u16]) -> bool { crate::arc::READ.iter().any(|e| is(ext(p), e)) }
+pub fn is_archive(p: &[u16]) -> bool { crate::arc::READ.iter().any(|e| is(ext(p), e)) || crate::ext::linux(p) }
 
 unsafe fn item(p: &[u16]) -> P { let mut o = null_mut(); SHCreateItemFromParsingName(z(p).as_ptr(), null_mut(), &IID_ITEM, &mut o); o }
 
@@ -369,7 +369,7 @@ unsafe fn zip_edit(a: &[W]) -> bool {
 pub fn is_zip(f: &[u16]) -> bool { ["zip", "jar", "apk", "cbz"].iter().any(|e| is(ext(f), e)) }
 /// The archive's name without its endings: "a.tar.gz" gives "a".
 pub fn plain_stem(f: &[u16]) -> &[u16] { let s = stem(f); if is(ext(s), "tar") { stem(s) } else { s } }
-unsafe fn unpack(f: &[u16], out: &[u16], want: &Want) -> Result<(), String> { let s = plain_stem(f); if is_zip(f) { match crate::zip::extract(f, out, want) { Err(e) if e == crate::zip::OTHER => crate::arc::extract(f, out, s, want), r => r } } else { crate::arc::extract(f, out, s, want) } }
+unsafe fn unpack(f: &[u16], out: &[u16], want: &Want) -> Result<(), String> { if crate::ext::linux(f) { return crate::ext::extract(f, out, want); } let s = plain_stem(f); if is_zip(f) { match crate::zip::extract(f, out, want) { Err(e) if e == crate::zip::OTHER => crate::arc::extract(f, out, s, want), r => r } } else { crate::arc::extract(f, out, s, want) } }
 pub unsafe fn wipe(d: &[u16]) { let mut v = vec![]; fs::each(d, |n, a, _, _, tag| { v.push((join(d, n), a, tag)); true }); for (p, a, tag) in v { if a & fs::DIR != 0 { if fs::is_link(a, tag) { RemoveDirectoryW(lp(&p).as_ptr()); } else { wipe(&p); } } else { if a & FILE_ATTRIBUTE_READONLY != 0 { SetFileAttributesW(lp(&p).as_ptr(), FILE_ATTRIBUTE_NORMAL); } DeleteFileW(lp(&p).as_ptr()); } } RemoveDirectoryW(lp(d).as_ptr()); }
 /// A new folder for files taken out of archives to look at. Those older than a day are removed here.
 unsafe fn shelf() -> W {

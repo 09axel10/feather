@@ -1,6 +1,6 @@
 //! Every other archive format, through the library Windows ships for it (archiveint.dll, a build of libarchive).
 //! It is loaded only inside the short-lived helper, so it costs nothing the rest of the time.
-use crate::{fs, helper, rt::*, theme, zip::{safe, File, Want}};
+use crate::{ext as linux, fs, helper, rt::*, theme, zip::{safe, File, Want}};
 use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, Storage::FileSystem::*, System::LibraryLoader::*, UI::{Controls::EM_SETPASSWORDCHAR, HiDpi::GetDpiForSystem, Input::KeyboardAndMouse::*, WindowsAndMessaging::*}};
 
 pub const READ: [&str; 32] = ["zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tzst", "lzma", "tlz", "lz", "lz4", "z", "taz", "cab", "iso", "jar", "apk", "cbz", "cbr", "cb7", "lzh", "lha", "xar", "cpio", "rpm", "deb"];
@@ -95,6 +95,7 @@ pub unsafe fn extract(archive: &[u16], out: &[u16], stem: &[u16], want: &Want) -
 
 /// The archive a path leads into and the way inside it, when one of its folders is really an archive. Only names that look like one are checked.
 pub fn inside(p: &[u16]) -> Option<(W, W)> {
+    if linux::part_of(p).is_some() { let e = p[4..].iter().position(|&c| c == 92).map_or(p.len(), |k| k + 4); return Some((p[..e].to_vec(), p.get(e + 1..).unwrap_or(&[]).to_vec())); }
     let mut i = 3; while i < p.len() {
         let e = p[i..].iter().position(|&c| c == 92).map_or(p.len(), |k| i + k);
         if e > i && helper::is_archive(&p[..e]) { let a = unsafe { GetFileAttributesW(lp(&p[..e]).as_ptr()) }; if a != INVALID_FILE_ATTRIBUTES && a & fs::DIR == 0 { return Some((p[..e].to_vec(), p.get(e + 1..).unwrap_or(&[]).to_vec())); } }
@@ -112,20 +113,24 @@ unsafe fn names(archive: &[u16]) -> Result<fs::Listing, String> {
     } Ok(o)
 }
 /// `--list <pipe> <archive>`: reads the names in an archive in a process of its own, so a damaged file can't hurt the window.
-pub unsafe fn serve(pipe: usize, archive: &[u16]) {
+pub unsafe fn serve(pipe: usize, archive: &[u16], dir: Option<&[u16]>) {
+    // Of a Linux drive only one folder, or what is below it, sent while it is read. `dir` begins with 0 or 1 for that.
+    if let Some(d) = dir { let mut b: Vec<u8> = vec![]; let out = |b: &mut Vec<u8>| -> bool { let mut at = 0; while at < b.len() { let mut n = 0; if WriteFile(pipe as _, b[at..].as_ptr(), (b.len() - at).min(1 << 16) as u32, &mut n, null_mut()) == 0 { return false; } at += n as usize; } b.clear(); true }; let one = |b: &mut Vec<u8>, attr: u32, size: u64, time: u64, n: &[u16]| { let n = &n[..n.len().min(0xffff)]; b.extend(attr.to_le_bytes()); b.extend(size.to_le_bytes()); b.extend(time.to_le_bytes()); b.extend((n.len() as u16).to_le_bytes()); for c in n { b.extend(c.to_le_bytes()); } };
+        let r = linux::list(archive, &d[1..], d[0] == 49, &mut |n, a, s, t| { one(&mut b, a, s, t, n); b.len() < 1 << 15 || out(&mut b) }); one(&mut b, u32::MAX, 0, 0, &r.err().map_or(vec![], |e| u(&e))); out(&mut b); return; }
     let r = if helper::is_zip(archive) { crate::zip::list(archive) } else { names(archive) }; let (l, e) = match r { Ok(l) => (l, vec![]), Err(e) => (Default::default(), u(&e)) };
     let mut b: Vec<u8> = vec![]; let mut one = |attr: u32, size: u64, time: u64, n: &[u16]| { let n = &n[..n.len().min(0xffff)]; b.extend(attr.to_le_bytes()); b.extend(size.to_le_bytes()); b.extend(time.to_le_bytes()); b.extend((n.len() as u16).to_le_bytes()); for c in n { b.extend(c.to_le_bytes()); } };
     for x in &l.ents { one(x.attr, x.size, x.time, l.name(x)); } one(u32::MAX, 0, 0, &e); let mut at = 0; while at < b.len() { let mut n = 0; if windows_sys::Win32::Storage::FileSystem::WriteFile(pipe as _, b[at..].as_ptr(), (b.len() - at).min(1 << 16) as u32, &mut n, null_mut()) == 0 { break; } at += n as usize; }
 }
-unsafe fn ask_names(archive: &[u16], live: &dyn Fn() -> bool) -> Result<fs::Listing, W> {
+unsafe fn ask_names(archive: &[u16], live: &dyn Fn() -> bool) -> Result<fs::Listing, W> { ask_some(archive, None, live, &|_, _, _, _| true) }
+unsafe fn ask_some(archive: &[u16], dir: Option<(&[u16], bool)>, live: &dyn Fn() -> bool, keep: &dyn Fn(&[u16], u32, u64, u64) -> bool) -> Result<fs::Listing, W> {
     use windows_sys::Win32::{Security::SECURITY_ATTRIBUTES, System::{Pipes::*, Threading::*}}; let fail = || Err(u("The archive could not be read.")); let sa = SECURITY_ATTRIBUTES { nLength: 24, lpSecurityDescriptor: null_mut(), bInheritHandle: 1 }; let (mut r, mut w) = (null_mut(), null_mut()); if CreatePipe(&mut r, &mut w, &sa, 1 << 16) == 0 { return fail(); } SetHandleInformation(r, HANDLE_FLAG_INHERIT, 0);
-    let mut line = cat(&[&[34], &exe(), &u(&format!("\" --list {} \"", w as usize)), archive, &[34, 0]]); let mut si: STARTUPINFOW = zeroed(); si.cb = size_of::<STARTUPINFOW>() as u32; si.dwFlags = STARTF_FORCEOFFFEEDBACK; let mut pi: PROCESS_INFORMATION = zeroed();
+    let mut line = cat(&[&[34], &exe(), &u(&format!("\" --list {} \"", w as usize)), archive, &[34], &dir.map_or(vec![], |d| cat(&[&u(if d.1 { " \"1" } else { " \"0" }), d.0, &[34]])), &[0]]); let mut si: STARTUPINFOW = zeroed(); si.cb = size_of::<STARTUPINFOW>() as u32; si.dwFlags = STARTF_FORCEOFFFEEDBACK; let mut pi: PROCESS_INFORMATION = zeroed();
     let ok = CreateProcessW(null(), line.as_mut_ptr(), null(), null(), 1, 0, null(), null(), &si, &mut pi) != 0; CloseHandle(w); if !ok { CloseHandle(r); return fail(); }
     let mut o = fs::Listing::default(); let mut b: Vec<u8> = vec![]; let mut part = vec![0u8; 1 << 16]; let mut out = None;
     while out.is_none() {
         let mut n = 0; if PeekNamedPipe(r, null_mut(), 0, null_mut(), &mut n, null_mut()) == 0 { break; } if n == 0 { if !live() { TerminateProcess(pi.hProcess, 1); break; } if WaitForSingleObject(pi.hProcess, 4) == 0 && (PeekNamedPipe(r, null_mut(), 0, null_mut(), &mut n, null_mut()) == 0 || n == 0) { break; } continue; }
         if ReadFile(r, part.as_mut_ptr(), part.len() as u32, &mut n, null_mut()) == 0 { break; } b.extend_from_slice(&part[..n as usize]); let mut i = 0; let g = |i: usize| u64::from_le_bytes(b[i..i + 8].try_into().unwrap_or_default());
-        while i + 22 <= b.len() { let k = b[i + 20] as usize | (b[i + 21] as usize) << 8; if i + 22 + k * 2 > b.len() { break; } let t: W = b[i + 22..i + 22 + k * 2].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect(); let a = g(i) as u32; if a == u32::MAX { out = Some(t); break; } o.push(&t, a, g(i + 4), g(i + 12)); i += 22 + k * 2; } b.drain(..i);
+        while i + 22 <= b.len() { let k = b[i + 20] as usize | (b[i + 21] as usize) << 8; if i + 22 + k * 2 > b.len() { break; } let t: W = b[i + 22..i + 22 + k * 2].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect(); let a = g(i) as u32; if a == u32::MAX { out = Some(t); break; } if keep(&t, a, g(i + 4), g(i + 12)) && (dir.is_none() || o.ents.len() < fs::MAX_FOUND) { o.push(&t, a, g(i + 4), g(i + 12)); } i += 22 + k * 2; } b.drain(..i);
     }
     for h in [r, pi.hThread, pi.hProcess] { CloseHandle(h); } match out { Some(e) if e.is_empty() => { o.names.shrink_to_fit(); o.ents.shrink_to_fit(); Ok(o) } Some(e) => Err(e), None => fail() }
 }
@@ -145,12 +150,13 @@ unsafe fn below(archive: &[u16], dir: &[u16], live: &dyn Fn() -> bool, mut f: im
 }
 /// One folder of an archive; its folders show the size of what is in them.
 pub unsafe fn folder(archive: &[u16], dir: &[u16], live: &dyn Fn() -> bool) -> Result<fs::Listing, W> {
+    if linux::linux(archive) { linux::ready(archive)?; return ask_some(archive, Some((dir, false)), live, &|_, _, _, _| true); }
     let mut m: alloc::collections::BTreeMap<W, (W, u32, u64, u64)> = Default::default();
     below(archive, dir, live, |n, e| { let end = n.iter().position(|&c| c == 92); let own = &n[..end.unwrap_or(n.len())]; let x = m.entry(low(own)).or_insert_with(|| (own.to_vec(), e.attr, 0, 0)); if end.is_some() || e.attr & fs::DIR != 0 { x.1 = fs::DIR; } if e.size == fs::NOSIZE { x.2 = e.size; } else { x.2 = x.2.saturating_add(e.size); } if end.is_none() || x.1 & fs::DIR != 0 && e.time > x.3 { x.3 = e.time; } })?;
     let mut l = fs::Listing::default(); for (_, (n, a, s, t)) in m { l.push(&n, a, s, t); } Ok(l)
 }
 /// Everything below `dir` whose name fits.
-pub unsafe fn find(archive: &[u16], dir: &[u16], q: &fs::Query, live: &dyn Fn() -> bool) -> fs::Listing { let mut l = fs::Listing::default(); let _ = below(archive, dir, live, |n, e| if l.ents.len() < fs::MAX_FOUND && q.fits(base(n), e.attr, e.size, e.time) { l.push(n, e.attr, if e.attr & fs::DIR != 0 { fs::NOSIZE } else { e.size }, e.time); }); l }
+pub unsafe fn find(archive: &[u16], dir: &[u16], q: &fs::Query, live: &dyn Fn() -> bool) -> fs::Listing { if linux::linux(archive) { return ask_some(archive, Some((dir, true)), live, &|n, a, s, t| q.fits(base(n), a, s, t)).unwrap_or_default(); } let mut l = fs::Listing::default(); let _ = below(archive, dir, live, |n, e| if l.ents.len() < fs::MAX_FOUND && q.fits(base(n), e.attr, e.size, e.time) { l.push(n, e.attr, if e.attr & fs::DIR != 0 { fs::NOSIZE } else { e.size }, e.time); }); l }
 
 /// Formats offered besides ZIP: label, extension.
 pub const WRITE: [(&str, &str); 6] = [("7z (smallest)", "7z"), ("tar.gz", "tar.gz"), ("tar.xz", "tar.xz"), ("tar.zst (fast)", "tar.zst"), ("tar.bz2", "tar.bz2"), ("tar (not compressed)", "tar")];

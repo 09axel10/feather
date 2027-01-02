@@ -48,7 +48,7 @@ fn colors() -> &'static Colors { &app().k }
 unsafe fn send(h: HWND, m: u32, w: usize, l: isize) -> isize { SendMessageW(h, m, w, l) }
 fn rc(l: i32, t: i32, r: i32, b: i32) -> RECT { RECT { left: l, top: t, right: r, bottom: b } }
 fn inside(r: &RECT, x: i32, y: i32) -> bool { x >= r.left && x < r.right && y >= r.top && y < r.bottom }
-fn title(p: &[u16]) -> W { if p.is_empty() { u("This PC") } else { base(p).to_vec() } }
+fn title(p: &[u16]) -> W { if let Some(t) = crate::ext::part_of(p).filter(|_| crate::ext::linux(p)).and_then(|_| crate::ext::label(p)) { return t; } if p.is_empty() { u("This PC") } else { base(p).to_vec() } }
 unsafe fn get_text(h: HWND) -> W { let n = GetWindowTextLengthW(h) as usize; let mut b = vec![0u16; n + 1]; let n = GetWindowTextW(h, b.as_mut_ptr(), n as i32 + 1); b.truncate(n as usize); b }
 unsafe fn set_text(h: HWND, t: &[u16]) { SetWindowTextW(h, z(t).as_ptr()); }
 fn attrs(p: &[u16]) -> u32 { unsafe { GetFileAttributesW(lp(p).as_ptr()) } }
@@ -142,7 +142,7 @@ unsafe fn crumbs() {
     let a = app(); a.hits.retain(|h| !matches!(h.act, Act::Crumb(_) | Act::Fork(_)) && h.act != Act::Cmd(cmd::ADDR)); a.crumbs.clear(); let mut c: RECT = zeroed(); GetClientRect(a.h, &mut c); c.bottom = px(46); InvalidateRect(a.h, &c, 0); if a.typing || c.right == 0 { return; }
     let f = top_fields(c.right).1; a.hits.push(Hit { r: f, act: Act::Cmd(cmd::ADDR) }); let p = a.panes[a.act].path().clone(); let mut v: Vec<(W, W)> = vec![(u("This PC"), vec![])];
     if !p.is_empty() {
-        let root = if p.starts_with(&[92, 92]) { p.iter().enumerate().filter(|x| *x.1 == 92).nth(3).map_or(p.len(), |x| x.0) } else { p.len().min(3) }; v.push((p[..if p.get(1) == Some(&58) { 2 } else { root }].to_vec(), p[..root].to_vec())); let mut i = root;
+        let root = if p.starts_with(&[92, 92]) { p.iter().enumerate().filter(|x| *x.1 == 92).nth(3).map_or(p.len(), |x| x.0) } else { p.len().min(3) }; v.push((crate::ext::label(&p[..root]).unwrap_or_else(|| p[..if p.get(1) == Some(&58) { 2 } else { root }].to_vec()), p[..root].to_vec())); let mut i = root;
         while i < p.len() { if p[i] == 92 { i += 1; continue; } let e = p[i..].iter().position(|&c| c == 92).map_or(p.len(), |k| i + k); v.push((p[i..e].to_vec(), p[..e].to_vec())); i = e; }
     }
     let dc = GetDC(a.h); let o = SelectObject(dc, a.font as _); let w: Vec<i32> = v.iter().map(|x| { let mut s = zeroed(); GetTextExtentPoint32W(dc, x.0.as_ptr(), x.0.len() as i32, &mut s); s.cx + px(13) }).collect(); SelectObject(dc, o); ReleaseDC(a.h, dc);
@@ -233,7 +233,7 @@ unsafe fn ask(t: &str) -> bool { MessageBoxW(app().h, uz(t).as_ptr(), uz("Feathe
 unsafe fn transfer(copy: bool, dest: W, files: Vec<W>) {
     if dest.is_empty() || files.is_empty() { return; }
     if let Some((f, d)) = arc::inside(&dest) {
-        if !helper::can_change(&f) { note(&u(LOCKED)); return; } if arc::inside(&files[0]).is_some_and(|x| !x.1.is_empty()) { note(&u("Extract the files first, then put them into the other archive")); return; }
+        if !helper::can_change(&f) { note(&u(locked(&f))); return; } if arc::inside(&files[0]).is_some_and(|x| !x.1.is_empty()) { note(&u("Extract the files first, then put them into the other archive")); return; }
         note(&u(&format!("Putting {} item(s) into the archive{}...", files.len(), if copy { "" } else { "; the originals stay" }))); let mut a = vec![f, d, u("add")]; a.extend(files); helper::run(app().h, "zipedit", &a); return;
     }
     if let Some((f, d)) = arc::inside(&files[0]).filter(|x| !x.1.is_empty()) { let here = arc::inside(app().panes[app().act].path()).filter(|x| eqi(&x.0, &f)).map_or_else(|| parent(&d), |x| x.1); take("arcget", vec![dest, f, here], &files); return; }
@@ -398,6 +398,7 @@ unsafe fn prompt(title: &str, hint: &str, init: &[u16], files: &[W]) -> Option<W
 }
 
 // ---------------------------------------------------------------- commands
+fn locked(f: &[u16]) -> &'static str { if crate::ext::linux(f) { "Linux drives are only read: Feather never writes to them" } else { LOCKED } }
 const LOCKED: &str = "Only ZIP archives can be changed, and only by adding, deleting, renaming and new folders. Extract it first.";
 unsafe fn command(id: u32) {
     let a = app(); let p = a.act; let h = a.h;
@@ -415,7 +416,7 @@ unsafe fn command(id: u32) {
                 a.made = t.clone(); if let Some(o) = old { v.push(u("rename")); let to = if d.is_empty() { t } else { join(&d, &t) }; if o == to { return; } v.push(o); v.push(to); } else { v.push(u("folder")); v.push(t); } }
             note(&u("Changing the archive...")); helper::run(h, "zipedit", &v); return;
         }
-        cmd::NEWDIR | cmd::NEWFILE | cmd::CUT | cmd::PASTE | cmd::PASTELNK | cmd::PASTELINK | cmd::DELETE | cmd::PURGE | cmd::RENAME | cmd::GATHER | cmd::TIDY | cmd::HOLLOW => { note(&u(LOCKED)); return; }
+        cmd::NEWDIR | cmd::NEWFILE | cmd::CUT | cmd::PASTE | cmd::PASTELNK | cmd::PASTELINK | cmd::DELETE | cmd::PURGE | cmd::RENAME | cmd::GATHER | cmd::TIDY | cmd::HOLLOW => { note(&u(locked(&f))); return; }
         cmd::PROPS | cmd::TERM | cmd::ZIP | cmd::UNZIP | cmd::HASH | cmd::EDIT | cmd::PACK..=cmd::PACK5 | cmd::SPACE | cmd::SAME | cmd::PIN | cmd::INSIDE | cmd::SHRINK | cmd::INUSE | cmd::UPDATE | cmd::DIFF | cmd::TOJPG..=cmd::VERIFY => { note(&u("That does not work inside an archive")); return; }
         _ => {}
     } }
@@ -729,6 +730,7 @@ unsafe fn sidebar() {
     a.side = v; layout();
 }
 unsafe fn drive_label(root: &[u16]) -> W {
+    if let Some(t) = crate::ext::label(root) { return t; }
     let mut b = [0u16; 64]; let r = z(root); let ty = GetDriveTypeW(r.as_ptr());
     if ty != 4 && !demo() { GetVolumeInformationW(r.as_ptr(), b.as_mut_ptr(), 64, null_mut(), null_mut(), null_mut(), null_mut(), 0); }
     let n = cut(&b); cat(&[&if n.is_empty() { u(match ty { 2 => "Removable", 4 => "Network", 5 => "Disc", _ => "Local Disk" }) } else { n.to_vec() }, &u(" ("), &root[..2], &[41]])
@@ -758,9 +760,9 @@ unsafe fn preview() {
             let mut t = format!("{}{}, {}\r\n{}\r\n", if late.get() { "More than " } else { "" }, many(n, "file"), many(d, "folder"), size_text(s)); if !top.is_empty() { t.push_str("\r\nLargest files\r\n"); } o.text = u(&t); for (s, n) in top { o.text.extend(u(&format!("{}   ", size_text(s)))); o.text.extend(n.strip_prefix(&[92]).unwrap_or(&n)); o.text.extend([13, 10]); }
         }
         // ZIP files have their list at the end; others are read from the front, which takes long if they are large.
-        else if let Some(l) = if helper::is_archive(&f) && (is(ext(&f), "zip") || long < 64 << 20) { arc::folder(&f, &[], &|| PREV.load(Relaxed) == gen).ok().filter(|l| !l.ents.is_empty()) } else { None } {
+        else if let Some(l) = if helper::is_archive(&f) && (is(ext(&f), "zip") || long < 64 << 20 || crate::ext::linux(&f)) { arc::folder(&f, &[], &|| PREV.load(Relaxed) == gen).ok().filter(|l| !l.ents.is_empty()) } else { None } {
             arc::forget(); let mut v: Vec<&fs::Ent> = l.ents.iter().collect(); v.sort_by(|a, b| (b.attr & DIR).cmp(&(a.attr & DIR)).then_with(|| fs::natcmp(l.name(a), l.name(b)))); let sum: u64 = v.iter().filter(|e| e.size != fs::NOSIZE).map(|e| e.size).fold(0, |a, b| a.saturating_add(b));
-            o.text = u(&format!("{} unpacked\r\n\r\n", size_text(sum))); for e in v.iter().take(300) { o.text.extend(l.name(e)); if e.attr & DIR != 0 { o.text.push(92); } if e.size != fs::NOSIZE { o.text.extend(u(&format!("   {}", size_text(e.size)))); } o.text.extend([13, 10]); } if v.len() > 300 { o.text.extend(u(&format!("and {} more", v.len() - 300))); }
+            o.text = if crate::ext::linux(&f) { u("Linux drive\r\n\r\n") } else { u(&format!("{} unpacked\r\n\r\n", size_text(sum))) }; for e in v.iter().take(300) { o.text.extend(l.name(e)); if e.attr & DIR != 0 { o.text.push(92); } if e.size != fs::NOSIZE { o.text.extend(u(&format!("   {}", size_text(e.size)))); } o.text.extend([13, 10]); } if v.len() > 300 { o.text.extend(u(&format!("and {} more", v.len() - 300))); }
         }
         else {
             let b = fs::read(&f, 64 << 10).unwrap_or_default(); let wide = b.starts_with(&[0xFF, 0xFE]);
@@ -809,7 +811,7 @@ unsafe fn show_prev(b: Box<Prev>) {
 unsafe fn icon(p: usize, row: usize) -> (i32, u16) {
     let a = app(); let Some(&i) = a.panes[p].l.view.get(row) else { return (0, 0) }; let e = a.panes[p].l.ents[i as usize]; if e.icon >= 0 { return (e.icon, e.ty); }
     let drive = a.panes[p].path().is_empty(); let l = &a.panes[p].l; let x = if e.attr & DIR != 0 { u("\\") } else { low(ext(l.name(&e))) };
-    let own = drive || ["exe", "lnk", "ico", "url", "cur"].iter().any(|s| is(&x, s)) && e.attr & 0x40_1000 == 0 && !a.panes[p].path().starts_with(&[92, 92]) && arc::inside(a.panes[p].path()).is_none();
+    let own = drive && !l.name(&e).starts_with(&[92]) || ["exe", "lnk", "ico", "url", "cur"].iter().any(|s| is(&x, s)) && e.attr & 0x40_1000 == 0 && !a.panes[p].path().starts_with(&[92, 92]) && arc::inside(a.panes[p].path()).is_none();
     let r = match a.exts.get(&x) { Some(&r) if !own => r, _ => {
         let mut s: SHFILEINFOW = zeroed(); let name = if own { full(p, row).unwrap_or_default() } else if x == [92] { u("x") } else { cat(&[&u("x."), &x]) };
         SHGetFileInfoW(z(&name).as_ptr(), if e.attr & DIR != 0 { DIR } else { FILE_ATTRIBUTE_NORMAL }, &mut s, size_of::<SHFILEINFOW>() as u32, SHGFI_SYSICONINDEX | SHGFI_TYPENAME | if own { 0 } else { SHGFI_USEFILEATTRIBUTES });
@@ -880,7 +882,7 @@ unsafe fn cell(p: usize, it: &mut LVITEMW) {
         let t = match it.iSubItem {
             0 if drives => drive_label(pane.l.name(&e)), 0 => pane.l.name(&e).to_vec(),
             1 if e.size == NOSIZE => vec![], 1 => u(&size_text(e.size)),
-            2 if drives => u(&format!("{} free", size_text(e.time))), 2 => { let t = icon(p, row).1; app().types[t as usize].clone() }
+            2 if drives && pane.l.name(&e).starts_with(&[92]) => u("Read only"), 2 if drives => u(&format!("{} free", size_text(e.time))), 2 => { let t = icon(p, row).1; app().types[t as usize].clone() }
             _ if drives => vec![], _ => date(e.time),
         };
         let n = t.len().min(it.cchTextMax as usize - 1); memcpy(it.pszText as _, t.as_ptr() as _, n * 2); *it.pszText.add(n) = 0;

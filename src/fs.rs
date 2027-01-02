@@ -176,12 +176,14 @@ pub fn drives() -> Listing {
             l.push(&root[..3], DIR, total, free);
         } }
     }
-    l
+    // Nothing is known of them before they are opened but their size.
+    for (p, n) in crate::ext::drives() { l.push(&p, DIR, n, n); } l
 }
 
 unsafe fn post<T>(hwnd: usize, msg: u32, b: Box<T>) { let p = Box::into_raw(b); if PostMessageW(hwnd as _, msg, 0, p as isize) == 0 { drop(Box::from_raw(p)); } }
 
 pub fn load(hwnd: usize, pane: usize, path: W, filter: W, o: Order) {
+    unsafe { let _ = crate::ext::ready(&[]); } // Notes when the first folder was shown.
     let gen = GEN[pane].load(Relaxed);
     spawn(move || unsafe {
         let mut list = Listing::default(); let mut err = 0; let mut watch = 0usize; let mut why = vec![];

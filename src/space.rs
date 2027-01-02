@@ -62,5 +62,5 @@ impl View for Space {
 }
 /// `--space [folder]`
 pub unsafe fn run(at: Option<W>) {
-    sheet::run("FeatherSpace", 0, 0, 0, true, || { let l = fs::drives(); let drives: Vec<W> = l.ents.iter().map(|e| l.name(e).to_vec()).filter(|d| windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(z(d).as_ptr()) != 5).collect(); let mut s = Space { nodes: vec![], sums: vec![], at: 0, tiles: vec![], done: false, drives, root: vec![], free: (0, 0), t0: 0, ms: 0 }; s.start(at.filter(|a| !a.is_empty()).unwrap_or_else(|| join(&env("SystemDrive"), &[]))); Box::new(s) });
+    sheet::run("FeatherSpace", 0, 0, 0, true, || { let l = fs::drives(); let drives: Vec<W> = l.ents.iter().map(|e| l.name(e).to_vec()).filter(|d| !d.starts_with(&[92]) && windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(z(d).as_ptr()) != 5).collect(); let mut s = Space { nodes: vec![], sums: vec![], at: 0, tiles: vec![], done: false, drives, root: vec![], free: (0, 0), t0: 0, ms: 0 }; s.start(at.filter(|a| !a.is_empty()).unwrap_or_else(|| join(&env("SystemDrive"), &[]))); Box::new(s) });
 }
