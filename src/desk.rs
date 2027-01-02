@@ -74,7 +74,9 @@ unsafe fn free() { let s = st(); if !s.back.is_null() { DeleteObject(s.back as _
 /// together. Windows maps in only the parts that are drawn, and may drop them again whenever it likes. Gone with the uninstaller.
 pub fn kept() -> W { join(&join(&env(if cfg!(feature = "hidden-desktop-tests") { "APPDATA" } else { "LOCALAPPDATA" }), &u("Feather")), &u("wallpaper.bin")) }
 /// The start of that file. The pixels follow at `AT`, three bytes each, from the top row down.
-#[repr(C)] struct Kept { sum: u64, w: i32, h: i32 }
+/// `quick`: how many were made in a row with less than five minutes in between.
+#[repr(C)] struct Kept { sum: u64, w: i32, h: i32, made: u64, quick: u32 }
+unsafe fn clock() -> u64 { let mut n: FILETIME = zeroed(); windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime(&mut n); (n.dwHighDateTime as u64) << 32 | n.dwLowDateTime as u64 }
 const AT: u32 = 64;
 unsafe extern "system" fn each_screen(_: HMONITOR, _: HDC, r: *mut RECT, l: LPARAM) -> i32 { (*(l as *mut Vec<RECT>)).push(*r); 1 }
 /// Changes with the picture, the way it is laid out and the screens.
@@ -85,19 +87,21 @@ unsafe fn look() -> u64 {
 /// The bitmap in the file, made anew if it shows something else. Null if that can't be done: then it is drawn in memory as before.
 unsafe fn from_file(w: i32, h: i32) -> HBITMAP {
     let (path, sum) = (z(&kept()), look()); let step = (w * 3 + 3) & !3; let size = AT as u64 + step as u64 * h as u64; let mut i: BITMAPINFO = zeroed(); i.bmiHeader.biSize = 40; i.bmiHeader.biWidth = w; i.bmiHeader.biHeight = -h; i.bmiHeader.biPlanes = 1; i.bmiHeader.biBitCount = 24;
-    let open = |new: bool| -> (HBITMAP, bool) {
+    let (mut last, mut turn) = ((0u64, 0u32), 0u32);
+    let mut open = |new: bool, turn: u32, last: &mut (u64, u32)| -> (HBITMAP, bool) {
         let f = CreateFileW(path.as_ptr(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, null(), if new { CREATE_ALWAYS } else { OPEN_EXISTING }, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, null_mut()); if f == INVALID_HANDLE_VALUE { return (null_mut(), false); }
         let mut n = 0i64; let fits = new || GetFileSizeEx(f, &mut n) != 0 && n as u64 == size; let m = if fits { CreateFileMappingW(f, null(), PAGE_READWRITE, (size >> 32) as u32, size as u32, null()) } else { null_mut() }; CloseHandle(f); if m.is_null() { return (null_mut(), false); }
-        let v = MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, AT as usize); let k = v.Value as *mut Kept; let mut b = null_mut();
+        let v = MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, AT as usize); let k = v.Value as *mut Kept; let mut b = null_mut(); if !k.is_null() { *last = ((*k).made, (*k).quick); }
         if !k.is_null() && (new || (*k).sum == sum && (*k).w == w && (*k).h == h) { let mut px = null_mut(); b = CreateDIBSection(null_mut(), &i, DIB_RGB_COLORS, &mut px, m, AT); if new && !b.is_null() { let dc = CreateCompatibleDC(null_mut()); let o = SelectObject(dc, b as _); wallpaper(dc); GdiFlush(); SelectObject(dc, o); DeleteDC(dc);
             // First the picture, then the word that it is complete: the power may go at any moment.
-            FlushViewOfFile(px, 0); *k = Kept { sum, w, h }; } }
+            FlushViewOfFile(px, 0); *k = Kept { sum, w, h, made: clock(), quick: turn }; } }
         if !k.is_null() { UnmapViewOfFile(v); } CloseHandle(m); (b, true)
     };
-    let (b, there) = open(false); if !b.is_null() { return b; }
-    // A slide show that changes every minute would only wear out the disk.
-    if there { let mut a: WIN32_FILE_ATTRIBUTE_DATA = zeroed(); let mut n: FILETIME = zeroed(); windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime(&mut n); let t = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64; if GetFileAttributesExW(path.as_ptr(), GetFileExInfoStandard, &mut a as *mut _ as _) != 0 && t(n).abs_diff(t(a.ftLastWriteTime)) < 300 * 10_000_000 && !cfg!(feature = "hidden-desktop-tests") { return null_mut(); } DeleteFileW(path.as_ptr()); }
-    CreateDirectoryW(z(&parent(&kept())).as_ptr(), null()); open(true).0
+    let (b, there) = open(false, 0, &mut last); if !b.is_null() { return b; }
+    // A slide show that changes every minute would only wear out the disk: after a few quick changes in a row, one in five minutes is enough.
+    // The time is in the file because its date changes whenever it is opened.
+    if there { let quick = last.0 != 0 && clock().abs_diff(last.0) < 300 * 10_000_000; if quick && last.1 >= 3 { return null_mut(); } if quick { turn = last.1 + 1; } DeleteFileW(path.as_ptr()); }
+    CreateDirectoryW(z(&parent(&kept())).as_ptr(), null()); open(true, turn, &mut last).0
 }
 
 /// Draws the wallpaper with GDI+, which is loaded only for this moment.

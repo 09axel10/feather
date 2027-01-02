@@ -184,7 +184,7 @@ A move that replaced or merged existing files is not undoable for those files.
 Undoing a deletion takes the files out of the Recycle Bin, so it can't help after a permanent deletion or once the bin is emptied. It never replaces a file that has the same name now.
 
 ## Memory
-Taskbar, desktop and guard: measured after 0.4.0, about 25 seconds after starting, as shell with the music helper off. Everything else: after 0.2.0. All on one Windows 11 PC;
+Taskbar, desktop and guard: measured with 0.5.0, about 25 seconds after starting, as shell with the music helper off. Everything else: after 0.2.0. All on one Windows 11 PC;
 your numbers will depend on pins, icons and monitors. Settings > About shows what Feather uses at that moment.
 
 "Reserved" is what Feather has asked Windows for. "Private RAM in use" is the part that is in memory right now: at rest, Feather hands back what it only needed for starting, and it grows again while you use it.
@@ -192,7 +192,7 @@ your numbers will depend on pins, icons and monitors. Settings > About shows wha
 | | Reserved | Private RAM in use |
 |---|---|---|
 | Taskbar | 1.8 MB | 0.4 MB |
-| Desktop | 1.6 MB | 0.1 MB |
+| Desktop | 1.5 MB | 0.2 MB |
 | Guard | 0.8 MB | 0.2 MB |
 | File manager window | 6.9 MB | 4.0 MB |
 | The same, after scrolling through 300 pictures as large icons | 10.2 MB | 7.0 MB |
